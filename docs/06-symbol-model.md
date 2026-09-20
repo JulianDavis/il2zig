@@ -1,0 +1,411 @@
+# 06 — Symbol Model (the IR)
+
+**Owns:** `Il2Zig.Core/Model/`
+**Consumes:** `ResolvedImage`
+**Produces:** `SymbolModel` — the single source of truth for every output
+
+The IR is a **language-neutral** description of the app. It contains no Zig, no metadata version,
+and no file paths. Everything the emitter needs must be in here; if the emitter needs to ask the
+metadata a question, that's a bug in this layer.
+
+---
+
+## 1. Shape
+
+```csharp
+sealed record SymbolModel(
+    Provenance Provenance,
+    ImmutableArray<ImageSymbol>  Images,
+    ImmutableArray<TypeSymbol>   Types,
+    ImmutableArray<MethodSymbol> Methods,
+    ImmutableArray<FieldSymbol>  Fields,
+    ImmutableArray<GenericInstanceSymbol> GenericInstances,
+    ImmutableArray<Diagnostic>   Diagnostics);
+
+sealed record Provenance(
+    string  ToolVersion,
+    string  BinarySha256, string BinaryFileName, ulong ImageBase,
+    string  MetadataSha256, string MetadataVersion, string SchemaId,
+    string  DiscoveryStrategy, Confidence Confidence,
+    DateTimeOffset GeneratedAtUtc,
+    string  CommandLine);
+```
+
+`Provenance` is written into `symbols.json`, into the generated `README.md`, and as a comment
+header in every generated `.zig` file. When someone files a bug with a generated file attached,
+you can reproduce it exactly.
+
+### 1.1 Types
+
+```csharp
+sealed record TypeSymbol(
+    TypeId       Id,
+    ImageId      Image,
+    string       Namespace,          // "Game.Systems"   (original, unmangled)
+    string       Name,               // "PlayerController" or "List`1"
+    string       FullName,           // "Game.Systems.PlayerController"
+    string       FlatName,           // "Game_Systems_Inventory_ItemStack" — the emitted identifier
+    TypeId?      DeclaringType,      // nested types
+    TypeId?      BaseType,
+    ImmutableArray<TypeId> Interfaces,
+    TypeKind     Kind,               // Class | Struct | Enum | Interface | Delegate | Array
+    TypeFlags    Flags,              // Abstract, Sealed, Static, Generic, GenericInstance, Nested*
+    int          InstanceSize,       // from Il2CppTypeDefinitionSizes
+    int          StaticSize,
+    ImmutableArray<FieldId>  Fields,
+    ImmutableArray<MethodId> Methods,
+    ImmutableArray<GenericParam> GenericParameters,
+    EnumInfo?    Enum,               // underlying type + members, when Kind == Enum
+    uint         Token,
+    LayoutStatus Layout);            // Exact | Approximate | Unknown
+
+enum LayoutStatus { Exact, Approximate, Unknown }
+```
+
+`LayoutStatus` drives a critical emitter decision (doc 07 §4.4):
+
+- **`Exact`** — all field offsets known and consistent with `InstanceSize`. Emit a real
+  `extern struct` with padding.
+- **`Approximate`** — an open generic type, or a type with fields whose types are unknown-size.
+  Emit fields we're sure of and stop at the first uncertainty, with an explicit
+  `_unknown_tail: [N]u8`.
+- **`Unknown`** — emit `opaque {}`. Never guess.
+
+### 1.2 Fields
+
+```csharp
+sealed record FieldSymbol(
+    FieldId  Id,
+    TypeId   DeclaringType,
+    string   Name,
+    TypeRef  Type,
+    int      Offset,            // ALREADY header-adjusted; relative to the Fields struct
+    FieldStorage Storage,       // Instance | Static | ThreadStatic | Const | Literal
+    object?  ConstantValue,     // for Const/Literal (enum members, const fields)
+    FieldAttributes Attributes,
+    uint     Token);
+```
+
+**`Offset` is header-adjusted in this layer, once.** The metadata reports offsets that include the
+object header; the emitter must never do that subtraction itself. See §4.
+
+### 1.3 Methods
+
+```csharp
+sealed record MethodSymbol(
+    MethodId Id,
+    TypeId   DeclaringType,
+    string   Name,                 // ".ctor", "get_Health", "Update"
+    TypeRef  ReturnType,
+    ImmutableArray<ParamSymbol> Parameters,   // does NOT include `this` or `MethodInfo*`
+    MethodKind Kind,               // Instance | Static | Virtual | Abstract | Constructor
+                                   // | StaticConstructor | Getter | Setter | Operator | Icall
+    uint?    Rva,                  // null = no code
+    uint?    AdjustorThunkRva,
+    bool     RequiresRealMethodInfo,   // §5 — the crash-prevention flag
+    ImmutableArray<GenericParam> GenericParameters,
+    MethodAttributes Attributes,
+    uint     Token,
+    int      VTableSlot);
+
+sealed record ParamSymbol(string Name, TypeRef Type, ParamModifier Modifier, object? DefaultValue);
+// ParamModifier: None | Ref | Out | In | Params
+```
+
+### 1.4 Type references
+
+A `TypeRef` is how one symbol points at another type — including types we chose not to emit.
+
+```csharp
+abstract record TypeRef {
+    record Primitive(PrimitiveKind Kind)        : TypeRef;   // void,bool,char,i8..u64,f32,f64,nint
+    record Definition(TypeId Id)                : TypeRef;   // a type in our model
+    record Pointer(TypeRef Pointee)             : TypeRef;   // T*
+    record ByRef(TypeRef Referent)              : TypeRef;   // ref/out T
+    record SzArray(TypeRef Element)             : TypeRef;   // T[]
+    record MdArray(TypeRef Element, int Rank)   : TypeRef;   // T[,]
+    record GenericInstance(TypeId Open, ImmutableArray<TypeRef> Args) : TypeRef;  // List<int>
+    record GenericParameter(int Index, bool IsMethodParam, string Name) : TypeRef; // T, TResult
+    record Opaque(string OriginalName, string Reason) : TypeRef;  // degraded — see doc 03 §4.2
+}
+```
+
+`Opaque` carries the reason so the emitter can write a useful doc comment:
+`/// (opaque: type excluded by filter) original: System.Reflection.MethodBase`.
+
+## 2. Building the model
+
+1. **Index everything.** Build `imageOfType[]`, `methodsOfType[]`, `fieldsOfType[]`,
+   `nestedTypesOf[]` as arrays in one pass. Never search.
+2. **Resolve type references** — walk `Il2CppType` records, recursively, with a memo. Cycles are
+   normal (`class A { A next; }`); memoise by `Il2CppType*` VA.
+3. **Adjust field offsets** (§4).
+4. **Classify method kinds** from `MethodAttributes` + name conventions (`get_`/`set_` paired with
+   the property table; `.ctor`/`.cctor`; `op_Addition` etc.).
+5. **Compute `RequiresRealMethodInfo`** (§5).
+6. **Apply filters** (§6).
+7. **Assign names** (§3) — after filtering, so excluded symbols never influence collision
+   resolution.
+8. **Assign stable ids** (§7).
+
+Order matters: 6 before 7 keeps names stable when a user adjusts an unrelated filter... **no** —
+re-read that. Filtering *before* naming means names depend on the filter set, so two different
+filters give different names for the same method. That is the wrong trade.
+
+> **Decision:** assign names over the **unfiltered** set, then filter. Names then depend only on
+> the game binary, so `--select` changes don't rename anything, and two users with different
+> filters can share code snippets. Step 6 and 7 swap: **7 before 6.** The cost is naming work for
+> symbols we discard, which is measured in milliseconds.
+
+## 3. Naming
+
+The rules that decide whether tab-completion feels good.
+
+### 3.1 Identifier sanitisation
+
+C# identifiers that are illegal in Zig: `<Module>`, `<>c__DisplayClass0_0`, `List\`1`,
+`.ctor`, `Method$Something`, names starting with digits, and Zig keywords (`fn`, `var`, `const`,
+`type`, `error`, `align`, `test`, `struct`, `union`, `enum`, `opaque`, `pub`, `try`, `catch`, …).
+
+Zig has a clean escape: `@"any string"`. It is a first-class identifier and **ZLS completes it**.
+So the rule is:
+
+```
+if (isValidZigIdentifier(name) && !isZigKeyword(name))   emit  name
+else                                                      emit  @"name"
+```
+
+That's it. No transliteration, no `_lt_Module_gt_`. The emitted name is **always the original C#
+name**, byte for byte. Benefits:
+
+- Names match what you see in dnSpy/Il2CppDumper output — no mental translation.
+- No mangling scheme to learn, document, or version.
+- Searching the generated source for a name from a stack trace just works.
+
+Costs, and the answers:
+
+- *`@"..."` is ugly to type.* True, but you rarely type it — you complete it. And it only appears
+  for names that were already ugly.
+- *Backtick in `List\`1`.* `@"List\`1"` — Zig string escapes apply inside `@"..."`; a backtick
+  needs no escape. Names containing `"` or `\` (possible with obfuscators) do need `\"` / `\\`.
+  Handle this in one `EscapeZigIdentifier` function with a unit test over a nasty-name corpus.
+- *Non-ASCII and control characters.* Obfuscators emit these. `@"..."` handles printable Unicode.
+  For control characters (< 0x20) and invalid UTF-8, fall back to `@"u_XXXX_…"` with a doc comment
+  giving the raw bytes in hex, and record a `Warning`.
+
+### 3.2 Namespaces are folded into the type name
+
+There is **no namespace tree**. A type's namespace is folded into a single flat identifier
+([ADR-0004](adr/0004-zig-binding-shape.md), [doc 07 §2.3](07-zig-emitter.md#23-name-mangling-for-the-flat-namespace)):
+
+```
+Game.Systems.Inventory.ItemStack   →   app.Game_Systems_Inventory_ItemStack
+```
+
+The model therefore assigns each `TypeSymbol` a `FlatName` alongside its `Namespace`/`Name`, and
+it is `FlatName` that must be globally unique. Members *inside* the type keep their original C#
+names untouched.
+
+The image (assembly) is **not** part of the flat name by default — it appears only when two
+assemblies declare the same full type name, which the collision resolver handles (§3.5).
+
+### 3.3 Overloads
+
+C# allows `Add(int)`, `Add(string)`, `Add(int,int)`. Zig does not overload.
+
+**Rule:**
+- **Exactly one method with that name on the type** → emit the bare name.
+- **Two or more** → emit *all* of them with a signature suffix; do **not** emit a bare one.
+
+Signature suffix = `__` + parameter types joined by `_`, using a short type name:
+
+```
+Add(System.Int32)                  → Add__Int32
+Add(System.String)                 → Add__String
+Add(System.Int32, System.Int32)    → Add__Int32_Int32
+Add()                              → Add__
+Add(Game.Item[])                   → Add__Item_arr
+Add(ref System.Int32)              → Add__ref_Int32
+Add(System.Collections.Generic.List<Game.Item>) → Add__List_1_Item_
+```
+
+Short type name = the type's `Name` with `` `N `` → `_N`, generic args in `_…_`, `[]` → `_arr`,
+`*` → `_ptr`, `ref`/`out` → prefix. Namespaces are dropped; if two parameter types have the same
+short name, disambiguate by prepending namespace segments from the right until unique.
+
+Why "all or none": if a game update adds an overload, the previously-bare `Add` would silently
+become `Add__Int32`, breaking user code with a confusing error. With this rule the change is
+*visible* in the drift report as `Add` removed / `Add__Int32` + `Add__String` added — which is
+exactly what happened. Predictability beats brevity.
+
+`--overload-naming=always` forces the suffix even for unique names (better for automated
+consumers and for stability across updates); `auto` is the default.
+
+### 3.4 Constructors
+
+`.ctor` → `_ctor`, `.cctor` → `_cctor`. Overload rules apply. `@".ctor"` would also be legal but
+`_ctor` reads better and collides with nothing (C# forbids a member named `_ctor`... it doesn't,
+actually — so run it through the collision check in §3.5 like everything else).
+
+### 3.5 Collisions
+
+Two scopes, same resolver.
+
+**Member scope** — a method named `Fields`, `M`, `klass` or `_ctor` clashes with our own generated
+members (doc 07 §4.2).
+
+**Reserved member names on an emitted type:** `Fields`, `Statics`, `Boxed`, `M`, `Self`, `klass`,
+`monitor`, `fields`, `klassOf`, `statics`, `image_name`, `cs_namespace`, `cs_name`,
+`cs_full_name`, `token`, `instance_size`, `__il2zig`.
+
+**Flat type scope** — because namespaces are folded into the identifier
+([doc 07 §2.3](07-zig-emitter.md#23-name-mangling-for-the-flat-namespace)), two distinct types can
+mangle to the same `FlatName`:
+- dot/underscore ambiguity: `Game.Player_Controller` vs `Game_Player.Controller`;
+- the same full name in two assemblies (real, e.g. a type in both `mscorlib` and `System`) — here
+  the assembly sorted first keeps the short name and the rest are prefixed with the sanitised
+  image name.
+
+Collision resolution, applied in this order until unique:
+1. (Flat scope only) Prefix the sanitised image name.
+2. Append `_` (`Fields` → `Fields_`).
+3. Append `_2`, `_3`, … , ordered by stable id so the result is deterministic.
+
+Every renamed symbol gets a doc comment noting the original and an entry in `symbols.map`. Emit an
+`Info` diagnostic listing the count, and a `Warning` if it exceeds 0.1% of symbols (which would
+suggest a systematic problem).
+
+Conversely, we could prefix *our* members with `__il2zig_` to avoid all collisions. Rejected:
+`Foo.Fields` and `Foo.M.Update` are the ergonomics of this whole project, and paying for them with
+a handful of renames on hostile names is the right trade.
+
+### 3.6 Generic types
+
+`System.Collections.Generic.List\`1` → `System_Collections_Generic_List_1` (the `` `N `` arity
+marker becomes `_N`), with a doc comment showing `List<T>`.
+Provide a short alias too? **No** — one name per symbol, or completion lists double. The
+generic-instance names (§1, `GenericInstanceSymbol`) are separate symbols with their own flat
+names: `System_Collections_Generic_List_1_Int32_`,
+`System_Collections_Generic_Dictionary_2_String_Game_Item_`.
+
+These get long. That is the honest cost of a flat namespace, and it is paid almost entirely by
+BCL generics you rarely name explicitly — game types like `Game_PlayerController` stay short.
+`--preset game` keeps most of them out of the tree entirely.
+
+## 4. Field offset adjustment
+
+Done exactly once, here.
+
+```
+HEADER = 16                                 // Il2CppObject{ klass, monitor } — x64, always
+
+for a reference type (class):
+    fieldsStructOffset = metadataOffset - HEADER          // must be >= 0
+
+for a value type (struct/enum):
+    // IL2CPP reports value-type field offsets using the same boxed convention
+    fieldsStructOffset = metadataOffset - HEADER
+    // the unboxed view is exactly `Fields`; the boxed view is header + Fields
+
+for a static field:
+    fieldsStructOffset = metadataOffset                   // offsets into the static storage block;
+                                                          // NO header adjustment
+```
+
+**[SPIKE S-2]** The value-type convention above matches how Il2CppInspector emits `T` and
+`T__Boxed`, but confirm it empirically before M4 ships. Experiment: build a Unity sample with
+`struct V { int a; float b; }` and a class holding a `V`, generate, and assert
+`@offsetOf(V.Fields, "b") == 4` and that the containing class's field offset points at the unboxed
+`V`. It decides one subtraction that affects every struct in every game.
+
+Guards (any failure → `LayoutStatus.Unknown` and a `Degraded` diagnostic):
+- `metadataOffset >= HEADER` for instance fields of reference types
+- `metadataOffset + sizeof(fieldType) <= InstanceSize`
+- offsets strictly increasing within a type after sorting (overlaps mean `[FieldOffset]`
+  explicit layout — legal, but we must emit a `union`-ish representation or degrade; degrade for
+  now and revisit in M7)
+- `Offset == -1` / `0xFFFFFFFF` sentinels → `ThreadStatic` storage, not offset 0. **This one has
+  bitten every tool in this space.** Thread-static fields must be accessed via
+  `il2cpp_field_get_value`, never by offset.
+
+## 5. `RequiresRealMethodInfo`
+
+The trailing `MethodInfo*` may be `null` only when the method's code cannot need it. It **can**
+need it when the compiled body is *shared* generic code that reaches its RGCTX through it.
+
+Set `RequiresRealMethodInfo = true` when any of:
+- the method has generic parameters (`GenericParameters.Length > 0`);
+- the declaring type is generic (open or instantiated);
+- the method is an interface/virtual call target resolved through `unresolvedVirtualCallPointers`;
+- the method's code address is shared with another method definition (detect by grouping RVAs —
+  two definitions with the same RVA means shared code).
+
+That last check is cheap (one grouping pass) and catches cases the first three miss.
+
+The emitter uses this flag to decide whether the generated wrapper takes `MethodInfo*` as a
+**required** parameter (with a doc comment explaining why) or defaults it to `null`
+(doc 07 §5.4). Getting this right converts a class of mysterious crashes into a compile error.
+
+## 6. Filtering
+
+Default filters exist because emitting all of `mscorlib` + every `UnityEngine.*Module` for every
+project is the difference between a 20-second and a 4-minute build.
+
+```toml
+# il2zig.toml
+[select]
+images  = ["Assembly-CSharp*", "Assembly-CSharp-firstpass*", "UnityEngine.CoreModule"]
+include = ["Game.*", "UnityEngine.Vector*", "UnityEngine.GameObject", "UnityEngine.Transform"]
+exclude = ["*.<>c*", "*__DisplayClass*"]
+depth   = "signatures"      # none | signatures | transitive
+```
+
+`depth` controls **what happens to types referenced by included symbols but not themselves
+included**:
+
+| `depth` | Behaviour |
+|---|---|
+| `none` | Referenced-but-excluded types become `TypeRef.Opaque` → `*anyopaque` in signatures |
+| `signatures` *(default)* | Such types are emitted as **name + layout only** (no methods). You can read their fields; you can't call them. Cheap and usually enough. |
+| `transitive` | Pull in the full closure. Correct, slow, huge. |
+
+Presets: `--preset game` (the default above), `--preset all`, `--preset minimal`
+(only `Assembly-CSharp`, `depth = none`).
+
+Whatever is excluded, **the IR still contains it** — filtering marks symbols with
+`Emit = false` rather than deleting them, so `symbols.json` stays complete for researchers and
+the drift report can diff the whole app regardless of filter changes.
+
+## 7. Stable ids
+
+Needed for: the drift report, `symbols.json` diffs, and user-maintained "pin this method" files.
+
+```
+TypeId   = sha256("T|" + image.Name + "|" + type.FullName)[0..8]
+MethodId = sha256("M|" + TypeId + "|" + method.Name + "|" + returnTypeFullName
+                       + "|" + string.Join(",", paramTypeFullNames))[0..8]
+FieldId  = sha256("F|" + TypeId + "|" + field.Name)[0..8]
+```
+
+Deliberately **derived from names and signatures, not from indices, tokens or RVAs** — those all
+change between game builds, which is exactly when we need the ids to be stable. A method that
+keeps its signature keeps its id across updates even if its token and address move; that is what
+makes "moved" distinguishable from "removed + added" in the drift report.
+
+Collision probability at 8 bytes over 200k symbols is ~10⁻⁹. Detect collisions anyway and extend
+to 12 bytes for the colliding pair.
+
+## 8. Work breakdown
+
+| Task | Size | Depends on | Acceptance |
+|---|---|---|---|
+| I-1 IR record types + `symbols.json` writer/reader | M | — | Round-trips losslessly; schema versioned |
+| I-2 Indices + type-reference resolution | M | doc 05 | Resolves every `Il2CppType` in a fixture with no `Opaque` fallbacks |
+| I-3 Field offset adjustment + guards | M | I-2, **S-2** | Offsets match a known-good dump for 500 sampled fields |
+| I-4 Method kind classification | S | I-2 | Getters/setters/ctors/operators classified correctly on a fixture |
+| I-5 `RequiresRealMethodInfo` | S | I-4 | Shared-code detection finds the known shared groups in a fixture |
+| I-6 Naming: sanitisation + escaping | M | — | Nasty-name corpus (100 hand-picked obfuscated names) round-trips through `zig fmt` |
+| I-7 Naming: overloads + collisions | M | I-6 | Deterministic across two runs; drift test shows no spurious renames |
+| I-8 Filtering + presets + `depth` | M | I-2 | `minimal` preset on a real game yields < 5k types |
+| I-9 Stable ids | S | I-6 | Ids identical across two builds of the sample game where signatures are unchanged |
+| I-10 Model differ (for drift reports) | M | I-9 | Added/removed/moved/changed classified correctly on a crafted pair |
