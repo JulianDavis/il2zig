@@ -16,7 +16,9 @@ public sealed class Fixture
         ImmutableArray<FixtureType> types,
         ImmutableArray<FixtureMethod> methods,
         ImmutableArray<FixtureField> fields,
-        ImmutableArray<TypeRefEntry> typeRefs)
+        ImmutableArray<TypeRefEntry> typeRefs,
+        ImmutableArray<byte> gameAssemblyBytes,
+        FixtureBinary binary)
     {
         SchemaVersion = schemaVersion;
         GlobalMetadataBytes = globalMetadataBytes;
@@ -25,6 +27,8 @@ public sealed class Fixture
         Methods = methods;
         Fields = fields;
         TypeRefs = typeRefs;
+        GameAssemblyBytes = gameAssemblyBytes;
+        Binary = binary;
     }
 
     /// <summary>The metadata version this fixture was built for. M0 only ever produces "v39".</summary>
@@ -53,22 +57,86 @@ public sealed class Fixture
     /// </summary>
     public ImmutableArray<TypeRefEntry> TypeRefs { get; }
 
+    /// <summary>The exact bytes <see cref="WriteTo"/> writes as <c>GameAssembly.dll</c> (T-2).</summary>
+    public ImmutableArray<byte> GameAssemblyBytes { get; }
+
+    /// <summary>
+    /// Where T-2 planted everything in <see cref="GameAssemblyBytes"/> — the registration VAs, the
+    /// section layout, the field-offset mode, and the VA of every <see cref="TypeRefs"/> entry's
+    /// <c>Il2CppType</c> — published so later discovery tests can assert against known truth rather
+    /// than re-deriving it (task brief, T-2).
+    /// </summary>
+    public FixtureBinary Binary { get; }
+
     public int TotalTypeCount => Types.Length;
     public int TotalMethodCount => Methods.Length;
     public int TotalFieldCount => Fields.Length;
 
     /// <summary>
-    /// Writes <c>global-metadata.dat</c> into <paramref name="directory"/> (created if missing).
-    /// T-2 (a separate task) writes <c>GameAssembly.dll</c> beside it — that seam is deliberately
-    /// not stubbed out here; a caller wanting a full fixture directory calls both writers.
+    /// Writes <c>global-metadata.dat</c> and <c>GameAssembly.dll</c> into
+    /// <paramref name="directory"/> (created if missing).
     /// </summary>
     public void WriteTo(string directory)
     {
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "global-metadata.dat");
-        File.WriteAllBytes(path, [.. GlobalMetadataBytes]);
+        File.WriteAllBytes(Path.Combine(directory, "global-metadata.dat"), [.. GlobalMetadataBytes]);
+        File.WriteAllBytes(Path.Combine(directory, "GameAssembly.dll"), [.. GameAssemblyBytes]);
     }
 }
+
+/// <summary>Which of the two real-world shapes <c>Il2CppMetadataRegistration.fieldOffsets</c> was
+/// planted in (doc 05 §6). Selected on <see cref="FixtureBuilder"/>; both matter equally — doc 05
+/// §6 calls getting this backwards a top-3 source of catastrophic silent corruption, and requires a
+/// fixture for each.</summary>
+public enum FieldOffsetMode
+{
+    /// <summary><c>const int32_t**</c> — one pointer per <c>TypeDefinitionIndex</c>, each either
+    /// null (no fields) or pointing at that type's own <c>int32_t[fieldCount]</c> offset array.</summary>
+    Pointers,
+
+    /// <summary>A single flat <c>int32_t[]</c>, indexed by global <see cref="FixtureField.FieldIndex"/>
+    /// rather than by type — see the remarks on <see cref="Il2Zig.Fixtures.PeWriter"/> for why this
+    /// forge chose that indexing over the alternative doc 05 §6 leaves ambiguous.</summary>
+    Values,
+}
+
+/// <summary>One planted PE section's facts, as T-2 actually wrote them — see the remarks on
+/// <see cref="FixtureBinary"/>.</summary>
+public sealed record FixtureSection(
+    string Name,
+    ulong Va,
+    uint VirtualSize,
+    uint RawOffset,
+    uint RawSize);
+
+/// <summary>
+/// Everything T-2 planted in a <see cref="Fixture.GameAssemblyBytes"/>, published so a later
+/// discovery/resolve test can assert against ground truth instead of re-deriving it by scanning.
+/// </summary>
+/// <param name="ImageBase">The image's preferred base VA (matches what <c>PeImage.ImageBase</c>
+/// reads back).</param>
+/// <param name="Sections">The three planted sections, in file order: <c>.text</c>, <c>.rdata</c>,
+/// <c>.data</c>.</param>
+/// <param name="Exports">Every exported name → VA this forge wrote, including <c>il2cpp_init</c>
+/// (doc 05 §3's B-1 acceptance criterion).</param>
+/// <param name="CodeRegistrationVa">VA of the planted <c>Il2CppCodeRegistration</c>.</param>
+/// <param name="MetadataRegistrationVa">VA of the planted <c>Il2CppMetadataRegistration</c>.</param>
+/// <param name="FieldOffsetMode">Which shape <c>fieldOffsets</c> was written in.</param>
+/// <param name="TypeVas">VA of each <see cref="Fixture.TypeRefs"/> entry's planted <c>Il2CppType</c>,
+/// indexed by <see cref="TypeRefEntry.TypeIndex"/> — the binary-side half of the seam
+/// <see cref="TypeRefEntry"/>'s remarks describe.</param>
+/// <param name="MethodVas">VA of each <see cref="Fixture.Methods"/> entry's planted code stub in
+/// <c>.text</c>, indexed by <see cref="FixtureMethod.MethodIndex"/> — the exact address
+/// <c>codeGenModules[...].methodPointers</c> resolves to for that method.</param>
+public sealed record FixtureBinary(
+    ulong ImageBase,
+    ImmutableArray<FixtureSection> Sections,
+    ImmutableDictionary<string, ulong> Exports,
+    ulong CodeRegistrationVa,
+    ulong MetadataRegistrationVa,
+    FieldOffsetMode FieldOffsetMode,
+    ImmutableArray<ulong> TypeVas,
+    ImmutableArray<ulong> MethodVas);
 
 /// <summary>One row of the (synthesised) <c>images</c> table, plus the assembly index it pairs with 1:1.</summary>
 public sealed record FixtureImage(
