@@ -30,10 +30,22 @@ namespace Il2Zig.Core.Binary;
 /// produces a number that is still a valid offset *somewhere else in the file* — typically the
 /// start of the next section's raw bytes — which is exactly the "plausible garbage" doc 03 §4.3
 /// warns about. Every read path in this class (<see cref="Read{T}"/>, <see cref="Slice"/>,
-/// <see cref="ReadPointer"/>) routes through <see cref="ReadZeroPadded"/>, which reads only the
-/// portion actually backed by raw file bytes and leaves the rest at its default (zero) value.
-/// <see cref="TryMapVaToFileOffset"/> is stricter: an address in the zero-filled tail has no real
-/// file offset, so it returns <see langword="false"/> rather than inventing one.
+/// <see cref="ReadPointer"/>) checks this: reads fully backed by raw file data take a fast,
+/// allocation-free path straight through <see cref="MemoryMappedViewAccessor"/>; anything that
+/// straddles or lands entirely in the tail falls back to <see cref="ReadZeroPadded"/>, which reads
+/// only the portion actually backed by raw file bytes and leaves the rest at its default (zero)
+/// value. <see cref="TryMapVaToFileOffset"/> is stricter: an address in the zero-filled tail has no
+/// real file offset, so it returns <see langword="false"/> rather than inventing one.
+/// </para>
+/// <para>
+/// <b>Section raw ranges are validated once, at <see cref="Load"/> time.</b> A section whose
+/// <c>[RawOffset, RawOffset+RawSize)</c> extends past end-of-file fails the load with
+/// <c>IL2100</c>, naming the section. Without that check, a truncated or hand-corrupted file would
+/// let a read land past EOF: the mapped view is page-rounded, so a read just past EOF within the
+/// final page reads as zero (indistinguishable from a legitimate zero-filled tail — silent
+/// plausible-garbage), while a read further out throws a raw, undiagnosed
+/// <see cref="ArgumentException"/> out of the accessor instead of a <see cref="Diagnostic"/>.
+/// Coordinator review finding 2.
 /// </para>
 /// </remarks>
 public sealed class PeImage : IDisposable
@@ -182,6 +194,18 @@ public sealed class PeImage : IDisposable
                 sections.Add(new PeSection(name, imageBase + virtualAddress, virtualSize, rawOffset, rawSize, characteristics));
             }
 
+            // Coordinator review finding 2: a section whose declared raw range runs past end of
+            // file must fail the load loudly, not be silently accepted — see this class's remarks.
+            foreach (var section in sections)
+            {
+                if (section.RawSize > 0 && section.RawOffset + section.RawSize > fileLength)
+                {
+                    Fail(bag, path,
+                        $"section '{section.Name}' raw data [0x{section.RawOffset:X}, 0x{section.RawOffset + section.RawSize:X}) exceeds file length {fileLength} bytes — the file is likely truncated or corrupted");
+                    return Result.Failure<PeImage>(bag);
+                }
+            }
+
             var image = new PeImage(file, accessor, imageBase, sections, exportDirRva, exportDirSize);
             file = null;
             accessor = null;
@@ -216,10 +240,19 @@ public sealed class PeImage : IDisposable
 
     /// <summary>The section whose <c>[Va, Va+VirtualSize)</c> range contains <paramref name="va"/>, or
     /// <see langword="null"/> if none does.</summary>
+    /// <remarks>
+    /// Indexed <c>for</c>, not <c>foreach</c>, deliberately: <see cref="Sections"/>'s declared type
+    /// is the interface <see cref="IReadOnlyList{T}"/>, and a <c>foreach</c> over an interface-typed
+    /// reference to a <see cref="List{T}"/> boxes its struct enumerator on every call — a real,
+    /// measured contributor to the per-read allocation coordinator review finding 1 identified on
+    /// this method's caller (<see cref="Read{T}"/>, called millions of times by doc 05 §5.2's
+    /// discovery scan). The indexer avoids any enumerator at all.
+    /// </remarks>
     public PeSection? SectionContaining(ulong va)
     {
-        foreach (var section in Sections)
+        for (var i = 0; i < Sections.Count; i++)
         {
+            var section = Sections[i];
             if (va >= section.Va && va - section.Va < section.VirtualSize)
             {
                 return section;
@@ -228,6 +261,10 @@ public sealed class PeImage : IDisposable
 
         return null;
     }
+
+    private PeSection FindSectionOrThrow(ulong va) =>
+        SectionContaining(va)
+        ?? throw new ArgumentOutOfRangeException(nameof(va), $"VA 0x{va:X} is not within any section of this image");
 
     /// <summary>True if <paramref name="va"/> falls in a section with <c>IMAGE_SCN_MEM_EXECUTE</c>
     /// set — the <c>.text</c>-equivalent (doc 05 §3).</summary>
@@ -294,10 +331,30 @@ public sealed class PeImage : IDisposable
     /// <summary>Reads an unmanaged value of type <typeparamref name="T"/> at <paramref name="va"/>.
     /// Bytes past a section's raw data (the zero-filled tail) read as zero — see this class's
     /// remarks.</summary>
+    /// <remarks>
+    /// Coordinator review finding 1: the original implementation always went through
+    /// <see cref="ReadZeroPadded"/>, which allocates a scratch <c>byte[]</c> on every call —
+    /// measured at 72 bytes/call, gigabytes of churn over doc 05 §5.2's millions-of-reads discovery
+    /// scan, which explicitly says "do not allocate per candidate". The fast path below covers the
+    /// overwhelming common case — a read fully backed by raw file data — via
+    /// <see cref="MemoryMappedViewAccessor.Read{T}(long, out T)"/>, which is allocation-free and
+    /// needs no <c>unsafe</c>/<c>AllowUnsafeBlocks</c>. Only a read that straddles or lands entirely
+    /// in the zero-filled tail falls back to <see cref="ReadZeroPadded"/>.
+    /// </remarks>
     public T Read<T>(ulong va) where T : unmanaged
     {
-        Span<byte> buffer = stackalloc byte[System.Runtime.CompilerServices.Unsafe.SizeOf<T>()];
-        ReadZeroPadded(va, buffer);
+        var section = FindSectionOrThrow(va);
+        var size = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+        var deltaStart = va - section.Va;
+
+        if (deltaStart + (ulong)size <= section.RawSize)
+        {
+            _accessor.Read(section.RawOffset + (long)deltaStart, out T value);
+            return value;
+        }
+
+        Span<byte> buffer = stackalloc byte[size];
+        ReadZeroPadded(section, deltaStart, buffer);
         return MemoryMarshal.Read<T>(buffer);
     }
 
@@ -313,25 +370,34 @@ public sealed class PeImage : IDisposable
     /// </summary>
     public ReadOnlySpan<byte> Slice(ulong va, int len)
     {
+        var section = FindSectionOrThrow(va);
+        var deltaStart = va - section.Va;
         var buffer = new byte[len];
-        ReadZeroPadded(va, buffer);
+
+        if (deltaStart + (ulong)len <= section.RawSize)
+        {
+            // Fast path: read straight into the caller-visible buffer, no scratch copy.
+            _accessor.ReadArray(section.RawOffset + (long)deltaStart, buffer, 0, len);
+            return buffer;
+        }
+
+        ReadZeroPadded(section, deltaStart, buffer);
         return buffer;
     }
 
     /// <summary>
-    /// Fills <paramref name="dest"/> from <paramref name="va"/>, reading only the prefix backed by
-    /// a section's raw file data and leaving the remainder at its default value of zero — the
-    /// zero-filled-tail rule this class's remarks describe. Throws if <paramref name="va"/> is not
-    /// inside any section at all (a genuinely invalid address, as opposed to a valid one whose tail
-    /// is unbacked) — doc 03 §4.3 wants that loud, not silently zeroed.
+    /// Fills <paramref name="dest"/> starting <paramref name="deltaStart"/> bytes into
+    /// <paramref name="section"/>, reading only the prefix backed by that section's raw file data
+    /// and leaving the remainder at its default value of zero — the zero-filled-tail rule this
+    /// class's remarks describe. Callers that haven't already resolved <paramref name="va"/> to a
+    /// section (there are none left after coordinator review finding 1's fast paths, but the
+    /// contract stands) should throw via <see cref="FindSectionOrThrow"/> first, exactly as
+    /// <see cref="Read{T}"/>/<see cref="Slice"/> now do — doc 03 §4.3 wants a genuinely invalid
+    /// address loud, not silently zeroed.
     /// </summary>
-    private void ReadZeroPadded(ulong va, Span<byte> dest)
+    private void ReadZeroPadded(PeSection section, ulong deltaStart, Span<byte> dest)
     {
         dest.Clear();
-        var section = SectionContaining(va)
-            ?? throw new ArgumentOutOfRangeException(nameof(va), $"VA 0x{va:X} is not within any section of this image");
-
-        var deltaStart = va - section.Va;
         var rawAvailable = deltaStart >= section.RawSize ? 0L : (long)(section.RawSize - deltaStart);
         var toRead = (int)Math.Min(dest.Length, rawAvailable);
         if (toRead <= 0)
@@ -377,6 +443,21 @@ public sealed class PeImage : IDisposable
             var nameRva = Read<uint>(addressOfNames + (i * 4));
             var ordinal = Read<ushort>(addressOfNameOrdinals + (i * 2));
             var funcRva = Read<uint>(addressOfFunctions + ((uint)ordinal * 4));
+
+            // Coordinator review finding 4: a function RVA landing inside the export directory
+            // itself (DataDirectory[0]'s own [rva, rva+size) range) is not a code address at all —
+            // per the PE spec's forwarder convention it's the offset of a NUL-terminated forwarder
+            // string like "NTDLL.RtlAllocateHeap". Mapping it as ImageBase+funcRva would silently
+            // hand back a plausible-looking .rdata address, which is exactly what doc 05 §5.1's
+            // g_CodeRegistration export lookup must never be fed. Skipped rather than exposed
+            // distinctly: an IL2CPP-built GameAssembly.dll doesn't forward exports, so nothing in
+            // this project's scope needs the forwarded name, and a smaller Exports dictionary that
+            // is always a real address is the safer default.
+            if (funcRva >= _exportDirectoryRva && funcRva < _exportDirectoryRva + _exportDirectorySize)
+            {
+                continue;
+            }
+
             var name = ReadCString(ImageBase + nameRva);
             exports[name] = ImageBase + funcRva;
         }

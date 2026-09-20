@@ -149,6 +149,38 @@ public class PeImageTests
     }
 
     [Fact]
+    public void TruncatedFile_SectionRawRangePastEndOfFile_FailsWithIL2100()
+    {
+        // Coordinator review finding 2: a section whose declared raw range runs past end of file
+        // (section headers still claim the original offsets/sizes, but the file itself is shorter)
+        // must fail the load with a diagnostic, not silently succeed and later hand back plausible-
+        // looking zeros or throw an undiagnosed exception out of the accessor.
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "PlayerController", t => t
+                    .Method("TakeDamage", Prim.Void, rva: 0x1000)))
+            .Build();
+
+        var dir = Path.Combine(Path.GetTempPath(), "il2zig-truncated-" + Guid.NewGuid());
+        fx.WriteTo(dir);
+        var dllPath = Path.Combine(dir, "GameAssembly.dll");
+        try
+        {
+            var fullBytes = File.ReadAllBytes(dllPath);
+            File.WriteAllBytes(dllPath, fullBytes[..(fullBytes.Length / 2)]);
+
+            var result = PeImage.Load(dllPath);
+
+            Assert.False(result.Ok);
+            Assert.Contains(result.Diagnostics, d => d.Code == "IL2100");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void NonPeFile_FailsWithIL2100()
     {
         var path = Path.Combine(Path.GetTempPath(), "il2zig-not-a-pe-" + Guid.NewGuid() + ".dll");

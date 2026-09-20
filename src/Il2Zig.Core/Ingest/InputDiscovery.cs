@@ -134,7 +134,8 @@ public static class InputDiscovery
     }
 
     private static void AddNotFound(DiagnosticBag bag, string kind, string path) =>
-        bag.Add(Severity.Error, "IL2104", $"{kind} file '{path}' does not exist");
+        bag.Add(Severity.Error, "IL2104", $"{kind} file '{path}' does not exist",
+            suggestion: $"check the --{kind} path is correct, or use --game to scan a directory instead.");
 
     private static void AddBinaryNotFoundInGameDir(DiagnosticBag bag, string message) =>
         bag.Add(Severity.Error, "IL2101", message,

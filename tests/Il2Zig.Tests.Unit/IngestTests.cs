@@ -209,7 +209,8 @@ public class IngestTests
                 Path.Combine(dir, "global-metadata.dat"));
 
             Assert.False(result.Ok);
-            Assert.Contains(result.Diagnostics, d => d.Code == "IL2104");
+            var diagnostic = Assert.Single(result.Diagnostics, d => d.Code == "IL2104");
+            Assert.False(string.IsNullOrWhiteSpace(diagnostic.Suggestion)); // coordinator review finding 3
         }
         finally
         {
