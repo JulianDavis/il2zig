@@ -20,6 +20,12 @@ correct the offsets are.
   rest → a `--symbols-on-demand` mode where you name the types you want.
 - **Tell:** if S-1 shows per-file laziness doesn't work the way §2 of doc 07 assumes, stop and
   redesign the module layout before writing any emitter code.
+- **Status after [S-1](spikes/S-1-sharding.md) (2026-09-20):** this trigger did **not** fire.
+  Semantic analysis of an unreferenced type's fields really is deferred, confirmed at full 25k-type
+  scale, so the doc 07 §2 layout stands. Cold builds come in at 12–14 s against a 120 s budget.
+  The residual risk is entirely on the **ZLS** side, which is still unmeasured — and since
+  [G2](00-vision-scope.md#goals) makes slow completion a P1 bug, that is the part of R1 that was
+  always the real danger. Measure it before the emitter ships.
 
 ### R2 — Silently wrong field offsets
 
@@ -129,12 +135,12 @@ what it is tends to be the first thing forgotten.
 
 | ID | Question | Doc | Status |
 |---|---|---|---|
-| S-1 | Zig/ZLS scalability at 150k declarations | [07 §11](07-zig-emitter.md#11-spikes) | ☐ open — **M0** |
+| S-1 | Zig/ZLS scalability at 150k declarations | [spike](spikes/S-1-sharding.md) | ◐ **build side resolved** — laziness holds, 12–14 s cold vs a 120 s budget. **ZLS unmeasured; still gates the emitter.** |
 | S-2 | Value-type field offset convention | [06 §4](06-symbol-model.md#4-field-offset-adjustment) | ☐ open — before M4 |
-| S-3 | MSVC target → VS-debuggable PDBs | [08 §6](08-generated-project.md#6-debugging) | ☐ open — M0 |
+| S-3 | MSVC target → VS-debuggable PDBs | [spike](spikes/S-3-pdb-debugging.md) | ◐ PDB emission confirmed for `-gnu`; VS resolution needs a human. Deferred — blocks nothing |
 | S-4 | `il2cpp_class_get_static_field_data` availability | [07 §11](07-zig-emitter.md#11-spikes) | ☐ open — M5 |
-| S-5 | `align(1)` on `extern struct` fields | [07 §11](07-zig-emitter.md#11-spikes) | ☐ open — M0 |
-| S-6 | `build.zig` template against pinned Zig 0.16 | [08 §2](08-generated-project.md#2-buildzig) | ☐ open — **M0** |
+| S-5 | `align(1)` on `extern struct` fields | [spike](spikes/S-5-align1.md) | ☑ resolved — `align(1)` works; `packed struct` ruled out |
+| S-6 | `build.zig` template against pinned Zig 0.16 | [spike](spikes/S-6-build-template.md) | ☑ resolved — template builds after 6 one-line fixes |
 
 ---
 

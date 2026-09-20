@@ -20,6 +20,14 @@ Task IDs refer to the work-breakdown tables at the end of each component doc:
 vertical slice that produces a working DLL in week 6 surfaces every bad assumption in the design.
 Breadth (20 schemas, every edge case) comes after, when it's cheap.
 
+**The one version is v39, and the one game is
+[Ethyrial: Echoes of Yore](verified-games.md)** (Unity 6000.3.11f1). This originally read "v31",
+chosen before there was a game to point at; it changed on 2026-09-20 when the first real target
+turned out to be v39. The principle is *exactly one version, validated against a real game* — and
+a version we cannot check against a real file validates nothing. It is also already the right
+scale: 20,999 types and 135,617 methods, within a few percent of the [S5](00-vision-scope.md#success-criteria)
+budget, so the performance criteria get measured rather than extrapolated.
+
 The single riskiest assumption in this whole plan is [S-1](07-zig-emitter.md#11-spikes) — whether
 a 150k-symbol Zig tree is usable in an editor at all. **Resolve it in M0, before writing the
 emitter.** If the answer is bad, the sharding strategy or the default filters change, and it's far
@@ -33,7 +41,7 @@ cheaper to learn that in week 1.
 
 - Repo scaffold: `Il2Zig.Cli`, `Il2Zig.Core`, test projects, `test.ps1`.
 - Pin Zig 0.16.x; `scripts/compile-gate.ps1` skeleton.
-- **T-1, T-2** — fixture forge (metadata writer + synthetic PE), targeting **v31 only**.
+- **T-1, T-2** — fixture forge (metadata writer + synthetic PE), targeting **v39 only**.
 - Run the spikes:
 
 | Spike | Question | Blocks |
@@ -45,7 +53,7 @@ cheaper to learn that in week 1.
 
 Write each up in `docs/spikes/S-N-<topic>.md`: what you ran, the numbers, the decision.
 
-**Done when:** the fixture forge emits a v31 metadata file + PE that round-trip, and all four
+**Done when:** the fixture forge emits a v39 metadata file + PE that round-trip, and all four
 spike write-ups exist with decisions recorded.
 
 ---
@@ -57,11 +65,18 @@ spike write-ups exist with decisions recorded.
 - **M-1, M-2, M-3, M-4** — schema model, `StructReader`, header/tables, string blob.
 - **M-5** — sanity checks `IL2001`–`IL2019`, with **T-3** broken fixtures.
 - **M-7** — `Il2CppType` decoders.
-- Hand-write `schemas/v31.toml`.
+- Hand-write `schemas/v39.toml`, including the `[header] entry` key from
+  [ADR-0007](adr/0007-header-entry-shape.md).
 - **C-2** — diagnostics infrastructure.
 
-**Done when:** `il2zig inspect --metadata <real v31 file>` prints the TABLES section from
-[doc 10 §4](10-cli-and-config.md#4-inspect) with numbers that match Il2CppDumper on the same file.
+**Done when:** `il2zig inspect --metadata <the Ethyrial v39 file>` prints the TABLES section from
+[doc 10 §4](10-cli-and-config.md#4-inspect) with numbers that match Il2CppDumper (or
+Il2CppInspectorRedux — upstream Dumper stops around v31, so Redux is the reference here) on the
+same file.
+
+> The counts in [verified-games.md](verified-games.md) are *self-consistent*, not independently
+> confirmed. Reproducing them is necessary but not sufficient; the cross-check against a second
+> tool is the actual gate.
 
 ---
 

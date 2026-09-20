@@ -49,9 +49,11 @@ being hand-waved.
 - [ADR-0004 — Shape of the generated Zig bindings](adr/0004-zig-binding-shape.md)
 - [ADR-0005 — Windows x64 only](adr/0005-windows-x64-only.md)
 - [ADR-0006 — Hooking library](adr/0006-hooking-library.md)
+- [ADR-0007 — The schema describes the header entry shape](adr/0007-header-entry-shape.md)
 
 **Appendices:**
 
+- [Verified games](verified-games.md) — what the tool has been pointed at, and what held
 - [Metadata version matrix](appendix/metadata-version-matrix.md) — the version → Unity → structural-change table
 - [Zig cheat sheet](appendix/zig-cheatsheet.md) — the ~20 Zig facts you need to work on the emitter
 

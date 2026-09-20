@@ -106,7 +106,7 @@ Concrete and testable. These are the 1.0 bar.
 
 | ID | Criterion | How it is measured |
 |---|---|---|
-| S1 | Generated project builds clean | For every fixture, `zig build -Doptimize=ReleaseSafe` exits 0 with no warnings |
+| S1 | Generated project builds clean | For every fixture, `zig build --release=safe` exits 0 with no warnings. (Not `-Doptimize=ReleaseSafe` — the template passes `.preferred_optimize_mode`, which makes Zig 0.16 register `-Drelease` instead of `-Doptimize`, and `-Doptimize=…` is then rejected outright. Measured: [S-6](spikes/S-6-build-template.md).) |
 | S2 | Layout correctness | `zig build -Dverify-layout=true` runs `@offsetOf` assertions for every emitted type against the metadata-derived offsets; 0 failures |
 | S3 | Version coverage | Metadata 24, 24.1–24.5, 27, 27.1, 27.2, 29, 29.1, 31, 35, 38, 39 and the 10x series all parse and emit; each has a fixture |
 | S4 | It actually works in a real game | Inject into a real Unity x64 game: call a method, read a field, install a hook, see the log line. This is the only criterion that really matters. |

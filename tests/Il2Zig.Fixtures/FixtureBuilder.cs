@@ -1,0 +1,199 @@
+namespace Il2Zig.Fixtures;
+
+/// <summary>
+/// Entry point for the fixture forge's fluent DSL (doc 11 §2). Builds a v39
+/// <c>global-metadata.dat</c> in memory; <see cref="Build"/> resolves every type reference,
+/// writes the bytes, runs <see cref="FixtureVerifier"/> against them, and throws if the fixture it
+/// just produced would fail any hard gate (doc 04 §6) — see the remarks on <see cref="Build"/>.
+/// </summary>
+public sealed class FixtureBuilder
+{
+    private readonly List<ImageSpec> _images = [];
+
+    /// <param name="schema">
+    /// Must be <c>"v39"</c> — the only version this task (T-1) targets (M0 is a narrow vertical
+    /// slice; see doc 12's roadmap). The parameter exists so a second version can be added later
+    /// without changing the public API shape, not because M0 supports choosing one.
+    /// </param>
+    public FixtureBuilder(string schema)
+    {
+        if (schema != "v39")
+        {
+            throw new ArgumentException(
+                $"""The fixture forge only supports schema "v39" in M0; got "{schema}".""",
+                nameof(schema));
+        }
+    }
+
+    /// <summary>Declares one image (assembly), e.g. <c>"Assembly-CSharp.dll"</c>.</summary>
+    public FixtureBuilder Image(string name, Action<ImageBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(configure);
+        var spec = new ImageSpec(name);
+        configure(new ImageBuilder(spec));
+        _images.Add(spec);
+        return this;
+    }
+
+    /// <summary>
+    /// Resolves every <see cref="TypeRef"/> reachable from the declared images, lays out and
+    /// writes <c>global-metadata.dat</c>, and verifies the result before returning it.
+    /// </summary>
+    /// <exception cref="FixtureForgeException">
+    /// The written bytes failed one or more of <see cref="FixtureVerifier"/>'s checks — i.e. this
+    /// builder itself has a bug, since it should be structurally impossible for the fluent DSL to
+    /// describe an invalid fixture. Doc 11 §2 requires <c>Build()</c>/<c>WriteTo</c> to "fail
+    /// loudly" rather than hand back bytes nobody has confirmed are valid.
+    /// </exception>
+    public Fixture Build()
+    {
+        var fixture = FixtureResolver.Resolve("v39", _images);
+        var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
+        if (diagnostics.HasErrors)
+        {
+            throw new FixtureForgeException(diagnostics);
+        }
+
+        return fixture;
+    }
+}
+
+/// <summary>Declares the types inside one <see cref="FixtureBuilder.Image"/>.</summary>
+public sealed class ImageBuilder
+{
+    private readonly ImageSpec _spec;
+
+    internal ImageBuilder(ImageSpec spec) => _spec = spec;
+
+    /// <summary>Declares one type by namespace + name.</summary>
+    public ImageBuilder Type(string @namespace, string name, Action<TypeBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(configure);
+        var spec = new TypeSpec(@namespace, name);
+        configure(new TypeBuilder(spec));
+        _spec.Types.Add(spec);
+        return this;
+    }
+}
+
+/// <summary>Declares one type's base type, fields and methods.</summary>
+public sealed class TypeBuilder
+{
+    private readonly TypeSpec _spec;
+
+    internal TypeBuilder(TypeSpec spec) => _spec = spec;
+
+    /// <summary>
+    /// Sets the base type. If <paramref name="namespace"/>/<paramref name="name"/> names a type
+    /// declared elsewhere in the same <see cref="FixtureBuilder"/>, the reference resolves to it;
+    /// otherwise it becomes an external reference (see <see cref="TypeRefEntry"/>). Not calling
+    /// this leaves the type with no base type (<c>parentIndex == -1</c>), which is a valid — if
+    /// unrealistic — fixture, not an error.
+    /// </summary>
+    public TypeBuilder Extends(string @namespace, string name)
+    {
+        _spec.Parent = new NamedTypeRef(@namespace, name);
+        return this;
+    }
+
+    /// <summary>Declares an instance field. <paramref name="offset"/> is binary-side data (doc 03
+    /// §3.3 <c>GetFieldOffset</c>) — never written into <c>global-metadata.dat</c>, only carried
+    /// in the returned <see cref="Fixture"/> for T-2's benefit.</summary>
+    public TypeBuilder Field(string name, TypeRef type, int offset)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        _spec.Fields.Add(new FieldSpec(name, type, offset));
+        return this;
+    }
+
+    /// <summary>Declares an instance method. <paramref name="rva"/> is binary-side data (doc
+    /// 04 §4's v24.2 note — method code is found via <c>codeGenModules</c>, not stored in
+    /// <c>global-metadata.dat</c>) — carried in the returned <see cref="Fixture"/> only.</summary>
+    public TypeBuilder Method(string name, TypeRef returnType, int rva, Action<MethodBuilder>? configure = null)
+        => AddMethod(name, returnType, rva, isStatic: false, configure);
+
+    /// <summary>Declares a static method. See <see cref="Method"/> for what <paramref name="rva"/> means.</summary>
+    public TypeBuilder StaticMethod(string name, TypeRef returnType, int rva, Action<MethodBuilder>? configure = null)
+        => AddMethod(name, returnType, rva, isStatic: true, configure);
+
+    private TypeBuilder AddMethod(string name, TypeRef returnType, int rva, bool isStatic, Action<MethodBuilder>? configure)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(returnType);
+        var spec = new MethodSpec(name, returnType, rva, isStatic);
+        configure?.Invoke(new MethodBuilder(spec));
+        _spec.Methods.Add(spec);
+        return this;
+    }
+}
+
+/// <summary>Declares one method's parameters, in order.</summary>
+public sealed class MethodBuilder
+{
+    private readonly MethodSpec _spec;
+
+    internal MethodBuilder(MethodSpec spec) => _spec = spec;
+
+    public MethodBuilder Param(string name, TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        _spec.Params.Add(new ParamSpec(name, type));
+        return this;
+    }
+}
+
+// --- Collection-time specs -------------------------------------------------------------------
+// Plain mutable records of what the fluent DSL declared, before FixtureResolver turns them into a
+// laid-out Fixture. Internal: callers only ever see FixtureBuilder/ImageBuilder/TypeBuilder/
+// MethodBuilder and the resolved Fixture/FixtureImage/FixtureType/... surface.
+
+internal sealed class ImageSpec(string name)
+{
+    public string Name { get; } = name;
+    public List<TypeSpec> Types { get; } = [];
+}
+
+internal sealed class TypeSpec(string @namespace, string name)
+{
+    public string Namespace { get; } = @namespace;
+    public string Name { get; } = name;
+    public TypeRef? Parent { get; set; }
+    public List<FieldSpec> Fields { get; } = [];
+    public List<MethodSpec> Methods { get; } = [];
+}
+
+internal sealed record FieldSpec(string Name, TypeRef Type, int Offset);
+
+internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool isStatic)
+{
+    public string Name { get; } = name;
+    public TypeRef ReturnType { get; } = returnType;
+    public int Rva { get; } = rva;
+    public bool IsStatic { get; } = isStatic;
+    public List<ParamSpec> Params { get; } = [];
+}
+
+internal sealed record ParamSpec(string Name, TypeRef Type);
+
+/// <summary>Thrown by <see cref="FixtureBuilder.Build"/> when the fixture it just produced fails
+/// <see cref="FixtureVerifier"/> — see the remarks there.</summary>
+public sealed class FixtureForgeException : Exception
+{
+    internal FixtureForgeException(Il2Zig.Core.Diagnostics.DiagnosticBag diagnostics)
+        : base(FormatMessage(diagnostics)) => Diagnostics = diagnostics;
+
+    public Il2Zig.Core.Diagnostics.DiagnosticBag Diagnostics { get; }
+
+    private static string FormatMessage(Il2Zig.Core.Diagnostics.DiagnosticBag diagnostics)
+    {
+        var lines = diagnostics
+            .Where(d => d.Severity == Il2Zig.Core.Diagnostics.Severity.Error)
+            .Select(d => d.ToString());
+        return "FixtureBuilder produced an invalid fixture:\n" + string.Join('\n', lines);
+    }
+}

@@ -58,10 +58,15 @@ type_bits_layout            = "v27_2" # v16 | v27_2  — Il2CppType bitfield pac
 exported_type_definitions   = true    # ≥24
 
 # ---------------------------------------------------------------------------
-# The file header: an ordered list of (offset:i32, size_or_count:i32) pairs.
-# Order IS the layout. Omitting an entry means that version doesn't have it.
+# The file header: an ordered list of entries. Order IS the layout, and omitting
+# an entry means that version doesn't have it.
+#
+# `entry` declares the shape of one entry -- see ADR-0007. v31 uses the historical
+# 8-byte (offset:i32, size:i32) pair; v39+ uses Unity's 12-byte Il2CppSectionMetadata
+# (offset:i32, size:i32, count:i32). This is NOT inferred from the version number.
 # ---------------------------------------------------------------------------
 [header]
+entry  = "offset_size"               # offset_size | offset_size_count  (ADR-0007)
 fields = [
   "sanity:u32", "version:i32",
   "stringLiteral", "stringLiteralData", "string",

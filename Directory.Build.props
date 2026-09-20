@@ -1,0 +1,25 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- ADR-0001 says .NET 10. Only the .NET 9 SDK is installed on this machine, and nothing in
+         the design needs a .NET 10 feature, so we target net9.0 for now. Flipping this is a
+         one-line change here once the .NET 10 SDK is installed. -->
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- A wrong int is a memory-corruption bug in someone's game (doc 00). Warnings are errors. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!-- AOT constrains reflection; verify compatibility early rather than at packaging time
+         (ADR-0001 consequences). -->
+    <IsAotCompatible>true</IsAotCompatible>
+
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+</Project>

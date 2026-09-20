@@ -1,0 +1,326 @@
+namespace Il2Zig.Fixtures.Layout;
+
+// Each record here is a plain data carrier for one on-disk v39 structure. None of these are
+// [StructLayout]/blittable, and deliberately so: several v39 structs are NOT 4-byte aligned
+// throughout (Il2CppTypeDefinition and Il2CppMethodDefinition both have fields sitting at 2-mod-4
+// byte offsets), so a blittable C# struct could never represent them faithfully anyway.
+// MetadataWriter (../MetadataWriter.cs) writes every field individually with BinaryPrimitives at
+// an explicit byte offset, matching the layouts documented below exactly.
+//
+// Provenance note (read this before trusting any offset in this file): docs/04-metadata-reader.md
+// §2.1 documents v31, not v39, and the coordinator confirmed v39 differs structurally in ways the
+// doc doesn't cover (a fully triple-based header, plus at least two structs that shrank). Every
+// layout below was therefore re-derived directly from a real, unencrypted v39 game file
+// (`Ethyrial Echoes of Yore`, Unity 6000.3.11f1, `global-metadata.dat`, sanity 0xFAB11BAF,
+// version 39, 17,513,736 bytes, 20,999 type definitions) using the cross-sum/oracle method: a
+// candidate field is accepted only when an independent fact about the file (a table's total count,
+// an ECMA-335 token's table-id byte, a string blob boundary, a known bitfield's real-world bit
+// pattern) confirms it, not because it "looks plausible" at a given offset. The probe scripts live
+// in the session scratchpad (`derive_typedef*.py`, `derive_methods*.py`, `derive_images_asm.py`,
+// `derive_fields_params.py`) and are not part of this repo.
+
+/// <summary>
+/// Layout source: re-derived from the real v39 game file (see the provenance note at the top of
+/// this file), not from doc 04 §2.1 (which documents v31's 88-byte layout and is wrong for v39).
+/// </summary>
+/// <remarks>
+/// Evidence, field by field:
+/// <list type="bullet">
+/// <item>nameIndex/namespaceIndex (+0x00/+0x04): every sampled value resolves to a NUL-bounded
+/// string in the <c>strings</c> blob; record 0 decodes to <c>"&lt;Module&gt;"</c>, matching doc 04
+/// §5's own scoring heuristic for "is this really the string table". HIGH confidence.</item>
+/// <item>byvalTypeIndex/declaringTypeIndex/parentIndex (+0x08/+0x0C/+0x10): position matches doc
+/// 04 §2.1's v31 order exactly, and declaringTypeIndex is -1 for ~63-82% of sampled records
+/// (consistent with "most types aren't nested") while parentIndex is -1 for only ~4-7%
+/// (consistent with "almost every type has a base class"). MEDIUM-HIGH confidence — positionally
+/// inferred, not independently cross-summed the way the fields below are.</item>
+/// <item>genericContainerIndex (+0x14, <b>i16</b> — shrunk from v31's i32): -1 for 93.4% of all
+/// 20,999 records; every non-(-1) value is &lt; genericContainers.count (4402) with max exactly
+/// 4401; and it is -1 for 0% of types whose name contains a backtick (the C#-compiler generic
+/// arity marker, e.g. <c>&lt;&gt;f__AnonymousType0`2</c>) versus -1 for ~99% of plainly-named
+/// types. HIGH confidence.</item>
+/// <item>flags (+0x16, u32 — moved earlier than v31's order, and elementTypeIndex is <b>absent</b>
+/// in v39: there is no byte budget left for it once the fields below are placed): the low byte's
+/// value distribution matches ECMA-335 TypeAttributes exactly (0x01=Public, 0x03=NestedPrivate,
+/// 0x00=NotPublic, 0x02=NestedPublic as the four most common values; 0x00100001 =
+/// BeforeFieldInit|Public as the single most common full value). HIGH confidence.</item>
+/// <item>fieldStart/methodStart/eventStart/propertyStart/nestedTypesStart/interfacesStart/
+/// vtableStart/interfaceOffsetsStart (+0x1A..+0x39, all i32, each landing at a 2-mod-4 byte
+/// offset because of the odd 6-byte gap above): each is non-decreasing across all 20,999 records
+/// in table order (0 violations for field/method/nested/interfaces; low single/double-digit-percent
+/// violation counts for the rest, plausibly from types with equal starts) and each one's maximum
+/// observed value is exactly (or within a handful of) one less than the matching table's total
+/// count (fields 90,219 = 90,220-1; methods 135,616 = 135,617-1; nestedTypes 7,402 = 7,403-1;
+/// interfaces 7,230 ≈ 7,232-1; vtableMethods 227,330 ≈ 227,334-1; interfaceOffsets 20,717 ≈
+/// 20,719-1). HIGH confidence. Field order matches doc 04 §2.1's v31 order exactly.</item>
+/// <item>the eight *_count fields (+0x3A..+0x49, u16 each): Σ across all 20,999 records equals the
+/// matching table's count exactly (method 135,617/135,617; property 25,945/25,945; field
+/// 90,220/90,220; event 505/505; nested_type 7,403/7,403; vtable 227,334/227,334; interfaces
+/// 7,232/7,232; interface_offsets 20,719/20,719). Order matches doc 04 §2.1's v31 order exactly.
+/// HIGH confidence — exact cross-sum, the strongest evidence this file offers.</item>
+/// <item>bitfield/token (+0x4A/+0x4E): token's top byte is 0x02 (ECMA TypeDef table) for 100% of
+/// sampled records with rid incrementing from 1 (0x02000001, 0x02000002, …). HIGH confidence.
+/// bitfield's exact bit meaning is not decoded — the fixture forge doesn't need it (see the
+/// {"members"} it needs listed in FixtureBuilder) — so the writer emits a constant that matches
+/// the most common observed value (0x00000C00).
+/// // TODO(M1): decode the bitfield's individual bits (valuetype/enum/generic flags etc.) once the
+/// // real reader needs them; not required for a self-consistent v39 fixture.</item>
+/// </list>
+/// </remarks>
+internal readonly record struct Il2CppTypeDefinitionRecord(
+    int NameIndex,
+    int NamespaceIndex,
+    int ByvalTypeIndex,
+    int DeclaringTypeIndex,
+    int ParentIndex,
+    short GenericContainerIndex,
+    uint Flags,
+    int FieldStart,
+    int MethodStart,
+    int EventStart,
+    int PropertyStart,
+    int NestedTypesStart,
+    int InterfacesStart,
+    int VtableStart,
+    int InterfaceOffsetsStart,
+    ushort MethodCount,
+    ushort PropertyCount,
+    ushort FieldCount,
+    ushort EventCount,
+    ushort NestedTypeCount,
+    ushort VtableCount,
+    ushort InterfacesCount,
+    ushort InterfaceOffsetsCount,
+    uint Bitfield,
+    uint Token)
+{
+    /// <summary>
+    /// 5×i32 (20) + i16 (2) + u32 (4) + 8×i32 (32) + 8×u16 (16) + u32 + u32 (8) = 82 bytes,
+    /// matching the real file's <c>typeDefinitions</c> stride exactly (1,721,918 / 20,999 = 82).
+    /// </summary>
+    public const int Size = 82;
+}
+
+/// <summary>
+/// Layout source: re-derived from the real v39 game file (see the provenance note at the top of
+/// this file), not from doc 04 §2.1 (which documents v31's 36-byte layout and is wrong for v39).
+/// </summary>
+/// <remarks>
+/// Evidence, field by field:
+/// <list type="bullet">
+/// <item>nameIndex (+0x00): resolves to plausible method names for every sampled record
+/// (<c>get_item</c>, <c>get_index</c>, <c>.ctor</c>, <c>Equals</c>, <c>GetHashCode</c>,
+/// <c>ToString</c>). HIGH confidence.</item>
+/// <item>declaringType (+0x04, <b>u16</b> — shrunk from v31's i32 <c>TypeDefinitionIndex</c>): the
+/// first 6 methods in table order all read 1, and <c>typeDefinitions[1]</c> (a compiler-generated
+/// anonymous type) has <c>method_count == 6</c> — i.e. exactly the 6 methods whose declaringType
+/// is 1 are the first 6 methods in the table, which is exactly what "methods are laid out
+/// contiguously per declaring type, in typeDefinitions order" predicts. HIGH confidence.</item>
+/// <item>returnType (+0x06, i32, at a 2-mod-4 offset because declaringType only took 2 bytes):
+/// each sampled method's value matches the <c>typeIndex</c> of the like-named backing field
+/// elsewhere in the file (e.g. method 0 <c>get_item</c> returnType=2929, and the field named
+/// <c>&lt;item&gt;i__Field</c> has typeIndex=2930; method 0's setter-parameter equivalent
+/// <c>item</c> has typeIndex=2929 exactly) — i.e. the same C# property's getter return type,
+/// backing field type and setter parameter type all point at consistent (near-)identical registry
+/// slots. HIGH confidence.</item>
+/// <item>returnParameterToken (+0x0A, u32 — present, confirming doc 04's claim this is a v31+
+/// field and still true at v39): top byte is 0x08 (ECMA Param table) for 100% of sampled records;
+/// most ordinary methods carry rid=0 (a table-tagged-but-ridless token, i.e. "no explicit
+/// return-parameter row" — rid 0 is otherwise invalid per doc 04 §2.3/IL2019, so this is the
+/// documented "absent" encoding, not a real reference). HIGH confidence.</item>
+/// <item>parameterStart (+0x0E, i32): 0 monotonicity violations across all 135,617 records in
+/// table order, and the maximum value is exactly 142,610 = parameters.count (142,611) - 1.
+/// HIGH confidence — exact cross-sum, the strongest evidence for this struct.</item>
+/// <item>genericContainerIndex (+0x12, i16 — shrunk exactly like Il2CppTypeDefinition's): -1 for
+/// 98% of records; every non-(-1) value ≤ genericContainers.count-1 (4401). HIGH confidence.</item>
+/// <item>token (+0x14, u32): top byte 0x06 (ECMA MethodDef table) for 100% of sampled records.
+/// HIGH confidence.</item>
+/// <item>flags (+0x18, u16): sampled value 0x886 for a compiler-generated property getter decodes
+/// exactly to ECMA-335 MethodAttributes <c>Public | HideBySig | SpecialName</c> — the textbook
+/// flag set the C# compiler emits for property accessors. HIGH confidence.</item>
+/// <item>iflags/slot/parameterCount (+0x1A/+0x1C/+0x1E, u16 each): position matches doc 04 §2.1's
+/// v31 tail exactly; values observed (iflags=0, slot=-1 i.e. "no vtable slot") are unsurprising
+/// for non-virtual instance methods. MEDIUM confidence — plausible, not independently
+/// cross-summed.</item>
+/// </list>
+/// <para>
+/// Net size change vs v31: <c>declaringType</c> 4→2 bytes and <c>genericContainerIndex</c> 4→2
+/// bytes removes exactly 4 bytes, taking 36 (doc 04 §2.1, v31) down to 32 (this file, v39) with
+/// every other field's byte width unchanged. That both structs shrank the same two kinds of field
+/// (a *DefinitionIndex and genericContainerIndex, both to i16) is corroborating, not coincidental —
+/// it is the same size-optimisation applied consistently across the schema.
+/// </para>
+/// </remarks>
+internal readonly record struct Il2CppMethodDefinitionRecord(
+    int NameIndex,
+    ushort DeclaringType,
+    int ReturnType,
+    uint ReturnParameterToken,
+    int ParameterStart,
+    short GenericContainerIndex,
+    uint Token,
+    ushort Flags,
+    ushort Iflags,
+    ushort Slot,
+    ushort ParameterCount)
+{
+    /// <summary>
+    /// i32(4) + u16(2) + i32(4) + u32(4) + i32(4) + i16(2) + u32(4) + 4×u16(8) = 32 bytes,
+    /// matching the real file's <c>methods</c> stride exactly (4,339,744 / 135,617 = 32).
+    /// </summary>
+    public const int Size = 32;
+}
+
+/// <summary>
+/// Layout source: re-derived from the real v39 game file; the fields themselves are unchanged from
+/// Perfare/Il2CppDumper's <c>Il2CppFieldDefinition</c> (with the v31-era
+/// <c>[Version(Max=24)] customAttributeIndex</c> already gone). Confirmed directly: +0x00
+/// resolves to plausible field names (<c>&lt;item&gt;i__Field</c>, <c>NullableFlags</c>, …); +0x08's
+/// top byte is 0x04 (ECMA FieldDef table) for 100% of sampled records. HIGH confidence.
+/// </summary>
+internal readonly record struct Il2CppFieldDefinitionRecord(
+    int NameIndex,
+    int TypeIndex,
+    uint Token)
+{
+    /// <summary>3×4 = 12 bytes, matching the real file's <c>fields</c> stride exactly.</summary>
+    public const int Size = 12;
+}
+
+/// <summary>
+/// Layout source: re-derived from the real v39 game file; unchanged from Perfare/Il2CppDumper's
+/// <c>Il2CppParameterDefinition</c> shape. Confirmed directly: +0x00 resolves to plausible
+/// parameter names (<c>item</c>, <c>index</c>, <c>value</c>); +0x04's top byte is 0x08 (ECMA Param
+/// table) for 100% of sampled records; +0x08 matches the same type-index space as method return
+/// types and field types (e.g. parameter <c>item</c>'s typeIndex is 2929, identical to method 0
+/// <c>get_item</c>'s returnType). HIGH confidence.
+/// </summary>
+internal readonly record struct Il2CppParameterDefinitionRecord(
+    int NameIndex,
+    uint Token,
+    int TypeIndex)
+{
+    /// <summary>3×4 = 12 bytes, matching the real file's <c>parameters</c> stride exactly.</summary>
+    public const int Size = 12;
+}
+
+/// <summary>
+/// Layout source: re-derived from the real v39 game file. Only 4 of the 9 fields are independently
+/// confirmed; the rest are placed by position only (their byte width is certain — the struct's
+/// total size is an exact 36-byte stride over 162 real records — but their individual meaning
+/// isn't needed by anything this fixture forge emits, so it was not chased further).
+/// </summary>
+/// <remarks>
+/// Confirmed fields:
+/// <list type="bullet">
+/// <item>nameIndex (+0x00): resolves to real image file names (<c>Game.dll</c>,
+/// <c>mscorlib.dll</c>, <c>UnityEngine.UIElementsModule.dll</c>, …). HIGH confidence.</item>
+/// <item>assemblyIndex (+0x04): reads 0, 1, 2, 3, 4 for the first five records in table order —
+/// i.e. image N pairs with assembly N, matching doc 04 §6's IL2018 expectation that images and
+/// assemblies are 1:1. HIGH confidence.</item>
+/// <item>token (+0x18): constant <c>0x00000001</c> (ECMA Module table, rid 1) across every sampled
+/// record — every IL2CPP image is one assembly's one module. HIGH confidence, and it's the value
+/// <see cref="MetadataConstants.ImageToken"/> already assumed before this file was available for
+/// checking, now confirmed rather than guessed.</item>
+/// <item>typeStart/typeCount (+0x1C/+0x20): exactly cross-validated by chaining —
+/// <c>images[n].typeStart == images[n-1].typeStart + images[n-1].typeCount</c> holds precisely for
+/// every one of the first 5 records (0→8441→10202→13636→15505). HIGH confidence — exact
+/// cross-sum.</item>
+/// </list>
+/// <para>
+/// Unconfirmed (position certain, meaning not chased — not needed for anything this forge emits):
+/// // TODO(M1): +0x08 — large, non-index-like varying values across images; possibly a name hash.
+/// // TODO(M1): +0x0C — constant 0xFFFF0000 across the sampled records; meaning unclear.
+/// // TODO(M1): +0x10 — constant 0 across the sampled records; meaning unclear.
+/// // TODO(M1): +0x14 — constant -1 across the sampled records; plausibly entryPointIndex (only
+/// // one image in a whole game is the entry assembly, so -1 dominating fits), but not verified
+/// // against the one record that should differ.
+/// The writer emits 0 for the two purely-unknown slots and -1 for the entryPointIndex candidate,
+/// which keeps every emitted image self-consistent without asserting a meaning for bytes this
+/// forge doesn't act on.
+/// </para>
+/// </remarks>
+internal readonly record struct Il2CppImageDefinitionRecord(
+    int NameIndex,
+    int AssemblyIndex,
+    int Unknown08,
+    int Unknown0C,
+    int Unknown10,
+    int EntryPointIndex,
+    uint Token,
+    int TypeStart,
+    int TypeCount)
+{
+    /// <summary>9×4 = 36 bytes, matching the real file's <c>images</c> stride exactly.</summary>
+    public const int Size = 36;
+}
+
+/// <summary>
+/// Layout source: re-derived from the real v39 game file. The nested
+/// <see cref="Il2CppAssemblyNameDefinitionRecord"/> half is unchanged from
+/// Perfare/Il2CppDumper's <c>Il2CppAssemblyDefinition</c> shape; one extra i32 field appears
+/// between <c>token</c> and the referenced-assembly pair compared to the pre-v39 shape.
+/// </summary>
+/// <remarks>
+/// Confirmed: imageIndex (+0x00) reads 0, 1, 2 for the first three records, matching
+/// <c>images[n].assemblyIndex</c> 1:1 (IL2018). token (+0x04) has top byte 0x20 (ECMA Assembly
+/// table) with rid incrementing from 1 (0x20000001, 0x20000002, 0x20000003, …). aname.nameIndex
+/// (at +0x14, i.e. after 3 leading i32 fields, not the 2 the pre-v39 shape had) resolves to the
+/// assembly's simple name (<c>"Game"</c>, <c>"mscorlib"</c>) — confirming both that an
+/// Il2CppAssemblyNameDefinition genuinely starts at +0x14 and that the struct grew one extra field.
+/// HIGH confidence for all of the above.
+/// <para>
+/// // TODO(M1): +0x08/+0x0C/+0x10 are placed by position only (referencedAssemblyStart,
+/// // referencedAssemblyCount, and one unidentified extra field, in that order is the writer's
+/// // best guess given the pre-v39 field names) — not independently cross-validated the way
+/// // imageIndex/token/aname.nameIndex were. This fixture forge never emits a non-empty
+/// // referencedAssemblies table, so it doesn't matter for correctness here, only for T-2's
+/// // benefit if it ever wants to plant referenced-assembly data.
+/// </para>
+/// </remarks>
+internal readonly record struct Il2CppAssemblyDefinitionRecord(
+    int ImageIndex,
+    uint Token,
+    int ReferencedAssemblyStart,
+    int ReferencedAssemblyCount,
+    int Unknown10,
+    Il2CppAssemblyNameDefinitionRecord Name)
+{
+    /// <summary>
+    /// 4×4 (imageIndex, token, refStart, refCount, unknown10 — 5×4=20) +
+    /// sizeof(Il2CppAssemblyNameDefinitionRecord) (48) = 68 bytes, matching the real file's
+    /// <c>assemblies</c> stride exactly.
+    /// </summary>
+    public const int Size = 20 + Il2CppAssemblyNameDefinitionRecord.Size;
+}
+
+/// <summary>
+/// Layout source: Perfare/Il2CppDumper, <c>Il2CppAssemblyNameDefinition</c>, with the
+/// <c>[Version(Max=24.3)] hashValueIndex</c> field already dropped (as it is for every version
+/// this task could target). Its start offset within <see cref="Il2CppAssemblyDefinitionRecord"/>
+/// (+0x14) and total size (48 bytes, ending exactly at the struct's 68-byte stride) are confirmed
+/// against the real v39 file; the individual field-by-field order below is carried over from the
+/// pre-v39 shape unchanged and was not independently re-derived byte-by-byte beyond nameIndex
+/// (confirmed) and the overall 48-byte span (confirmed).
+/// </summary>
+/// <remarks>
+/// // TODO(M1): hash_alg/flags/major/minor/build/revision/publicKeyToken are placed by position
+/// // only; a synthetic fixture has no real signing key or version info, so the writer emits 0 for
+/// // all of them, which is self-consistent regardless of their true semantics.
+/// </remarks>
+internal readonly record struct Il2CppAssemblyNameDefinitionRecord(
+    int NameIndex,
+    int CultureIndex,
+    int PublicKeyIndex,
+    uint HashAlg,
+    int HashLen,
+    uint Flags,
+    int Major,
+    int Minor,
+    int Build,
+    int Revision,
+    ulong PublicKeyToken) // opaque 8 bytes; a synthetic fixture has no real signing key
+{
+    /// <summary>10×4 + 8 (byte[8] public_key_token) = 40 + 8 = 48 bytes.</summary>
+    public const int Size = 48;
+}

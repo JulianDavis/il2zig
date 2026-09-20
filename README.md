@@ -1,0 +1,70 @@
+# il2zig
+
+Point it at a Unity IL2CPP binary + `global-metadata.dat`, get back a complete, buildable **Zig**
+DLL-injection project where every game type, field and method is a real, typed, autocompleting
+symbol.
+
+```
+il2zig generate --game "C:\Steam\steamapps\common\SomeGame" --out ./MyMod
+```
+
+```zig
+const app = @import("app");
+const PC = app.Game_PlayerController;
+
+if (PC.get_Local()) |player| {
+    player.fields.health = 100.0;
+    PC.TakeDamage(player, 5.0);
+}
+```
+
+**The design lives in [`docs/`](docs/README.md) and is ground truth.** Read
+[`docs/README.md`](docs/README.md) first; it is the index and it states the four non-negotiables
+every decision here is downstream of. Changing a design decision wants an
+[ADR](docs/adr/), not a drive-by edit.
+
+## Status
+
+Pre-M0. See [`docs/12-roadmap.md`](docs/12-roadmap.md) for the milestones and
+[`docs/spikes/`](docs/spikes/) for what has actually been measured.
+
+`il2zig` itself does nothing yet — every command reports `IL2000 not implemented`.
+
+## Layout
+
+```
+src/Il2Zig.Cli/          CLI entry point                      (doc 10)
+src/Il2Zig.Core/         the pipeline: ingest → parse → resolve → model → emit  (doc 03)
+tests/Il2Zig.Fixtures/   the fixture forge — synthesises valid metadata + PEs   (doc 11 §2)
+tests/Il2Zig.Tests.Unit/
+schemas/                 one TOML per metadata version                          (doc 04, ADR-0002)
+scripts/                 compile gate and pinned-Zig resolution                 (doc 11 §3)
+spikes/                  scratch projects backing the docs/spikes/ write-ups
+docs/                    the design
+```
+
+## Building
+
+Requires the **.NET 9 SDK** and **Zig 0.16.0**.
+
+```bash
+dotnet build il2zig.sln
+```
+
+```bash
+powershell -ExecutionPolicy Bypass -File ./test.ps1
+```
+
+`test.ps1` runs the unit/fixture/golden tiers. `-Gate` adds the compile gate over generated
+projects — the single most valuable test in the project, and the one that catches a template that
+no longer builds against the pinned Zig.
+
+### Toolchain notes
+
+- [ADR-0001](docs/adr/0001-generator-language.md) specifies .NET 10; only the .NET 9 SDK is
+  installed on this machine and nothing in the design needs a .NET 10 feature, so
+  `Directory.Build.props` targets `net9.0`. It is a one-line change when .NET 10 arrives.
+- Zig is **pinned** (doc 08 §7). `scripts/zig.ps1` resolves it and refuses any other version; set
+  `$env:IL2ZIG_ZIG` to override the search.
+- The generated project depends on [`zhook`](../zhook) via a local path dependency — no network
+  fetch. See [ADR-0006](docs/adr/0006-hooking-library.md).

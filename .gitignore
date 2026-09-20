@@ -1,0 +1,18 @@
+# .NET
+bin/
+obj/
+*.user
+
+# Zig
+zig-out/
+.zig-cache/
+
+# Local machine paths: where sample-game and real-game builds live (doc 11 §4).
+samples.local.json
+
+# Built Unity sample output — hundreds of MB, kept outside the repo (doc 11 §4).
+samples/**/Build/
+
+# Fixture output and spike scratch
+tests/fixtures-out/
+spikes/**/gen/

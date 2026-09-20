@@ -1,0 +1,25 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.{cs,csproj,props,targets}]
+indent_size = 4
+
+[*.{json,jsonc,toml,yml,yaml}]
+indent_size = 2
+
+[*.zig]
+indent_size = 4
+
+[*.ps1]
+indent_size = 4
+
+[*.cs]
+# CA1710 wants IReadOnlyCollection implementers to be named *Collection. "DiagnosticBag" is the
+# name this codebase and its docs use (doc 03 §4.1); "DiagnosticCollection" is worse at no gain.
+dotnet_diagnostic.CA1710.severity = none

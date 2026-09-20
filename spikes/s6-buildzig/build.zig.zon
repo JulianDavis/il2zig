@@ -1,0 +1,10 @@
+.{
+    .name = .MyMod,
+    .version = "0.1.0",
+    .fingerprint = 0xa08e4849d124dcce, // generated once; preserved across regenerations — computed by `zig build` (invented values are a hard error, per doc 08 §3)
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .zhook = .{ .path = "../../../zhook" }, // relative to the build root — absolute paths are rejected
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "gen", "lib" },
+}

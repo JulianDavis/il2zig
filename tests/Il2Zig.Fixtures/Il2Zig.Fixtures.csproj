@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Il2Zig.Core\Il2Zig.Core.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- CA1720: Prim/Il2CppElementType members are deliberately named after the C#/CLR primitive
+         types they represent (Prim.Int32, Prim.String, ...) so the fluent DSL reads naturally
+         (doc 11 §2's own example uses Prim.Single) — the "contains a type name" warning is the
+         point, not an oversight. -->
+    <NoWarn>CA1720</NoWarn>
+  </PropertyGroup>
+
+</Project>

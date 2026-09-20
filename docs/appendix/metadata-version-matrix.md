@@ -119,7 +119,55 @@ What actually moves, and where it bites. Field-level detail derived from Il2CppD
   yields total garbage. A useful canary for the cross-sum sanity checks
   ([doc 04 §6](../04-metadata-reader.md#6-sanity-checks-hard-gates)).
 
-### v35, v38, v39, v104 – v110 (Unity 6)
+### v39
+
+**The primary development target** ([Ethyrial: Echoes of Yore](../verified-games.md), Unity
+6000.3.11f1). Catalogued here, unlike its neighbours, because M0–M4 are built against it. Every
+statement below was measured against that game's real `global-metadata.dat`, not derived from a
+header.
+
+- **The header entry shape changes.** Up to and including v31 a header entry is a
+  `(offset:i32, size:i32)` pair. v39 uses Unity's
+  `Il2CppSectionMetadata { int32 offset; int32 size; int32 count; }` — **12 bytes, with an explicit
+  count**. See [ADR-0007](../adr/0007-header-entry-shape.md); this is why the schema DSL has to
+  describe the entry shape rather than assume it.
+- **31 sections**, so the header is `8 + 31*12 = 380` bytes — and the first table starts at exactly
+  380, which is how the section count was confirmed.
+- Section order is Unity 6000.6's `Il2CppGlobalMetadataHeader` **minus `typeInlineArrays`**
+  (a 10x-series addition) and stopping after `exportedTypeDefinitions`:
+
+  ```
+   0 stringLiterals          11 fields                      22 fieldRefs
+   1 stringLiteralData       12 genericParameters           23 referencedAssemblies
+   2 strings                 13 genericParameterConstraints 24 attributeData
+   3 events                  14 genericContainers           25 attributeDataRanges
+   4 properties              15 nestedTypes                 26 unresolvedIndirectCallParameterTypes
+   5 methods                 16 interfaces                  27 unresolvedIndirectCallParameterRanges
+   6 parameterDefaultValues  17 vtableMethods               28 windowsRuntimeTypeNames
+   7 fieldDefaultValues      18 interfaceOffsets            29 windowsRuntimeStrings
+   8 fieldAndParameterDefaultValueData                      30 exportedTypeDefinitions
+   9 fieldMarshaledSizes     19 typeDefinitions
+  10 parameters              20 images     21 assemblies
+  ```
+
+  Including `typeInlineArrays` shifts everything from index 20 on, which makes `fieldRefs` land on
+  a nonsensical stride, `attributeData` stop looking like a byte blob, and
+  `exportedTypeDefinitions` miss the end of the file. All three snap into place when it is dropped.
+- `Il2CppTypeDefinition` is **82 bytes** — *not* a multiple of 4, so the record is not uniformly
+  4-byte aligned and part of it must be read off a 2-byte grid.
+- `Il2CppMethodDefinition` is **32 bytes**, against 36 for the v31 layout in
+  [doc 04 §2.1](../04-metadata-reader.md#21-format). The struct changed; port nothing.
+- The v31 canary still applies in reverse: these size changes mean a v39 file read with a v31
+  schema fails `size % structSize == 0` immediately, which is the intended behaviour
+  ([doc 04 §6](../04-metadata-reader.md#6-sanity-checks-hard-gates)).
+
+> Deriving a layout from a real file is not the same as deriving it from the vendor's header. The
+> cross-sums make a *count* field near-certain, but they say nothing about a field they do not
+> touch. Anything in the schema not backed by a cross-sum or a string/index oracle stays marked
+> until [`schema import`](../04-metadata-reader.md#8-il2zig-schema-import) can check it against
+> Unity 6000.3.11f1's own `GlobalMetadataFileInternals.h`.
+
+### v35, v38, v104 – v110 (Unity 6)
 Not catalogued here — derive each from the matching Unity install with
 [`il2zig schema import`](../04-metadata-reader.md#8-il2zig-schema-import) and record the diff in the
 schema file's `[meta] source_note`. That is the whole point of the schema design: this section
