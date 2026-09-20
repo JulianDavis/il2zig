@@ -9,13 +9,20 @@ namespace Il2Zig.Fixtures;
 public sealed class FixtureBuilder
 {
     private readonly List<ImageSpec> _images = [];
+    private readonly FieldOffsetMode _fieldOffsetMode;
 
     /// <param name="schema">
     /// Must be <c>"v39"</c> — the only version this task (T-1) targets (M0 is a narrow vertical
     /// slice; see doc 12's roadmap). The parameter exists so a second version can be added later
     /// without changing the public API shape, not because M0 supports choosing one.
     /// </param>
-    public FixtureBuilder(string schema)
+    /// <param name="fieldOffsetMode">
+    /// Which of the two real-world <c>Il2CppMetadataRegistration.fieldOffsets</c> shapes T-2's PE
+    /// writer should plant (doc 05 §6). Defaults to <see cref="FieldOffsetMode.Pointers"/> — the
+    /// shape doc 05 §6's own pseudocode initialises its scan to — so every existing call site that
+    /// predates this parameter keeps building the same fixture it always did.
+    /// </param>
+    public FixtureBuilder(string schema, FieldOffsetMode fieldOffsetMode = FieldOffsetMode.Pointers)
     {
         if (schema != "v39")
         {
@@ -23,6 +30,8 @@ public sealed class FixtureBuilder
                 $"""The fixture forge only supports schema "v39" in M0; got "{schema}".""",
                 nameof(schema));
         }
+
+        _fieldOffsetMode = fieldOffsetMode;
     }
 
     /// <summary>Declares one image (assembly), e.g. <c>"Assembly-CSharp.dll"</c>.</summary>
@@ -48,7 +57,7 @@ public sealed class FixtureBuilder
     /// </exception>
     public Fixture Build()
     {
-        var fixture = FixtureResolver.Resolve("v39", _images);
+        var fixture = FixtureResolver.Resolve("v39", _images, _fieldOffsetMode);
         var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
         if (diagnostics.HasErrors)
         {
