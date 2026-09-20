@@ -102,10 +102,42 @@ and their pairing simultaneously.
 > `start[i] == Σ count[0..i-1]` fails on a correct layout. Sort by start and test for a partition
 > instead.
 
+### `GameAssembly.dll` — section table
+
+Read straight out of the file's own headers, independently of the reader that now parses it.
+PE32+ (`0x20B`), `IMAGE_FILE_MACHINE_AMD64` (`0x8664`), preferred image base `0x180000000`.
+
+| Section | VA | Virtual size | Raw size | Characteristics | |
+|---|---|---|---|---|---|
+| `.text` | `0x00001000` | `0x005E8CD4` | `0x005E8E00` | `0x60000020` | **executable** |
+| `il2cpp` | `0x005EA000` | `0x03A2FA1C` | `0x03A2FC00` | `0x60000020` | **executable** |
+| `.rdata` | `0x0401A000` | `0x0107457A` | `0x01074600` | `0x40000040` | |
+| `.data` | `0x0508F000` | `0x00688734` | `0x003CA800` | `0xC0000040` | |
+| `.pdata` | `0x05718000` | `0x0031CA58` | `0x0031CC00` | `0x40000040` | |
+| `.fptable` | `0x05A35000` | `0x00000100` | `0x00000200` | `0xC0000040` | |
+| `.reloc` | `0x05A36000` | `0x0016A778` | `0x0016A800` | `0x42000040` | |
+
+Two facts here are worth carrying forward, because both contradict a reasonable first assumption:
+
+- **There are two executable sections, not one.** Unity puts the compiled method bodies in a
+  dedicated `il2cpp` section — ~61 MB of it, against `.text`'s ~6 MB — and both carry
+  `IMAGE_SCN_MEM_EXECUTE`. Any code that special-cases the name `.text`, rather than testing the
+  characteristics of whatever section contains the address, will reject the overwhelming majority
+  of real method pointers. This applies directly to the ≥95% executable-section spot-check in
+  [doc 05 §5.4](05-binary-analysis.md#54-validation-mandatory-for-all-strategies).
+- **`.data`'s virtual size exceeds its raw size by ~2.9 MB.** The zero-filled-tail rule in
+  [doc 05 §3](05-binary-analysis.md#3-pe-reader) is not a theoretical edge case on this binary; it
+  is nearly three megabytes of address space for which naive `rawOffset + (va - sectionVa)`
+  arithmetic yields a valid-looking file offset pointing at an unrelated section's bytes.
+
+`il2cpp_init` is present in the export table (371 exports in total, the expected `il2cpp_*` API
+surface plus zlib and WinRT activation entries) and resolves into an executable section.
+
 ### Not yet established
 
-- Anything on the binary side. `GameAssembly.dll` has not been parsed; registration discovery,
-  field-offset mode and method RVAs are all unverified.
+- Registration discovery, field-offset mode and method RVAs. The binary now parses — sections,
+  exports and VA↔offset mapping are verified above — but nothing has yet located
+  `Il2CppCodeRegistration` or resolved a single method address.
 - `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded.
 - Three fields of `Il2CppImageDefinition` and part of `Il2CppAssemblyDefinition` remain unknown;
   they are written as zero by the fixture forge and marked `TODO(M1)`.

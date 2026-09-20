@@ -20,32 +20,25 @@ public class PeImageTests
     private static bool RealGameAvailable => File.Exists(RealGamePath);
 
     /// <summary>
-    /// This project has no test-skipping package (e.g. Xunit.SkippableFact) referenced, and adding
-    /// one means editing <c>Il2Zig.Tests.Unit.csproj</c> — outside this task's "new files only"
-    /// remit for this directory. So "skip gracefully" (task brief: "the suite still passes on
-    /// another machine) — not fail") is implemented as a plain early return from an ordinary
-    /// <see cref="FactAttribute"/> test: xunit reports that as a pass, not a distinct "skipped"
-    /// result, but it satisfies the actual requirement — this suite is green on a machine without
-    /// the game installed.
+    /// Reports a genuine <c>Skipped</c> result, via <c>Xunit.SkippableFact</c>, when the game isn't
+    /// installed.
     /// </summary>
-    private static bool SkipIfRealGameMissing()
-    {
-        if (RealGameAvailable)
-        {
-            return false;
-        }
+    /// <remarks>
+    /// The obvious alternative — an early <c>return</c> from an ordinary <see cref="FactAttribute"/>
+    /// — is what this looked like originally, and it is wrong for this project specifically: xunit
+    /// scores it as <b>passed</b>, so a suite that asserted nothing at all is indistinguishable from
+    /// one that checked every byte of a 93 MB binary. That is the same failure doc 03 §4.3 forbids
+    /// in the tool itself ("never emit plausible garbage"), applied to the test suite, and it is
+    /// worth one package reference to make the distinction visible in <c>test.ps1</c>'s output.
+    /// </remarks>
+    private static void SkipIfRealGameMissing() =>
+        Skip.IfNot(RealGameAvailable,
+            $"'{RealGamePath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
 
-        Console.WriteLine($"SKIPPED: '{RealGamePath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
-        return true;
-    }
-
-    [Fact]
+    [SkippableFact]
     public void RealGame_Loads_AsPe32PlusX64()
     {
-        if (SkipIfRealGameMissing())
-        {
-            return;
-        }
+        SkipIfRealGameMissing();
 
         var result = PeImage.Load(RealGamePath);
         Assert.True(result.Ok, string.Join("; ", result.Diagnostics.Select(d => d.ToString())));
@@ -54,26 +47,20 @@ public class PeImageTests
         Assert.NotEmpty(image.Sections);
     }
 
-    [Fact]
+    [SkippableFact]
     public void RealGame_ExportsContainIl2cppInit()
     {
-        if (SkipIfRealGameMissing())
-        {
-            return;
-        }
+        SkipIfRealGameMissing();
 
         using var image = PeImage.Load(RealGamePath).Unwrap();
         Assert.Contains("il2cpp_init", image.Exports.Keys);
         Assert.True(image.IsInExecutableSection(image.Exports["il2cpp_init"]));
     }
 
-    [Fact]
+    [SkippableFact]
     public void RealGame_VaFileOffsetRoundTrips_ForEverySectionStart()
     {
-        if (SkipIfRealGameMissing())
-        {
-            return;
-        }
+        SkipIfRealGameMissing();
 
         using var image = PeImage.Load(RealGamePath).Unwrap();
         foreach (var section in image.Sections.Where(s => s.RawSize > 0))
@@ -85,13 +72,10 @@ public class PeImageTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void RealGame_TextSectionIsExecutable_DataSectionsAreNot()
     {
-        if (SkipIfRealGameMissing())
-        {
-            return;
-        }
+        SkipIfRealGameMissing();
 
         using var image = PeImage.Load(RealGamePath).Unwrap();
         var text = image.Sections.FirstOrDefault(s => s.Name == ".text");

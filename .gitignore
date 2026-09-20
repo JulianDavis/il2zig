@@ -16,3 +16,7 @@ samples/**/Build/
 # Fixture output and spike scratch
 tests/fixtures-out/
 spikes/**/gen/
+
+# Agent worktrees. The tooling creates these inside the repo; they are checkouts of this same
+# repository, not content of it. `.claude/` itself stays tracked — settings belong in the repo.
+.claude/worktrees/
