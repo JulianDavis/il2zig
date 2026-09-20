@@ -1,0 +1,209 @@
+# schemas/v39.toml — the only schema M1 supports (doc 12 roadmap retarget: M0-M4 read v39, not
+# v31, because the first real target — Ethyrial: Echoes of Yore — is v39; see docs/verified-games.md).
+#
+# Derivation: primarily the vendor header (see [meta] source_note below), cross-checked field by
+# field against Ethyrial's real global-metadata.dat using the doc 04 §3/ADR-0007 oracle — for a
+# fixed-stride table, size / count from the file's own header gives the struct's true byte size
+# exactly, straight from the file, independent of any assumption about field widths. Every struct
+# size below was confirmed this way. Where the two sources disagreed (see docs/appendix/
+# metadata-version-matrix.md §v39 for the full account), the real file wins: the vendor header
+# describes indices in their *deserialized* (in-memory) form and says explicitly that the
+# *serialized* (on-disk) width of an index "may be one, two, or four bytes... we use the smallest
+# possible representation... to minimize the size of the serialized metadata" — i.e. narrower
+# on-disk widths than the header's C struct are expected behaviour, not a bug in this schema.
+
+[meta]
+version      = "39"
+unity        = ["6000.3.11f1"]
+derived_from = "unity-header"
+source_note  = "Unity 6000.3.11f1 Editor/Data/il2cpp/libil2cpp/vm/GlobalMetadataFileInternals.h (struct field sets, header section list and order), cross-checked field-by-field against Ethyrial: Echoes of Yore's real global-metadata.dat (docs/verified-games.md) using the ADR-0007 size/count oracle"
+verified_by  = ["fixture:v39-doc11-example (Il2Zig.Tests.Unit.MetadataReaderTests, patched for a fixture-forge Image/Assembly gap — see the note below and schemas/v39.toml's own [struct.Il2CppImageDefinition] remarks)", "game:ethyrial-echoes-of-yore (Il2Zig.Tests.Unit.RealGameTests — full read, zero errors, every table count matches docs/verified-games.md exactly)"]
+
+# Feature predicates — the ONLY thing downstream code may branch on (ADR-0002).
+[features]
+code_gen_modules          = true    # >=24.2: per-assembly, token-keyed method pointers
+metadata_usages           = false   # gone at v27 (doc 04 appendix)
+attribute_data_blob       = true    # >=29: attributeData/attributeDataRanges
+attribute_index_table     = false   # pre-29 only
+windows_runtime_strings   = true    # >=27
+generic_adjustor_thunks   = true    # 24.5, >=27.1
+split_unresolved_calls    = true    # >=29.1
+return_parameter_token    = true    # >=31; present on Il2CppMethodDefinition below
+type_bits_layout          = "v27_2" # Il2CppType bitfield packing, doc 04 §4.1 (v39 postdates 27.2)
+exported_type_definitions = true    # >=24; v39 also carries exportedTypeStart/Count per Il2CppImageDefinition (see below)
+
+# ---------------------------------------------------------------------------------------------
+# The file header. ADR-0007: v39 uses Unity's Il2CppSectionMetadata{offset,size,count} — a 12-byte
+# triple, not doc 04 §2.1's original 8-byte (offset,size) pair. `sanity`/`version` are two bare
+# u32/i32 at 0x00/0x04 and are not listed here (ADR-0007). Section order below is taken directly
+# from the vendor header's Il2CppGlobalMetadataHeader struct (GlobalMetadataFileInternals.h) and
+# matches, field for field, what was previously derived empirically from the real file alone —
+# full agreement, no correction needed here.
+# ---------------------------------------------------------------------------------------------
+[header]
+entry  = "offset_size_count"
+fields = [
+  "stringLiterals", "stringLiteralData", "strings",
+  "events", "properties", "methods",
+  "parameterDefaultValues", "fieldDefaultValues", "fieldAndParameterDefaultValueData",
+  "fieldMarshaledSizes", "parameters", "fields",
+  "genericParameters", "genericParameterConstraints", "genericContainers",
+  "nestedTypes", "interfaces", "vtableMethods", "interfaceOffsets",
+  "typeDefinitions", "images", "assemblies",
+  "fieldRefs", "referencedAssemblies",
+  "attributeData", "attributeDataRanges",
+  "unresolvedIndirectCallParameterTypes", "unresolvedIndirectCallParameterRanges",
+  "windowsRuntimeTypeNames", "windowsRuntimeStrings",
+  "exportedTypeDefinitions",
+]
+
+# ---------------------------------------------------------------------------------------------
+# Structures. Field order is layout order (doc 04 §2.2); the reader computes each field's byte
+# offset by summing the widths of the fields before it — there is no padding between fields, and
+# several v39 structs are not uniformly 4-byte aligned (Il2CppTypeDefinition and
+# Il2CppMethodDefinition both carry fields at 2-mod-4 byte offsets; see docs/appendix/
+# metadata-version-matrix.md §v39).
+#
+# The ":<width>" suffix on a semantic type (e.g. "GenericContainerIndex:i16") is this schema's one
+# extension over doc 04 §2.3's literal type table — see the remarks on
+# Il2Zig.Core.Schema.FieldTypeVocabulary for why it exists: v39 serializes some index fields
+# narrower than their doc-04-documented i32 default, exactly as the vendor header's own comment
+# says is expected ("the smallest possible representation of an index").
+# ---------------------------------------------------------------------------------------------
+
+# 82 bytes — confirmed exactly by 1,721,918 / 20,999 (typeDefinitions.size / .count) on the real
+# file. elementTypeIndex (present pre-v39) is gone; there is no byte budget for it. Full field-by-
+# field evidence: Il2Zig.Fixtures.Layout.MetadataStructs.Il2CppTypeDefinitionRecord.
+[struct.Il2CppTypeDefinition]
+fields = [
+  { name = "nameIndex",              type = "StringIndex" },
+  { name = "namespaceIndex",         type = "StringIndex" },
+  { name = "byvalTypeIndex",         type = "TypeIndex" },
+  { name = "declaringTypeIndex",     type = "TypeIndex" },
+  { name = "parentIndex",            type = "TypeIndex" },
+  { name = "genericContainerIndex",  type = "GenericContainerIndex:i16" },
+  { name = "flags",                  type = "u32" },
+  { name = "fieldStart",             type = "FieldIndex" },
+  { name = "methodStart",            type = "MethodIndex" },
+  { name = "eventStart",             type = "EventIndex" },
+  { name = "propertyStart",          type = "PropertyIndex" },
+  { name = "nestedTypesStart",       type = "NestedTypeIndex" },
+  { name = "interfacesStart",        type = "InterfacesIndex" },
+  { name = "vtableStart",            type = "VTableIndex" },
+  { name = "interfaceOffsetsStart",  type = "InterfacesIndex" },
+  { name = "method_count",           type = "u16" },
+  { name = "property_count",         type = "u16" },
+  { name = "field_count",            type = "u16" },
+  { name = "event_count",            type = "u16" },
+  { name = "nested_type_count",      type = "u16" },
+  { name = "vtable_count",           type = "u16" },
+  { name = "interfaces_count",       type = "u16" },
+  { name = "interface_offsets_count",type = "u16" },
+  { name = "bitfield",               type = "u32" },
+  { name = "token",                  type = "Token" },
+]
+
+# 32 bytes — confirmed exactly by 4,339,744 / 135,617 (methods.size / .count) on the real file.
+# declaringType and genericContainerIndex are the two fields that shrank vs the pre-v39 (36-byte)
+# layout. Full field-by-field evidence: Il2Zig.Fixtures.Layout.MetadataStructs.Il2CppMethodDefinitionRecord.
+[struct.Il2CppMethodDefinition]
+fields = [
+  { name = "nameIndex",             type = "StringIndex" },
+  { name = "declaringType",         type = "TypeDefinitionIndex:u16" },
+  { name = "returnType",            type = "TypeIndex" },
+  { name = "returnParameterToken",  type = "Token" },
+  { name = "parameterStart",        type = "ParameterIndex" },
+  { name = "genericContainerIndex", type = "GenericContainerIndex:i16" },
+  { name = "token",                 type = "Token" },
+  { name = "flags",                 type = "u16" },
+  { name = "iflags",                type = "u16" },
+  { name = "slot",                  type = "u16" },
+  { name = "parameterCount",        type = "u16" },
+]
+
+# 12 bytes — confirmed exactly by 1,082,640 / 90,220 (fields.size / .count). Unchanged from the
+# vendor header (StringIndex + TypeIndex + u32, no narrowing observed).
+[struct.Il2CppFieldDefinition]
+fields = [
+  { name = "nameIndex", type = "StringIndex" },
+  { name = "typeIndex", type = "TypeIndex" },
+  { name = "token",     type = "Token" },
+]
+
+# 12 bytes — confirmed exactly by 1,711,332 / 142,611 (parameters.size / .count). Unchanged from
+# the vendor header.
+[struct.Il2CppParameterDefinition]
+fields = [
+  { name = "nameIndex", type = "StringIndex" },
+  { name = "token",     type = "Token" },
+  { name = "typeIndex", type = "TypeIndex" },
+]
+
+# 36 bytes — confirmed exactly by 5,832 / 162 (images.size / .count). This is the one struct where
+# the vendor header's literal C struct (40 bytes: nameIndex, assemblyIndex, typeStart, typeCount,
+# exportedTypeStart, exportedTypeCount, entryPointIndex, token, customAttributeStart,
+# customAttributeCount — 10 x i32) does NOT match what the real v39 file contains byte-for-byte,
+# though every field NAME the header declares is present in some form. Confirmed against the real
+# file directly (162 image records) with a systematic search over every plausible (start,count)
+# offset/width pair, not just the first pattern that looked plausible (an earlier pass of this
+# derivation mis-split this struct and got typeStart/typeCount wrong as a result — see
+# docs/appendix/metadata-version-matrix.md §v39 for that correction, kept in the record on purpose):
+#   - typeStart/typeCount move to right after assemblyIndex (as the vendor header's field ORDER
+#     says, unlike this schema's other structs where field order stayed put and only widths
+#     shrank). typeStart is i16; typeCount is a full u32 whose top 16 bits happen to be 0 for
+#     every one of the 162 images in this file (no image owns >65,535 types), so u16 vs u32 is not
+#     distinguishable from this file alone — u32 is kept because that's what the vendor header
+#     declares and nothing here contradicts it. Confirmed by an EXACT 0-based partition across all
+#     162 images summing to typeDefinitions.count (20,999), zero gaps or overlaps.
+#   - exportedTypeStart is narrowed to i16 (sentinel -1 when a image exports nothing, matching
+#     every other *Start field's convention in this schema) and exportedTypeCount stays a full
+#     u32. Confirmed by an exact running-sum match against every image's exportedTypeCount, and by
+#     Σ exportedTypeCount == exportedTypeDefinitions.count (3,169) exactly.
+#   - customAttributeStart/customAttributeCount (both i32/u32, vendor-header widths, unnarrowed)
+#     sit last, exactly where the vendor header puts them. Positionally very likely (an exact,
+#     gap-free 0-based partition across all 162 images, the same structural signature that
+#     confirmed every other *Start/*Count pair in this schema) but NOT stamped fully confirmed:
+#     the partition's total (51,470) is one short of attributeDataRanges.count (51,471), and this
+#     schema doesn't chase the discrepancy further because M1 doesn't need these two fields'
+#     values for anything.
+[struct.Il2CppImageDefinition]
+fields = [
+  { name = "nameIndex",              type = "StringIndex" },
+  { name = "assemblyIndex",          type = "AssemblyIndex" },
+  { name = "typeStart",              type = "TypeDefinitionIndex:i16" },
+  { name = "typeCount",              type = "u32" },
+  { name = "exportedTypeStart",      type = "TypeDefinitionIndex:i16" },
+  { name = "exportedTypeCount",      type = "u32" },
+  { name = "entryPointIndex",        type = "MethodIndex" },
+  { name = "token",                  type = "Token" },
+  { name = "customAttributeStart",   type = "i32" },
+  { name = "customAttributeCount",   type = "u32" },
+]
+
+# 68 bytes — confirmed exactly by 11,016 / 162 (assemblies.size / .count). Matches the vendor
+# header's Il2CppAssemblyDefinition exactly, including moduleToken (confirmed constant
+# 0x00000001 — ECMA Module table, rid 1 — across all 162 assemblies) and the nested
+# Il2CppAssemblyNameDefinition (48 bytes: 10 x i32 fields + an 8-byte public_key_token, per
+# PUBLIC_KEY_BYTE_LENGTH in il2cpp-metadata.h). aname.nameIndex confirmed against real assembly
+# simple names ("Game", "mscorlib", ...); the remaining aname.* fields are placed by position only
+# (a synthetic/fixture assembly has no real signing key or version info to cross-check against,
+# and this milestone doesn't need their values) — flagged, not guessed at.
+[struct.Il2CppAssemblyDefinition]
+fields = [
+  { name = "imageIndex",               type = "ImageIndex" },
+  { name = "token",                    type = "Token" },
+  { name = "moduleToken",              type = "Token" },
+  { name = "referencedAssemblyStart",  type = "i32" },
+  { name = "referencedAssemblyCount",  type = "i32" },
+  { name = "aname.nameIndex",          type = "StringIndex" },
+  { name = "aname.cultureIndex",       type = "StringIndex" },
+  { name = "aname.publicKeyIndex",     type = "StringIndex" },
+  { name = "aname.hashAlg",            type = "u32" },
+  { name = "aname.hashLen",            type = "i32" },
+  { name = "aname.flags",              type = "u32" },
+  { name = "aname.major",              type = "i32" },
+  { name = "aname.minor",              type = "i32" },
+  { name = "aname.build",              type = "i32" },
+  { name = "aname.revision",           type = "i32" },
+  { name = "aname.publicKeyToken",     type = "u64" },
+]

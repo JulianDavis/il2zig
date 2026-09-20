@@ -167,6 +167,83 @@ header.
 > until [`schema import`](../04-metadata-reader.md#8-il2zig-schema-import) can check it against
 > Unity 6000.3.11f1's own `GlobalMetadataFileInternals.h`.
 
+#### M1 update: checked against the vendor header
+
+M1 (`schemas/v39.toml`, `Il2Zig.Core/Metadata/**`) now has
+`GlobalMetadataFileInternals.h`/`il2cpp-metadata.h`/`il2cpp-blob.h` from the exact editor
+(6000.3.11f1) that built Ethyrial, and cross-checked every struct size in this appendix against it
+using the ADR-0007 oracle: for a fixed-stride table, `size / count` from the file's own header
+gives the struct's true byte size exactly, independent of any assumption about field widths.
+
+**Confirmed, no correction needed:**
+
+- The 31-section header list and order above is not just self-consistent — it is now confirmed
+  **directly** against `Il2CppGlobalMetadataHeader`'s literal field order in the vendor header.
+  Full agreement, field for field.
+- `Il2CppTypeDefinition` = 82 bytes, `Il2CppMethodDefinition` = 32 bytes: both confirmed exactly
+  by the `size / count` oracle (1,721,918 / 20,999 and 4,339,744 / 135,617). `Il2CppFieldDefinition`
+  and `Il2CppParameterDefinition` (12 bytes each) match the vendor header's literal struct
+  unchanged.
+- The vendor header explains *why* v39's index fields are narrower than doc 04 §2.3's "semantic
+  aliases are always i32" — its own comment on `GlobalMetadataFileInternals.h` says serialized
+  index width "may be one, two, or four bytes... we use the smallest possible representation... to
+  minimize the size of the serialized metadata." `genericContainerIndex` (i16 on
+  `Il2CppTypeDefinition`/`Il2CppMethodDefinition`) and `Il2CppMethodDefinition.declaringType` (u16)
+  are this in action, not a schema bug. `schemas/v39.toml`'s field-type vocabulary gained one
+  extension to say so explicitly — a `"<SemanticType>:<width>"` suffix
+  (e.g. `"GenericContainerIndex:i16"`) — see the remarks on `Il2Zig.Core.Schema.FieldTypeVocabulary`.
+
+**Corrected — the header caught a real mistake in this milestone's own first pass:**
+
+- `Il2CppImageDefinition` (36 bytes, confirmed via 5,832 / 162): an earlier derivation pass placed
+  `typeStart`/`typeCount` as the struct's *last* two fields (0x1C/0x20), by analogy with where
+  they sit in older IL2CPP metadata layouts. That was wrong. A systematic brute-force search over
+  every plausible `(start-offset, start-width, count-offset, count-width)` combination against all
+  162 real image records found exactly one clean, gap-free, zero-based partition summing to
+  `typeDefinitions.Count` (20,999): `typeStart` at **0x08** (`i16`), `typeCount` at **0x0A**
+  (`u32`) — i.e. right after `assemblyIndex`, matching the vendor header's *field order* (not its
+  widths). `exportedTypeStart`/`exportedTypeCount` (0x0E/0x10, `i16`+`u32`) were unaffected by the
+  correction and remain confirmed by an exact cross-sum against `exportedTypeDefinitions.Count`
+  (3,169). The struct's last two fields (0x1C/0x20, `i32`+`u32`) are very likely
+  `customAttributeStart`/`customAttributeCount` — same clean-partition signature — but the total
+  (51,470) is one short of `attributeDataRanges.Count` (51,471); this one field pair is flagged
+  `verified_by`-incomplete rather than confirmed, since M1 doesn't need its value for anything.
+  **This correction also exposed that `tests/Il2Zig.Fixtures/MetadataWriter.cs` writes images using
+  the old, now-known-wrong layout** — out of this task's scope to fix (fixture forge ownership is
+  separate), flagged for follow-up; M1's own fixture-based tests patch the affected bytes in
+  `tests/Il2Zig.Tests.Unit/V39FixturePatch.cs` rather than assume the fixture forge's output is
+  correct here.
+- `Il2CppAssemblyDefinition` (68 bytes, confirmed via 11,016 / 162): the fixture forge's
+  `Il2CppAssemblyDefinitionRecord.Unknown10` (`// TODO(M1)`) is **`moduleToken`** — present at
+  offset 0x08 exactly where the vendor header puts it, confirmed constant `0x00000001` (ECMA
+  Module table, rid 1) across all 162 real assemblies. `tests/Il2Zig.Fixtures/MetadataWriter.cs`
+  writes `0` there (it didn't know the field), which is a second, narrower fixture-forge gap this
+  task's fixture patch also works around.
+
+**A doc 04 §6 hard gate needed a real, narrow exception, found against the live file:**
+
+- `IL2019` ("every token has rid ≥ 1") is not quite true for `Il2CppParameterDefinition.token`: 173
+  of 142,611 real parameters (0.12%) have `token = 0x08000000` (rid 0) *and* an empty name —
+  compiler-generated parameters with no corresponding ECMA-335 Param row at all. This is the same
+  "absent" encoding doc 04 already documents for `Il2CppMethodDefinition.returnParameterToken`
+  (rid 0 there is "no explicit return-parameter row"); it turns out to apply to genuine
+  `Il2CppParameterDefinition.token` values too, not only the method-level reference field. M1's
+  reader does not run `IL2019` against `parameters[*].token` for this reason (see the comment at
+  the call site in `MetadataReader.ValidateRecords`).
+- Every real image/assembly has a normal rid-1 token **except** `"__Generated"` — Unity's own
+  synthetic pseudo-assembly for reverse-P/Invoke and COM/WinRT interop glue, present at
+  `images[161]`/`assemblies[161]` with `token = 0x00000000` and `moduleToken = 0x00000000`. Not
+  corrupt data — a module that was never compiled from C# has no ECMA module/assembly row to point
+  at. `IL2019` is skipped for exactly this one, by-name-matched record; every other image/assembly
+  stays a hard gate.
+
+**Still unverified:** `Il2CppTypeDefinition.bitfield`'s individual bits; the exact target table for
+`Il2CppImageDefinition`'s `customAttributeStart`/`customAttributeCount` (off by one from
+`attributeDataRanges.Count`, not chased further); the three `Il2CppAssemblyNameDefinition` fields
+(`hash_alg`/`flags`/version quad) the fixture forge already flagged as position-only. No cross-check
+against Il2CppDumper or Redux on this file has been done — M2's registration-discovery milestone is
+still the first one that needs the binary side at all.
+
 ### v35, v38, v104 – v110 (Unity 6)
 Not catalogued here — derive each from the matching Unity install with
 [`il2zig schema import`](../04-metadata-reader.md#8-il2zig-schema-import) and record the diff in the

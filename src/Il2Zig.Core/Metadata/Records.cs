@@ -1,0 +1,103 @@
+namespace Il2Zig.Core.Metadata;
+
+// A dumb, faithful representation of each v39 on-disk struct (doc 03 §3.1: "No interpretation, no
+// joining, no name resolution"). Every index field keeps its raw value (StringIndex, TypeIndex,
+// ...) — resolving a name or joining across tables is stage 3+'s job, not the reader's. Widths on
+// disk vary (see schemas/v39.toml); every field here is widened to the natural C# integer type for
+// its semantic role (e.g. a StringIndex is always `int` here even though v39 serializes some
+// index fields narrower), because "dumb and faithful" describes the reader's *values*, not the
+// bytes — MetadataFile is what downstream stages consume, and they should never need to know an
+// on-disk width.
+
+/// <summary>One <c>typeDefinitions</c> row (82 bytes on disk, v39). See
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppTypeDefinition]</c> and docs/appendix/
+/// metadata-version-matrix.md §v39.</summary>
+public readonly record struct Il2CppTypeDefinition(
+    int NameIndex,
+    int NamespaceIndex,
+    int ByvalTypeIndex,
+    int DeclaringTypeIndex,
+    int ParentIndex,
+    int GenericContainerIndex,
+    uint Flags,
+    int FieldStart,
+    int MethodStart,
+    int EventStart,
+    int PropertyStart,
+    int NestedTypesStart,
+    int InterfacesStart,
+    int VtableStart,
+    int InterfaceOffsetsStart,
+    int MethodCount,
+    int PropertyCount,
+    int FieldCount,
+    int EventCount,
+    int NestedTypeCount,
+    int VtableCount,
+    int InterfacesCount,
+    int InterfaceOffsetsCount,
+    uint Bitfield,
+    uint Token);
+
+/// <summary>One <c>methods</c> row (32 bytes on disk, v39).</summary>
+public readonly record struct Il2CppMethodDefinition(
+    int NameIndex,
+    int DeclaringType,
+    int ReturnType,
+    uint ReturnParameterToken,
+    int ParameterStart,
+    int GenericContainerIndex,
+    uint Token,
+    int Flags,
+    int Iflags,
+    int Slot,
+    int ParameterCount);
+
+/// <summary>One <c>fields</c> row (12 bytes on disk).</summary>
+public readonly record struct Il2CppFieldDefinition(int NameIndex, int TypeIndex, uint Token);
+
+/// <summary>One <c>parameters</c> row (12 bytes on disk).</summary>
+public readonly record struct Il2CppParameterDefinition(int NameIndex, uint Token, int TypeIndex);
+
+/// <summary>
+/// One <c>images</c> row (36 bytes on disk, v39) — see <c>schemas/v39.toml</c>'s remarks on
+/// <c>[struct.Il2CppImageDefinition]</c> for the derivation, including a correction to an earlier
+/// pass that mis-split <see cref="TypeStart"/>/<see cref="TypeCount"/>. <see cref="CustomAttributeStart"/>/
+/// <see cref="CustomAttributeCount"/> are positionally very likely but not fully confirmed — see
+/// the schema's remarks for exactly what's still open.
+/// </summary>
+public readonly record struct Il2CppImageDefinition(
+    int NameIndex,
+    int AssemblyIndex,
+    int TypeStart,
+    uint TypeCount,
+    int ExportedTypeStart,
+    uint ExportedTypeCount,
+    int EntryPointIndex,
+    uint Token,
+    int CustomAttributeStart,
+    uint CustomAttributeCount);
+
+/// <summary>The nested <c>Il2CppAssemblyNameDefinition</c> (48 bytes on disk).</summary>
+public readonly record struct Il2CppAssemblyName(
+    int NameIndex,
+    int CultureIndex,
+    int PublicKeyIndex,
+    uint HashAlg,
+    int HashLen,
+    uint Flags,
+    int Major,
+    int Minor,
+    int Build,
+    int Revision,
+    ulong PublicKeyToken);
+
+/// <summary>One <c>assemblies</c> row (68 bytes on disk, v39: imageIndex/token/moduleToken/
+/// referencedAssembly{Start,Count} + a nested <see cref="Il2CppAssemblyName"/>).</summary>
+public readonly record struct Il2CppAssemblyDefinition(
+    int ImageIndex,
+    uint Token,
+    uint ModuleToken,
+    int ReferencedAssemblyStart,
+    int ReferencedAssemblyCount,
+    Il2CppAssemblyName Name);
