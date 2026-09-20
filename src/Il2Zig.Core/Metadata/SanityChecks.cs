@@ -1,0 +1,188 @@
+using System.Collections.Immutable;
+using Il2Zig.Core.Diagnostics;
+using Il2Zig.Core.Schema;
+
+namespace Il2Zig.Core.Metadata;
+
+/// <summary>
+/// Doc 04 §6's hard gates: run after binding, every failure is <see cref="Severity.Error"/> (doc
+/// 03 §4.3 — sanity checks are hard gates, not warnings). Every check here has a fixture that
+/// trips it and one that passes (M-5's acceptance criterion) — see
+/// <c>tests/Il2Zig.Tests.Unit/SanityCheckTests.cs</c>.
+/// </summary>
+public static class SanityChecks
+{
+    /// <summary><c>IL2003</c>: no two non-empty sections overlap.</summary>
+    public static void CheckSectionsDoNotOverlap(DiagnosticBag bag, IReadOnlyList<HeaderEntry> entries)
+    {
+        var nonEmpty = entries.Where(e => e.Size > 0).OrderBy(e => e.Offset).ToArray();
+        for (var i = 1; i < nonEmpty.Length; i++)
+        {
+            if (nonEmpty[i].Offset < nonEmpty[i - 1].Offset + nonEmpty[i - 1].Size)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.SectionsOverlap,
+                    $"sections '{nonEmpty[i - 1].Name}' and '{nonEmpty[i].Name}' overlap",
+                    context: $"{nonEmpty[i - 1].Name}=[{nonEmpty[i - 1].Offset},{nonEmpty[i - 1].Offset + nonEmpty[i - 1].Size}) "
+                        + $"{nonEmpty[i].Name}=[{nonEmpty[i].Offset},{nonEmpty[i].Offset + nonEmpty[i].Size})",
+                    suggestion: "the schema's [header] field order probably doesn't match this file — check against ADR-0007.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>IL2010</c> ("the single highest-value check in the entire reader", doc 04 §3 step 6) and
+    /// <c>IL2011</c> (ADR-0007's <c>count</c> cross-check, only for
+    /// <see cref="HeaderEntryShape.OffsetSizeCount"/> schemas). Returns the table's record count,
+    /// or <c>null</c> if the stride check failed and the caller must not read any records.
+    /// </summary>
+    public static int? CheckTableStride(DiagnosticBag bag, HeaderEntry entry, int structSize, HeaderEntryShape shape)
+    {
+        if (structSize <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(structSize), structSize, "struct size must be positive.");
+        }
+
+        if (entry.Size % structSize != 0)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.TableSizeNotMultipleOfStructSize,
+                $"table '{entry.Name}' size {entry.Size} is not a multiple of struct size {structSize}",
+                suggestion: "wrong metadata version? re-check --force-version and the schema's struct definitions.");
+            return null;
+        }
+
+        var computedCount = entry.Size / structSize;
+
+        if (shape == HeaderEntryShape.OffsetSizeCount && entry.Count != computedCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.TableCountMismatch,
+                $"table '{entry.Name}': size/structSize = {computedCount}, but the file's own header count is {entry.Count}",
+                context: $"size={entry.Size} structSize={structSize}",
+                suggestion: "the schema's struct size for this table is wrong by a factor that happens to divide evenly — "
+                    + "re-derive it against the vendor header (ADR-0007).");
+        }
+
+        return computedCount;
+    }
+
+    /// <summary><c>IL2012</c>: Σ <c>typeDef.method_count</c> == <c>methods.Count</c>.</summary>
+    public static void CheckMethodCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppTypeDefinition> types, int methodsCount)
+    {
+        long sum = 0;
+        foreach (var t in types)
+        {
+            sum += t.MethodCount;
+        }
+
+        if (sum != methodsCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MethodCountCrossSumMismatch,
+                $"Σ typeDefinitions[*].method_count ({sum}) != methods.Count ({methodsCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppTypeDefinition's field layout.");
+        }
+    }
+
+    /// <summary><c>IL2013</c>: Σ <c>typeDef.field_count</c> == <c>fields.Count</c>.</summary>
+    public static void CheckFieldCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppTypeDefinition> types, int fieldsCount)
+    {
+        long sum = 0;
+        foreach (var t in types)
+        {
+            sum += t.FieldCount;
+        }
+
+        if (sum != fieldsCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.FieldCountCrossSumMismatch,
+                $"Σ typeDefinitions[*].field_count ({sum}) != fields.Count ({fieldsCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppTypeDefinition's field layout.");
+        }
+    }
+
+    /// <summary><c>IL2014</c>: Σ <c>method.parameterCount</c> == <c>parameters.Count</c>.</summary>
+    public static void CheckParameterCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppMethodDefinition> methods, int parametersCount)
+    {
+        long sum = 0;
+        foreach (var m in methods)
+        {
+            sum += m.ParameterCount;
+        }
+
+        if (sum != parametersCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.ParameterCountCrossSumMismatch,
+                $"Σ methods[*].parameterCount ({sum}) != parameters.Count ({parametersCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppMethodDefinition's field layout.");
+        }
+    }
+
+    /// <summary><c>IL2015</c>: Σ <c>image.typeCount</c> == <c>typeDefinitions.Count</c>.</summary>
+    public static void CheckTypeCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppImageDefinition> images, int typeDefinitionsCount)
+    {
+        long sum = 0;
+        foreach (var img in images)
+        {
+            sum += img.TypeCount;
+        }
+
+        if (sum != typeDefinitionsCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.TypeCountCrossSumMismatch,
+                $"Σ images[*].typeCount ({sum}) != typeDefinitions.Count ({typeDefinitionsCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppImageDefinition's field layout.");
+        }
+    }
+
+    /// <summary><c>IL2016</c>: every <c>StringIndex &lt; stringBlob.Length</c>. Reports at most
+    /// once per throttle window per table to avoid flooding on a badly-misread file — see the
+    /// remarks on the throttle constant.</summary>
+    public static void CheckStringIndex(DiagnosticBag bag, string table, int recordIndex, string field, int value, int stringBlobLength)
+    {
+        if (value < 0 || value >= stringBlobLength)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.StringIndexOutOfRange,
+                $"{table}[{recordIndex}].{field} = {value} is out of range for the string blob (length {stringBlobLength})",
+                suggestion: "the schema's field layout is probably wrong for this table — check offsets against ADR-0007/the vendor header.");
+        }
+    }
+
+    /// <summary>
+    /// <c>IL2017</c>: every <c>TypeIndex &lt; types.Count</c> or <c>== -1</c>. M1 (metadata-only)
+    /// has no binary-side <c>Il2CppMetadataRegistration.types</c> array to bound-check against
+    /// (doc 04 §4: the <c>types</c> array lives entirely on the binary side) — this asserts only
+    /// the weaker "sentinel or non-negative" property, the same limitation
+    /// <c>Il2Zig.Fixtures.FixtureVerifier</c> documents for the same reason. The full bounds check
+    /// is a binary-analysis milestone's job (doc 05).
+    /// </summary>
+    public static void CheckTypeIndexSentinelOrNonNegative(DiagnosticBag bag, string table, int recordIndex, string field, int value)
+    {
+        if (value < -1)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.TypeIndexOutOfRange,
+                $"{table}[{recordIndex}].{field} = {value} is neither -1 (no value) nor a non-negative index",
+                suggestion: "a TypeIndex must be -1 or >= 0 — this file or schema is corrupt.");
+        }
+    }
+
+    /// <summary><c>IL2018</c>: <c>images.Count == assemblies.Count</c> (v24+).</summary>
+    public static void CheckImageAssemblyCount(DiagnosticBag bag, int imagesCount, int assembliesCount)
+    {
+        if (imagesCount != assembliesCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.ImageAssemblyCountMismatch,
+                $"images.Count ({imagesCount}) != assemblies.Count ({assembliesCount})",
+                suggestion: "every IL2CPP image is exactly one assembly's one module (v24+) — a mismatch means a wrong schema or a truncated file.");
+        }
+    }
+
+    /// <summary><c>IL2019</c>: every token's rid must be &gt;= 1.</summary>
+    public static void CheckToken(DiagnosticBag bag, string table, int recordIndex, uint token)
+    {
+        var rid = token & 0x00FF_FFFFu;
+        if (rid < 1)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.TokenRidInvalid,
+                $"{table}[{recordIndex}].token = 0x{token:X8} has rid {rid} < 1",
+                suggestion: "a token's rid is 1-based; rid 0 with a real table id is corrupt data or a misread field offset.");
+        }
+    }
+}

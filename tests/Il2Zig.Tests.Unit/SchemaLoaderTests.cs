@@ -1,0 +1,292 @@
+using Il2Zig.Core.Metadata;
+using Il2Zig.Core.Schema;
+
+namespace Il2Zig.Tests.Unit;
+
+/// <summary>
+/// M-1 acceptance (doc 04 §9): "Round-trips a hand-written v29.1 schema; rejects malformed with
+/// line numbers." M1 targets v39 only, so this tests a hand-written v39-shaped schema plus the
+/// real <c>schemas/v39.toml</c>, and a battery of deliberately malformed TOML snippets.
+/// </summary>
+public class SchemaLoaderTests
+{
+    private const string ValidSchema = """
+        [meta]
+        version = "39"
+        unity = ["6000.3.11f1"]
+        derived_from = "unity-header"
+        source_note = "test fixture"
+        verified_by = ["fixture:test"]
+
+        [features]
+        code_gen_modules = true
+        metadata_usages = false
+        type_bits_layout = "v27_2"
+
+        [header]
+        entry = "offset_size_count"
+        fields = ["stringLiterals", "typeDefinitions", "methods"]
+
+        [struct.Il2CppTypeDefinition]
+        fields = [
+          { name = "nameIndex", type = "StringIndex" },
+          { name = "genericContainerIndex", type = "GenericContainerIndex:i16" },
+          { name = "token", type = "Token" },
+        ]
+
+        [struct.Il2CppMethodDefinition]
+        fields = [
+          { name = "nameIndex", type = "StringIndex" },
+          { name = "declaringType", type = "TypeDefinitionIndex:u16" },
+        ]
+        """;
+
+    [Fact]
+    public void Load_ValidSchema_RoundTripsMetaFeaturesHeaderAndStructs()
+    {
+        var result = SchemaLoader.Load(ValidSchema, "test.toml");
+
+        Assert.False(result.Diagnostics.HasErrors);
+        var schema = result.Unwrap();
+
+        Assert.Equal("39", schema.Meta.Version);
+        Assert.Equal("6000.3.11f1", Assert.Single(schema.Meta.Unity));
+        Assert.Equal("unity-header", schema.Meta.DerivedFrom);
+        Assert.Equal("fixture:test", Assert.Single(schema.Meta.VerifiedBy));
+
+        Assert.True(schema.Features.Has("code_gen_modules"));
+        Assert.False(schema.Features.Has("metadata_usages"));
+        Assert.Equal("v27_2", schema.Features.GetEnum("type_bits_layout"));
+
+        Assert.Equal(HeaderEntryShape.OffsetSizeCount, schema.Header.Entry);
+        // .ToArray(): ImmutableArray<T> implements IEquatable<ImmutableArray<T>> by comparing the
+        // underlying array *reference*, not elements — Assert.Equal prefers that overload over
+        // element-wise comparison, so two independently-built ImmutableArrays never compare equal
+        // without normalising to a plain array first.
+        Assert.Equal(["stringLiterals", "typeDefinitions", "methods"], schema.Header.Fields.ToArray());
+
+        var typeDef = schema.GetStruct("Il2CppTypeDefinition");
+        Assert.Equal(3, typeDef.Fields.Length);
+        Assert.Equal("nameIndex", typeDef.Fields[0].Name);
+        Assert.Equal(FieldKind.I32, typeDef.Fields[0].Kind);
+        Assert.Equal(SemanticKind.StringIndex, typeDef.Fields[0].Semantic);
+        Assert.Equal(FieldKind.I16, typeDef.Fields[1].Kind);
+        Assert.Equal(SemanticKind.GenericContainerIndex, typeDef.Fields[1].Semantic);
+
+        var methodDef = schema.GetStruct("Il2CppMethodDefinition");
+        Assert.Equal(FieldKind.U16, methodDef.Fields[1].Kind);
+        Assert.Equal(SemanticKind.TypeDefinitionIndex, methodDef.Fields[1].Semantic);
+    }
+
+    [Fact]
+    public void Load_RealV39Schema_ParsesAndProducesExpectedStructSizes()
+    {
+        var path = Path.Combine(TestPaths.SchemasDirectory, "v39.toml");
+        var text = File.ReadAllText(path);
+
+        var result = SchemaLoader.Load(text, path);
+
+        Assert.False(result.Diagnostics.HasErrors);
+        var schema = result.Unwrap();
+
+        Assert.Equal("39", schema.Meta.Version);
+        Assert.Equal(HeaderEntryShape.OffsetSizeCount, schema.Header.Entry);
+        Assert.Equal(31, schema.Header.Fields.Length);
+
+        // The ADR-0007 oracle's confirmed struct sizes (docs/appendix/metadata-version-matrix.md §v39).
+        Assert.Equal(82, StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition")).Size);
+        Assert.Equal(32, StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition")).Size);
+        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition")).Size);
+        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition")).Size);
+        Assert.Equal(36, StructReader.Bind(schema.GetStruct("Il2CppImageDefinition")).Size);
+        Assert.Equal(68, StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition")).Size);
+    }
+
+    [Theory]
+    [InlineData("[meta]\nversion = [1, 2\n")] // unterminated array -> syntax error
+    [InlineData("this is not valid toml at all {{{\n")]
+    public void Load_SyntaxError_ReportsIL2007WithLineNumber(string malformed)
+    {
+        var result = SchemaLoader.Load(malformed, "bad.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        var diag = Assert.Single(result.Diagnostics);
+        Assert.Equal("IL2007", diag.Code);
+        Assert.NotNull(diag.Context);
+        Assert.Matches(@"bad\.toml:\d+:\d+", diag.Context!);
+    }
+
+    [Fact]
+    public void Load_UnknownTopLevelKey_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = []
+
+            [nonsense]
+            whatever = 1
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_UnknownKeyInMetaTable_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+            surprise_key = "oops"
+
+            [header]
+            entry = "offset_size_count"
+            fields = []
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_MissingRequiredMetaKey_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+
+            [header]
+            entry = "offset_size_count"
+            fields = []
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_UnknownHeaderEntryShape_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "something_else"
+            fields = ["a"]
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_UnknownFieldType_ReportsIL2009()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["a"]
+
+            [struct.Foo]
+            fields = [ { name = "bar", type = "NotAType" } ]
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2009");
+    }
+
+    [Fact]
+    public void Load_UnknownKeyInStructFieldEntry_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["a"]
+
+            [struct.Foo]
+            fields = [ { name = "bar", type = "i32", offset = 4 } ]
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Theory]
+    [InlineData("u8", FieldKind.U8)]
+    [InlineData("i8", FieldKind.I8)]
+    [InlineData("u16", FieldKind.U16)]
+    [InlineData("i16", FieldKind.I16)]
+    [InlineData("u32", FieldKind.U32)]
+    [InlineData("i32", FieldKind.I32)]
+    [InlineData("u64", FieldKind.U64)]
+    [InlineData("i64", FieldKind.I64)]
+    [InlineData("ptr", FieldKind.Ptr)]
+    public void Load_RawPrimitiveTypes_ParseWithNoSemanticKind(string typeName, FieldKind expectedKind)
+    {
+        var text = $$"""
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["a"]
+
+            [struct.Foo]
+            fields = [ { name = "bar", type = "{{typeName}}" } ]
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.False(result.Diagnostics.HasErrors);
+        var field = result.Unwrap().GetStruct("Foo").Fields[0];
+        Assert.Equal(expectedKind, field.Kind);
+        Assert.Equal(SemanticKind.None, field.Semantic);
+    }
+}

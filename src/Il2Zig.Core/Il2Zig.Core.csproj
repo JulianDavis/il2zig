@@ -6,4 +6,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Schema/SchemaLoader.cs uses only the syntax/model API (Toml.Parse -> DocumentSyntax,
+         Toml.ToModel(doc) -> TomlTable), never the reflection-based Toml.ToModel<T>() binder,
+         because Directory.Build.props sets IsAotCompatible and reflection binding breaks AOT. -->
+    <PackageReference Include="Tomlyn" Version="2.10.1" />
+  </ItemGroup>
+
 </Project>
