@@ -35,7 +35,7 @@ public class MetadataReaderTests
         var fx = BuildDoc11Example();
         var schemas = LoadSchemas();
 
-        var result = MetadataReader.Read(V39FixturePatch.Apply(fx), schemas);
+        var result = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), schemas);
 
         Assert.False(result.Diagnostics.HasErrors, string.Join("\n", result.Diagnostics));
         Assert.True(result.Ok);
@@ -47,7 +47,7 @@ public class MetadataReaderTests
         var fx = BuildDoc11Example();
         var schemas = LoadSchemas();
 
-        var file = MetadataReader.Read(V39FixturePatch.Apply(fx), schemas).Unwrap();
+        var file = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), schemas).Unwrap();
 
         // Cross-checked against Fixture's own counts — computed by FixtureResolver, a component
         // independent of MetadataReader — rather than a hand-picked literal, per doc 11 §2's "a
@@ -64,7 +64,7 @@ public class MetadataReaderTests
         var fx = BuildDoc11Example();
         var schemas = LoadSchemas();
 
-        var file = MetadataReader.Read(V39FixturePatch.Apply(fx), schemas).Unwrap();
+        var file = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), schemas).Unwrap();
 
         Assert.Equal(39, file.Version.Major);
         Assert.Null(file.Version.Minor);
@@ -77,7 +77,7 @@ public class MetadataReaderTests
         var fx = BuildDoc11Example();
         var schemas = LoadSchemas();
 
-        var file = MetadataReader.Read(V39FixturePatch.Apply(fx), schemas).Unwrap();
+        var file = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), schemas).Unwrap();
 
         var playerController = file.TypeDefinitions.Single(t => file.GetString(t.NameIndex) == "PlayerController");
         Assert.Equal("Game", file.GetString(playerController.NamespaceIndex));
@@ -95,7 +95,7 @@ public class MetadataReaderTests
     {
         var fx = BuildDoc11Example();
         var schemas = LoadSchemas();
-        var file = MetadataReader.Read(V39FixturePatch.Apply(fx), schemas).Unwrap();
+        var file = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), schemas).Unwrap();
 
         var t = file.TypeDefinitions.Single(t => file.GetString(t.NameIndex) == "PlayerController");
         var first = file.GetString(t.NameIndex);
@@ -111,7 +111,7 @@ public class MetadataReaderTests
     public void Read_FixtureWithInvalidUtf8InStringBlob_ReportsIL2020ButStillSucceeds()
     {
         var fx = BuildDoc11Example();
-        var bytes = V39FixturePatch.Apply(fx);
+        var bytes = fx.GlobalMetadataBytes.ToArray();
 
         // Corrupt one byte of "PlayerController" in the strings blob to an invalid UTF-8 lead
         // byte (0xFF is never valid in UTF-8), without changing the string's length or the NUL

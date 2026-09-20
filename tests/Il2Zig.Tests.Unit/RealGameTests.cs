@@ -6,19 +6,17 @@ namespace Il2Zig.Tests.Unit;
 /// <summary>
 /// The end-to-end check (M1 task 8): run the reader against the real
 /// Ethyrial: Echoes of Yore metadata file and confirm the counts match
-/// <c>docs/verified-games.md</c>. Skips gracefully (passes without asserting anything) when the
-/// file is absent, so the suite still passes on a machine without the game — see
-/// <see cref="TestPaths.RealEthyrialMetadataPath"/>.
+/// <c>docs/verified-games.md</c>. Reports a genuine <c>Skipped</c> result when the game isn't
+/// installed, so the suite stays green on another machine without a test that asserted nothing
+/// masquerading as one that passed — see <see cref="PeImageTests"/> for the full reasoning.
 /// </summary>
 public class RealGameTests
 {
-    [Fact]
+    [SkippableFact]
     public void Read_RealEthyrialMetadata_CountsMatchVerifiedGamesDoc()
     {
-        if (!File.Exists(TestPaths.RealEthyrialMetadataPath))
-        {
-            return; // Not this machine's problem — see the remarks on TestPaths.RealEthyrialMetadataPath.
-        }
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
 
         var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
         var bytes = File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath);

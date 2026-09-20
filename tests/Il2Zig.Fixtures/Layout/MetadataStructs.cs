@@ -205,10 +205,10 @@ internal readonly record struct Il2CppParameterDefinitionRecord(
 }
 
 /// <summary>
-/// Layout source: re-derived from the real v39 game file. Only 4 of the 9 fields are independently
-/// confirmed; the rest are placed by position only (their byte width is certain — the struct's
-/// total size is an exact 36-byte stride over 162 real records — but their individual meaning
-/// isn't needed by anything this fixture forge emits, so it was not chased further).
+/// Layout source: Unity 6000.3.11f1's <c>GlobalMetadataFileInternals.h</c> for field order and
+/// names, reconciled against the real v39 game file for widths and offsets — the header declares
+/// ten i32/u32 fields (40 bytes) where the file stores 36, so it cannot be transcribed directly.
+/// All ten fields are now placed; see the correction note below for the one that was wrong.
 /// </summary>
 /// <remarks>
 /// Confirmed fields:
@@ -222,36 +222,53 @@ internal readonly record struct Il2CppParameterDefinitionRecord(
 /// record — every IL2CPP image is one assembly's one module. HIGH confidence, and it's the value
 /// <see cref="MetadataConstants.ImageToken"/> already assumed before this file was available for
 /// checking, now confirmed rather than guessed.</item>
-/// <item>typeStart/typeCount (+0x1C/+0x20): exactly cross-validated by chaining —
-/// <c>images[n].typeStart == images[n-1].typeStart + images[n-1].typeCount</c> holds precisely for
-/// every one of the first 5 records (0→8441→10202→13636→15505). HIGH confidence — exact
-/// cross-sum.</item>
 /// </list>
 /// <para>
-/// Unconfirmed (position certain, meaning not chased — not needed for anything this forge emits):
-/// // TODO(M1): +0x08 — large, non-index-like varying values across images; possibly a name hash.
-/// // TODO(M1): +0x0C — constant 0xFFFF0000 across the sampled records; meaning unclear.
-/// // TODO(M1): +0x10 — constant 0 across the sampled records; meaning unclear.
-/// // TODO(M1): +0x14 — constant -1 across the sampled records; plausibly entryPointIndex (only
-/// // one image in a whole game is the entry assembly, so -1 dominating fits), but not verified
-/// // against the one record that should differ.
-/// The writer emits 0 for the two purely-unknown slots and -1 for the entryPointIndex candidate,
-/// which keeps every emitted image self-consistent without asserting a meaning for bytes this
-/// forge doesn't act on.
+/// <b>Corrected in M1 — the original derivation was wrong, and how it was wrong is worth keeping.</b>
+/// This struct first placed <c>typeStart</c>/<c>typeCount</c> at +0x1C/+0x20, on the strength of a
+/// chain that really does hold in the real file: <c>rec[n].0x1C == rec[n-1].0x1C + rec[n-1].0x20</c>,
+/// running 0→8441→10202→13636→15505. The chain is real; the labels were not. 8,441 is not a count
+/// of types — the whole game has 20,999 — it is a count of custom attributes, and the pair at
+/// +0x1C/+0x20 is <c>customAttributeStart</c>/<c>customAttributeCount</c>. Finding *a* valid
+/// partition is not the same as finding the *intended* one, and a second (start, count) pair in the
+/// same struct is exactly where that distinction bites.
+/// </para>
+/// <para>
+/// The real layout, established in M1 against both Unity 6000.3.11f1's
+/// <c>GlobalMetadataFileInternals.h</c> (field order and names) and the real file (widths and
+/// offsets, which the header does <i>not</i> predict — it declares 40 bytes of i32 where the file
+/// stores 36): <c>nameIndex</c> i32 +0x00, <c>assemblyIndex</c> i32 +0x04, <c>typeStart</c> <b>i16</b>
+/// +0x08, <c>typeCount</c> u32 +0x0A, <c>exportedTypeStart</c> <b>i16</b> +0x0E,
+/// <c>exportedTypeCount</c> u32 +0x10, <c>entryPointIndex</c> i32 +0x14, <c>token</c> u32 +0x18,
+/// <c>customAttributeStart</c> i32 +0x1C, <c>customAttributeCount</c> u32 +0x20. Two independent
+/// exact partitions confirm it: types tile [0, 20,999) across all 162 images with zero gaps, and
+/// custom attributes tile their own range. A 32-bit read at +0x08 yields 0x0AE50000, which is what
+/// pins <c>typeStart</c> to 16 bits rather than leaving it a matter of taste.
+/// </para>
+/// <para>
+/// // TODO: <c>typeStart</c> being i16 caps a file at 32,767 types if it is signed (65,535 if it is
+/// // really u16 — this file cannot tell, since Ethyrial's 20,999 fits comfortably in either). No
+/// // sanity check currently notices an overflow here, because IL2015 sums <c>typeCount</c>, which
+/// // is unaffected. Worth a partition check rather than a sum check when a bigger game turns up.
 /// </para>
 /// </remarks>
 internal readonly record struct Il2CppImageDefinitionRecord(
     int NameIndex,
+    short TypeStart,
+    uint TypeCount,
+    short ExportedTypeStart,
+    uint ExportedTypeCount,
     int AssemblyIndex,
-    int Unknown08,
-    int Unknown0C,
-    int Unknown10,
     int EntryPointIndex,
     uint Token,
-    int TypeStart,
-    int TypeCount)
+    int CustomAttributeStart,
+    uint CustomAttributeCount)
 {
-    /// <summary>9×4 = 36 bytes, matching the real file's <c>images</c> stride exactly.</summary>
+    /// <summary>
+    /// 36 bytes, matching the real file's <c>images</c> stride (5,832 / 162) exactly. Eight i32/u32
+    /// fields plus two i16 (<c>typeStart</c>, <c>exportedTypeStart</c>) — see the remarks above for
+    /// why two of the ten are narrow.
+    /// </summary>
     public const int Size = 36;
 }
 
@@ -270,26 +287,27 @@ internal readonly record struct Il2CppImageDefinitionRecord(
 /// Il2CppAssemblyNameDefinition genuinely starts at +0x14 and that the struct grew one extra field.
 /// HIGH confidence for all of the above.
 /// <para>
-/// // TODO(M1): +0x08/+0x0C/+0x10 are placed by position only (referencedAssemblyStart,
-/// // referencedAssemblyCount, and one unidentified extra field, in that order is the writer's
-/// // best guess given the pre-v39 field names) — not independently cross-validated the way
-/// // imageIndex/token/aname.nameIndex were. This fixture forge never emits a non-empty
-/// // referencedAssemblies table, so it doesn't matter for correctness here, only for T-2's
-/// // benefit if it ever wants to plant referenced-assembly data.
+/// <b>Resolved in M1.</b> The "one unidentified extra field" is <c>moduleToken</c>, and it sits at
+/// +0x08 — <i>before</i> the referenced-assembly pair, not after it, so the original guess had all
+/// three fields in the wrong slots. Unity's own header gives the order
+/// (<c>imageIndex, token, moduleToken, referencedAssemblyStart, referencedAssemblyCount, aname</c>)
+/// and the real file confirms the value: <c>moduleToken</c> is a constant <c>0x00000001</c> — the
+/// ECMA Module table, rid 1 — across all 162 assemblies. The forge previously wrote <c>0</c> there,
+/// which would have tripped doc 04 §6's IL2019 (<c>rid &gt;= 1</c>) the moment a reader looked at it.
 /// </para>
 /// </remarks>
 internal readonly record struct Il2CppAssemblyDefinitionRecord(
     int ImageIndex,
     uint Token,
+    uint ModuleToken,
     int ReferencedAssemblyStart,
     int ReferencedAssemblyCount,
-    int Unknown10,
     Il2CppAssemblyNameDefinitionRecord Name)
 {
     /// <summary>
-    /// 4×4 (imageIndex, token, refStart, refCount, unknown10 — 5×4=20) +
+    /// 5×4 (imageIndex, token, moduleToken, refStart, refCount = 20) +
     /// sizeof(Il2CppAssemblyNameDefinitionRecord) (48) = 68 bytes, matching the real file's
-    /// <c>assemblies</c> stride exactly.
+    /// <c>assemblies</c> stride (11,016 / 162) exactly.
     /// </summary>
     public const int Size = 20 + Il2CppAssemblyNameDefinitionRecord.Size;
 }

@@ -240,8 +240,8 @@ internal static class MetadataWriter
         return buffer;
     }
 
-    // Il2CppImageDefinitionRecord, 36 bytes — see Layout/MetadataStructs.cs; three fields' exact
-    // meaning is unconfirmed (TODO(M1) there), so this forge writes 0 for them.
+    // Il2CppImageDefinitionRecord, 36 bytes — see Layout/MetadataStructs.cs, whose remarks carry
+    // the full field-by-field provenance and the M1 correction to typeStart/typeCount.
     private static byte[] WriteImages(IReadOnlyList<WriterImage> images, StringTable strings)
     {
         var buffer = new byte[images.Count * Il2CppImageDefinitionRecord.Size];
@@ -251,21 +251,33 @@ internal static class MetadataWriter
             var rec = buffer.AsSpan(i * Il2CppImageDefinitionRecord.Size, Il2CppImageDefinitionRecord.Size);
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x00..], strings.IndexOf(img.Name));
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], img.AssemblyIndex);
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x08..], 0); // unknown (TODO M1)
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], 0); // unknown (TODO M1)
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x10..], 0); // unknown (TODO M1)
+
+            // typeStart is genuinely 16-bit on disk (Layout/MetadataStructs.cs). A fixture that
+            // declared more than short.MaxValue types could not be represented, and silently
+            // truncating would plant exactly the kind of wrong-but-plausible data doc 11 §2 says a
+            // fixture must never contain — so refuse instead.
+            if (img.TypeStart > short.MaxValue)
+            {
+                throw new InvalidOperationException(
+                    $"image '{img.Name}' has typeStart {img.TypeStart}, which does not fit v39's 16-bit "
+                    + $"Il2CppImageDefinition.typeStart (max {short.MaxValue}).");
+            }
+
+            BinaryPrimitives.WriteInt16LittleEndian(rec[0x08..], (short)img.TypeStart);
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[0x0A..], (uint)img.TypeCount);
+            BinaryPrimitives.WriteInt16LittleEndian(rec[0x0E..], unchecked((short)MetadataConstants.InvalidIndex)); // exportedTypeStart: fixtures export nothing
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[0x10..], 0); // exportedTypeCount
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x14..], MetadataConstants.InvalidIndex); // entryPointIndex: no entry point in fixtures
             BinaryPrimitives.WriteUInt32LittleEndian(rec[0x18..], img.Token);
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x1C..], img.TypeStart);
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x20..], img.TypeCount);
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x1C..], 0); // customAttributeStart
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[0x20..], 0); // customAttributeCount: fixtures emit no attribute data
         }
 
         return buffer;
     }
 
-    // Il2CppAssemblyDefinitionRecord, 68 bytes — see Layout/MetadataStructs.cs; referencedAssembly*
-    // and one extra field are unconfirmed (TODO(M1) there); this forge never populates
-    // referencedAssemblies, so 0/0 is both simple and correct.
+    // Il2CppAssemblyDefinitionRecord, 68 bytes — see Layout/MetadataStructs.cs. This forge never
+    // populates referencedAssemblies, so 0/0 is both simple and correct for that pair.
     private static byte[] WriteAssemblies(IReadOnlyList<WriterAssembly> assemblies, StringTable strings, int emptyCultureIndex)
     {
         var buffer = new byte[assemblies.Count * Il2CppAssemblyDefinitionRecord.Size];
@@ -275,9 +287,9 @@ internal static class MetadataWriter
             var rec = buffer.AsSpan(i * Il2CppAssemblyDefinitionRecord.Size, Il2CppAssemblyDefinitionRecord.Size);
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x00..], a.ImageIndex);
             BinaryPrimitives.WriteUInt32LittleEndian(rec[0x04..], a.Token);
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x08..], 0); // referencedAssemblyStart: none emitted
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], 0); // referencedAssemblyCount: none emitted
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x10..], 0); // unknown (TODO M1)
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[0x08..], MetadataConstants.ImageToken); // moduleToken: ECMA Module table, rid 1 — constant across all 162 real assemblies
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], 0); // referencedAssemblyStart: none emitted
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x10..], 0); // referencedAssemblyCount: none emitted
 
             var aname = rec[0x14..];
             BinaryPrimitives.WriteInt32LittleEndian(aname[0x00..], strings.IndexOf(SimpleAssemblyName(a.Name)));

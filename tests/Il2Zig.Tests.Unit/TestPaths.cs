@@ -26,8 +26,8 @@ internal static class TestPaths
     public static string SchemasDirectory => Path.Combine(RepoRoot, "schemas");
 
     /// <summary>The real Ethyrial: Echoes of Yore metadata file this machine has (docs/verified-games.md).
-    /// May not exist on another machine — callers must skip gracefully, not fail, when it's absent
-    /// (task 8's requirement).</summary>
+    /// Absent on another machine, so callers guard with <c>Skip.IfNot</c> — a real skipped result,
+    /// never an early return that xunit would score as a pass.</summary>
     public static string RealEthyrialMetadataPath =>
         @"C:\SteamLibrary\steamapps\common\Ethyrial Echoes of Yore\Ethyrial_Data\il2cpp_data\Metadata\global-metadata.dat";
 }

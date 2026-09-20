@@ -6,7 +6,7 @@ never here.
 
 | Game | Unity | Metadata | Discovery | Result |
 |---|---|---|---|---|
-| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | — | Header parsed by hand; reader not built yet |
+| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | — | Metadata reads clean, every table count matches; binary parses; no registration discovery yet |
 
 ---
 
@@ -139,8 +139,20 @@ surface plus zlib and WinRT activation entries) and resolves into an executable 
   exports and VA↔offset mapping are verified above — but nothing has yet located
   `Il2CppCodeRegistration` or resolved a single method address.
 - `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded.
-- Three fields of `Il2CppImageDefinition` and part of `Il2CppAssemblyDefinition` remain unknown;
-  they are written as zero by the fixture forge and marked `TODO(M1)`.
-- No cross-check against Il2CppDumper or Redux on this file yet. The M1/M2 done-criteria
-  ([doc 12](12-roadmap.md)) both require one, and until then every count above is self-consistent
-  rather than independently confirmed.
+- Whether `Il2CppImageDefinition.typeStart` is `i16` or `u16`. It is provably 16 bits wide — a
+  32-bit read at `+0x08` yields `0x0AE50000` — but this game's 20,999 types fit comfortably in
+  either, so the ceiling is 32,767 or 65,535 and this file cannot say which. Nothing currently
+  notices an overflow either: IL2015 sums `typeCount`, which is unaffected by a truncated
+  `typeStart`. A partition check rather than a sum check would catch it on a larger game.
+- `Il2CppAssemblyNameDefinition`'s version/hash fields past `nameIndex` are placed by position
+  only; a synthetic assembly has no real signing key to cross-check them against.
+- **No cross-check against Il2CppDumper or Il2CppInspectorRedux on this file yet.** The M1 and M2
+  done-criteria ([doc 12](12-roadmap.md)) both require one, and doc 12 is explicit that reproducing
+  the counts here is *necessary but not sufficient* — the second tool is the actual gate. Every
+  count above remains self-consistent rather than independently confirmed, so **M1 is not formally
+  complete.**
+
+> The last point is not a formality. M1 already found one derivation that was self-consistent and
+> wrong: the fixture forge and its verifier agreed with each other about where `typeStart` lived,
+> for as long as the only thing either was checked against was the other. See the correction note
+> on `Il2CppImageDefinitionRecord`.

@@ -97,8 +97,16 @@ public static class FixtureVerifier
     private const int Param_TypeIndex = 0x08;
 
     // Byte offsets within one Il2CppImageDefinition record (36 bytes).
+    //
+    // Image_TypeCount was 0x20 until M1. That was wrong, and it is worth saying why this file did
+    // not catch it: re-typing a constant independently of the writer only defends against a typo,
+    // not against the writer and the verifier inheriting the same mistaken derivation. Both read
+    // 0x1C/0x20 — a pair that really does form a gap-free chain in the real file, but which counts
+    // custom attributes, not types. Against a fixture, IL2015 then compared the forge's own
+    // typeCount against the forge's own typeDefinitions count and agreed with itself. The real
+    // file is the only thing that could have settled it, and it did.
     private const int Image_NameIndex = 0x00;
-    private const int Image_TypeCount = 0x20;
+    private const int Image_TypeCount = 0x0A;
 
     // Byte offsets within one Il2CppAssemblyDefinition record (68 bytes).
     private const int Assembly_Token = 0x04;

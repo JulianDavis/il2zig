@@ -57,7 +57,7 @@ public class SanityCheckTests
     private static (byte[] Bytes, SchemaSet Schemas) ValidFixture()
     {
         var fx = BuildDoc11Example();
-        var bytes = V39FixturePatch.Apply(fx);
+        var bytes = fx.GlobalMetadataBytes.ToArray();
         var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
         return (bytes, schemas);
     }
