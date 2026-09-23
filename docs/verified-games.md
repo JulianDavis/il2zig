@@ -6,7 +6,7 @@ never here.
 
 | Game | Unity | Metadata | Discovery | Result |
 |---|---|---|---|---|
-| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | — | Metadata reads clean, every table count matches; binary parses; no registration discovery yet |
+| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | data-scan, HIGH | Metadata reads clean; binary parses; registration discovered in ~350-450 ms; 64/64 executable-section spot-check; 119,263/135,617 methods resolved to a code address |
 
 ---
 
@@ -133,11 +133,34 @@ Two facts here are worth carrying forward, because both contradict a reasonable 
 `il2cpp_init` is present in the export table (371 exports in total, the expected `il2cpp_*` API
 surface plus zlib and WinRT activation entries) and resolves into an executable section.
 
+### M2: registration discovery, field-offset mode, method resolution
+
+Measured directly against this file's real `GameAssembly.dll` (M2 — doc 05, task brief; see
+`Il2Zig.Tests.Unit.RealGameDiscoveryTests`), preferred image base `0x180000000`:
+
+| Item | Value |
+|---|---|
+| Discovery strategy | data-scan (Strategy B, doc 05 §5.2) — no `g_CodeRegistration` export on this build |
+| Discovery time | ~350-450 ms (budget: < 5 s) |
+| `Il2CppCodeRegistration` | VA `0x1840DA490` — RVA `0x00_40DA490` |
+| `Il2CppMetadataRegistration` | VA `0x1849FC510` — RVA `0x00_49FC510` |
+| Confidence | HIGH |
+| Executable-section spot-check | 64/64 (100%) |
+| Field-offset mode | **Pointers** (`const int32_t**`, one array per type) |
+| Methods with a resolved code address | 119,263 / 135,617 |
+| Methods with no code (abstract/interface/icall/stripped) | 16,354 / 135,617 |
+| `.pdata` (`RUNTIME_FUNCTION`) cross-check | 82,757 / 119,263 (69.4%) of resolved VAs directly equal a `RUNTIME_FUNCTION.BeginAddress`; the remaining 36,506 method references collapse to 11,303 distinct shared addresses (avg 3.2 methods/address, one address alone shared by 4,874 methods) — consistent with IL2CPP's full generic sharing (many generic instantiations/dispatch thunks reusing one leaf code body exempt from needing unwind data under the x64 ABI), not a resolution error. See the test's own remarks for the full reasoning. |
+
+One real deviation from doc 05 §5.2's literal text, found by testing against this exact file:
+`Il2CppCodeGenModule.metadataRegistration`/`.codeRegistaration` (the "per-assembly mode only"
+back-pointers doc 05 §5.2 calls "a perfect self-consistency check") are **zero on every module in
+this build** — `il2cpp-class-internals.h` documents both fields as per-assembly-mode-only, and this
+build isn't in that mode. Discovery falls back to confirming `Il2CppCodeGenModule.moduleName`
+against real image names instead (still data-driven, no version branching) — see
+`Il2Zig.Core.Binary.Discovery.DataScanStrategy`'s remarks for the full account.
+
 ### Not yet established
 
-- Registration discovery, field-offset mode and method RVAs. The binary now parses — sections,
-  exports and VA↔offset mapping are verified above — but nothing has yet located
-  `Il2CppCodeRegistration` or resolved a single method address.
 - `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded.
 - Whether `Il2CppImageDefinition.typeStart` is `i16` or `u16`. It is provably 16 bits wide — a
   32-bit read at `+0x08` yields `0x0AE50000` — but this game's 20,999 types fit comfortably in
@@ -148,9 +171,12 @@ surface plus zlib and WinRT activation entries) and resolves into an executable 
   only; a synthetic assembly has no real signing key to cross-check them against.
 - **No cross-check against Il2CppDumper or Il2CppInspectorRedux on this file yet.** The M1 and M2
   done-criteria ([doc 12](12-roadmap.md)) both require one, and doc 12 is explicit that reproducing
-  the counts here is *necessary but not sufficient* — the second tool is the actual gate. Every
-  count above remains self-consistent rather than independently confirmed, so **M1 is not formally
-  complete.**
+  the counts here is *necessary but not sufficient* — the second tool is the actual gate. M2 adds a
+  partial, project-owned substitute for the binary half — the `.pdata`/`RUNTIME_FUNCTION`
+  cross-check above — but that is an internal consistency check (do resolved addresses look like
+  real function starts?), not an independent second opinion on *which* addresses are correct. Every
+  count and address above remains self-consistent rather than independently confirmed by a second
+  tool, so **M1 and M2 are not formally complete** by doc 12's own stated bar.
 
 > The last point is not a formality. M1 already found one derivation that was self-consistent and
 > wrong: the fixture forge and its verifier agreed with each other about where `typeStart` lived,
