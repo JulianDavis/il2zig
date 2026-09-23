@@ -58,11 +58,15 @@ public sealed class FixtureBuilder
 
     /// <summary>
     /// ADR-0008 test lever: sets the <c>genericContainers</c> header section's element count. This
-    /// DSL never models real generic containers, so it defaults to 0 (<c>GenericContainerIndex</c>
-    /// width 1, since <c>GetIndexSize(0) == 1</c>) — set this to drive a fixture's
-    /// <c>GenericContainerIndex</c> width to a specific boundary (255/256/65535/65536) for
-    /// ADR-0008's compact-index width tests. No real record content is written for this table
-    /// (nothing in the M1 pipeline binds it); only the header's own count changes.
+    /// DSL has no fluent surface for declaring real generic type/method parameters, so it defaults
+    /// to 0 (<c>GenericContainerIndex</c> width 1, since <c>GetIndexSize(0) == 1</c>) — set this to
+    /// drive a fixture's <c>GenericContainerIndex</c> width to a specific boundary
+    /// (255/256/65535/65536) for ADR-0008's compact-index width tests. <see cref="MetadataWriter"/>
+    /// still writes <paramref name="count"/> real, self-consistent
+    /// <c>Il2CppGenericContainer</c> records (doc 11 §2: a fixture is ground truth, so the header's
+    /// size/count/stride must actually agree, not just claim a count with no bytes behind it) —
+    /// this lever controls only how many, not their content, which every record shares (a trivial,
+    /// zero-type-argument, unowned container).
     /// </summary>
     public FixtureBuilder WithGenericContainerCount(int count)
     {

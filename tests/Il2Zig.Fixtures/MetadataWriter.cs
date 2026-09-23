@@ -104,11 +104,11 @@ internal static class MetadataWriter
             ["genericParameters"] = ([], 0),
             ["genericParameterConstraints"] = ([], 0),
 
-            // ADR-0008: no real record content — this DSL never models actual generic containers,
-            // and nothing in the M1 pipeline binds/reads this table's records (out of scope; ADR-
-            // 0008's own "Consequences" list only adds a struct when the pipeline reads it). Only
-            // the header's own *count* matters here, because that's what GetIndexSize consults.
-            ["genericContainers"] = ([], genericContainerCount),
+            // ADR-0008: real, self-consistent Il2CppGenericContainer records — this DSL has no
+            // fluent surface for declaring real generic type/method parameters, so every record is
+            // the same trivial (zero-type-argument, unowned) shape, but the table's size/count/
+            // stride genuinely agree with each other (doc 11 §2: a fixture is ground truth).
+            ["genericContainers"] = (WriteGenericContainers(genericContainerCount), genericContainerCount),
 
             ["nestedTypes"] = ([], 0),
             ["interfaces"] = ([], 0),
@@ -382,6 +382,30 @@ internal static class MetadataWriter
         var buffer = new byte[recordSize];
         WriteCompactIndex(buffer.AsSpan(0, typeIndexWidth), typeIndexWidth, MetadataConstants.InvalidIndex);
         BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(typeIndexWidth, 4), 0);
+        return buffer;
+    }
+
+    /// <summary>
+    /// ADR-0008: <paramref name="count"/> real <c>Il2CppGenericContainer</c> records (fixed 16
+    /// bytes each — see <see cref="Il2CppGenericContainerRecord"/>'s remarks for why this one struct
+    /// is never compact). Every record is the same self-consistent, trivial shape: no owner
+    /// (<c>ownerIndex = -1</c>), zero type arguments, not a method container, and no generic
+    /// parameters (<c>genericParameterStart = -1</c>) — <c>type_argc == 0</c> and an unset
+    /// <c>genericParameterStart</c> agree with each other and with this forge's own empty
+    /// <c>genericParameters</c> table, so nothing here claims parameters that don't exist.
+    /// </summary>
+    private static byte[] WriteGenericContainers(int count)
+    {
+        var buffer = new byte[count * Il2CppGenericContainerRecord.Size];
+        for (var i = 0; i < count; i++)
+        {
+            var rec = buffer.AsSpan(i * Il2CppGenericContainerRecord.Size, Il2CppGenericContainerRecord.Size);
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x00..], MetadataConstants.InvalidIndex); // ownerIndex: unowned
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], 0); // type_argc: none
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x08..], 0); // is_method: a type container
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], MetadataConstants.InvalidIndex); // genericParameterStart: none
+        }
+
         return buffer;
     }
 

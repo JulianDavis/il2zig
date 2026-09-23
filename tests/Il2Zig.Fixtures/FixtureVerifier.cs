@@ -73,6 +73,12 @@ public static class FixtureVerifier
     private const int AssemblyDefinitionSize = 68;
     private const int Assembly_Token = 0x04;
 
+    // Il2CppGenericContainer: 4×i32, fixed regardless of any compact width — this struct is not in
+    // MetadataDeserialization.cpp at all (GlobalMetadataFileInternals.h declares it as four plain
+    // int32_t fields), so ADR-0008 never narrows it. Re-typed independently of
+    // Layout/MetadataStructs.cs's Il2CppGenericContainerRecord.
+    private const int GenericContainerSize = 16;
+
     /// <summary>
     /// ADR-0008's <c>GetIndexSize</c>, re-typed independently a THIRD time (the reader has one, the
     /// writer has one, this is the verifier's own) — 1 byte if <paramref name="elementCount"/>
@@ -173,6 +179,18 @@ public static class FixtureVerifier
         CheckStride(bag, sections, ParametersIndex, parameterDefinitionSize);
         CheckStride(bag, sections, ImagesIndex, imageDefinitionSize);
         CheckStride(bag, sections, AssembliesIndex, AssemblyDefinitionSize);
+        CheckStride(bag, sections, GenericContainersIndex, GenericContainerSize);
+
+        // ADR-0008: the header's own count must also agree with size/structSize for
+        // genericContainers — same "ground truth" requirement doc 11 §2 makes of every other
+        // table, now that the forge writes real records here instead of a bare count.
+        var (_, genericContainersSize, genericContainersCount) = sections[GenericContainersIndex];
+        if (genericContainersSize % GenericContainerSize == 0 && genericContainersSize / GenericContainerSize != genericContainersCount)
+        {
+            bag.Add(Severity.Error, "IL2011",
+                $"table 'genericContainers': size/structSize = {genericContainersSize / GenericContainerSize}, "
+                    + $"but the file's own header count is {genericContainersCount}");
+        }
 
         if (bag.HasErrors)
         {

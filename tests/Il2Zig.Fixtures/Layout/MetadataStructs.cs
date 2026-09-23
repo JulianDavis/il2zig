@@ -408,3 +408,19 @@ internal readonly record struct Il2CppFieldRefRecord(int TypeIndex, int FieldInd
     /// <summary>TypeIndex(<paramref name="typeIndexWidth"/>) + i32(4).</summary>
     public static int SizeFor(int typeIndexWidth) => typeIndexWidth + 4;
 }
+
+/// <summary>
+/// ADR-0008: one <c>genericContainers</c> row. Unlike every struct above, this one is <b>not</b> in
+/// <c>MetadataDeserialization.cpp</c> at all — Unity 6000.3.11f1's own
+/// <c>GlobalMetadataFileInternals.h</c> declares it as four plain <c>int32_t</c> fields with no
+/// <c>ReadIndex</c>/compact narrowing (<c>ownerIndex</c>, <c>type_argc</c>, <c>is_method</c>,
+/// <c>genericParameterStart</c>: <c>GenericParameterIndex</c>, itself never a compact kind), so
+/// it's fixed-width regardless of the file's own counts. The forge writes real, self-consistent
+/// records purely so <c>genericContainers</c>' header size/count/stride agree with each other (doc
+/// 11 §2: a fixture is ground truth) — nothing in the M1 pipeline reads this table's content.
+/// </summary>
+internal readonly record struct Il2CppGenericContainerRecord(int OwnerIndex, int TypeArgc, int IsMethod, int GenericParameterStart)
+{
+    /// <summary>4×i32 = 16 bytes, fixed — see the remarks above for why this one never varies.</summary>
+    public const int Size = 16;
+}
