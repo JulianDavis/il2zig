@@ -10,9 +10,13 @@
 // doc 03 §4.3 forbids.
 
 using System.Globalization;
+using Il2Zig.Core.Binary;
 using Il2Zig.Core.Diagnostics;
+using Il2Zig.Core.Ingest;
 using Il2Zig.Core.Metadata;
+using Il2Zig.Core.Resolve;
 using Il2Zig.Core.Schema;
+using BinaryDiagnosticCodes = Il2Zig.Core.Binary.DiagnosticCodes;
 
 const string Usage = """
     il2zig — generate a Zig DLL-injection project from a Unity IL2CPP build.
@@ -54,6 +58,8 @@ switch (args[0])
 static int RunInspect(string[] args)
 {
     string? metadataPath = null;
+    string? binaryPath = null;
+    string? gameDir = null;
     string? schemasDir = null;
 
     for (var i = 0; i < args.Length; i++)
@@ -62,6 +68,12 @@ static int RunInspect(string[] args)
         {
             case "--metadata" when i + 1 < args.Length:
                 metadataPath = args[++i];
+                break;
+            case "--binary" when i + 1 < args.Length:
+                binaryPath = args[++i];
+                break;
+            case "--game" when i + 1 < args.Length:
+                gameDir = args[++i];
                 break;
             case "--schemas" when i + 1 < args.Length:
                 schemasDir = args[++i];
@@ -72,22 +84,44 @@ static int RunInspect(string[] args)
         }
     }
 
-    if (metadataPath is null)
+    // doc 10 §4: `inspect` accepts --game, or --binary + --metadata, or --metadata alone (which
+    // keeps working exactly as M1 left it: INPUTS/SCHEMA/TABLES only — no REGISTRATION/METHODS
+    // without a binary to resolve them from).
+    if (gameDir is not null)
     {
-        // The full `inspect` (binary + metadata, doc 10 §4) needs doc 05's PE reader, a later
-        // milestone. `--metadata` alone is what M1 lands.
-        return NotImplemented("inspect (without --metadata)");
+        var inputsResult = InputDiscovery.FromGameDirectory(gameDir);
+        if (!inputsResult.Ok)
+        {
+            PrintDiagnostics(inputsResult.Diagnostics);
+            return inputsResult.Diagnostics.ExitCode == 0 ? 2 : inputsResult.Diagnostics.ExitCode;
+        }
+
+        var inputs = inputsResult.Unwrap();
+        binaryPath = inputs.BinaryPath;
+        metadataPath = inputs.MetadataPath;
     }
 
-    return InspectMetadata(metadataPath, schemasDir);
+    if (metadataPath is null)
+    {
+        Console.Error.WriteLine("error: 'inspect' needs --game <dir>, or --metadata <file> (optionally with --binary <file>).");
+        return 1;
+    }
+
+    return InspectMetadata(metadataPath, binaryPath, schemasDir);
 }
 
-static int InspectMetadata(string metadataPath, string? schemasDir)
+static int InspectMetadata(string metadataPath, string? binaryPath, string? schemasDir)
 {
     if (!File.Exists(metadataPath))
     {
         Console.Error.WriteLine($"error: metadata file not found: {metadataPath}");
         return 2; // doc 10 §5: input not found / unreadable.
+    }
+
+    if (binaryPath is not null && !File.Exists(binaryPath))
+    {
+        Console.Error.WriteLine($"error: binary file not found: {binaryPath}");
+        return 2;
     }
 
     schemasDir ??= FindSchemasDirectory();
@@ -127,8 +161,14 @@ static int InspectMetadata(string metadataPath, string? schemasDir)
 
     Console.WriteLine("INPUTS");
     var fileInfo = new FileInfo(metadataPath);
-    var sanityLabel = result.Diagnostics.Any(d => d.Code == DiagnosticCodes.SanityCheckFailed) ? "FAILED" : "OK";
+    var sanityLabel = result.Diagnostics.Any(d => d.Code == Il2Zig.Core.Metadata.DiagnosticCodes.SanityCheckFailed) ? "FAILED" : "OK";
     var versionLabel = result.Value is { } okFile ? okFile.Version.ToString() : "?";
+    if (binaryPath is not null)
+    {
+        var binaryInfo = new FileInfo(binaryPath);
+        Console.WriteLine($"  binary    {Path.GetFileName(binaryPath),-28} {FormatBytes(binaryInfo.Length),10}");
+    }
+
     Console.WriteLine(
         $"  metadata  {Path.GetFileName(metadataPath),-28} {FormatBytes(fileInfo.Length),10}  sanity {sanityLabel}  version {versionLabel}");
     Console.WriteLine();
@@ -151,12 +191,20 @@ static int InspectMetadata(string metadataPath, string? schemasDir)
     Console.WriteLine(
         $"  parameters       {file.Parameters.Length,8:N0}      images   {file.Images.Length,8:N0}      assemblies  {file.Assemblies.Length,4:N0}");
     var crossSumOk = !result.Diagnostics.Any(d => d.Code is
-        DiagnosticCodes.MethodCountCrossSumMismatch or DiagnosticCodes.FieldCountCrossSumMismatch
-        or DiagnosticCodes.ParameterCountCrossSumMismatch or DiagnosticCodes.TypeCountCrossSumMismatch);
+        Il2Zig.Core.Metadata.DiagnosticCodes.MethodCountCrossSumMismatch or Il2Zig.Core.Metadata.DiagnosticCodes.FieldCountCrossSumMismatch
+        or Il2Zig.Core.Metadata.DiagnosticCodes.ParameterCountCrossSumMismatch or Il2Zig.Core.Metadata.DiagnosticCodes.TypeCountCrossSumMismatch);
     Console.WriteLine($"  cross-sum checks {(crossSumOk ? "PASS" : "FAIL")} (IL2012-IL2015)");
     Console.WriteLine();
 
-    var warnings = result.Diagnostics.Where(d => d.Severity is Severity.Warning or Severity.Info).ToArray();
+    var extraWarnings = new List<Diagnostic>();
+    var exitCode = result.Diagnostics.ExitCode; // 0 clean, 3 degraded, 4 error (doc 03 §4.1 / doc 10 §5).
+
+    if (binaryPath is not null)
+    {
+        exitCode = Math.Max(exitCode, PrintRegistrationAndMethods(binaryPath, file, extraWarnings));
+    }
+
+    var warnings = result.Diagnostics.Where(d => d.Severity is Severity.Warning or Severity.Info).Concat(extraWarnings).ToArray();
     if (warnings.Length > 0)
     {
         Console.WriteLine("WARNINGS");
@@ -168,7 +216,58 @@ static int InspectMetadata(string metadataPath, string? schemasDir)
         Console.WriteLine();
     }
 
-    return result.Diagnostics.ExitCode; // 0 clean, 3 degraded, 4 error (doc 03 §4.1 / doc 10 §5).
+    return exitCode;
+}
+
+/// <summary>Doc 10 §4's REGISTRATION and METHODS sections, now that a binary is available (C-3).
+/// Returns the exit code this half of the report implies (5 on discovery failure, per doc 10 §5),
+/// which the caller folds into the overall exit code alongside the metadata half's.</summary>
+static int PrintRegistrationAndMethods(string binaryPath, MetadataFile metadata, List<Diagnostic> extraWarnings)
+{
+    var peResult = PeImage.Load(binaryPath);
+    if (!peResult.Ok)
+    {
+        PrintDiagnostics(peResult.Diagnostics);
+        return 2; // IL2100: not a PE32+ x64 image.
+    }
+
+    using var image = peResult.Unwrap();
+
+    var resolveResult = ImageResolver.Resolve(metadata, image);
+    if (!resolveResult.Ok)
+    {
+        Console.WriteLine("REGISTRATION");
+        foreach (var d in resolveResult.Diagnostics)
+        {
+            Console.WriteLine($"  {d}");
+        }
+
+        Console.WriteLine();
+        return 5; // doc 10 §5: registration discovery failure.
+    }
+
+    var resolved = resolveResult.Unwrap();
+    var execRate = resolved.ExecutableSectionSampleSize == 0 ? 1.0 : (double)resolved.ExecutableSectionHits / resolved.ExecutableSectionSampleSize;
+
+    Console.WriteLine("REGISTRATION");
+    Console.WriteLine($"  strategy            {resolved.DiscoveryStrategy}");
+    Console.WriteLine($"  codeRegistration        0x{resolved.CodeRegistrationVa:X}");
+    Console.WriteLine($"  metadataRegistration    0x{resolved.MetadataRegistrationVa:X}");
+    Console.WriteLine($"  fieldOffsets            {(resolved.FieldOffsetMode == FieldOffsetMode.Pointers ? "pointers" : "values")}");
+    Console.WriteLine($"  method spot-check       {resolved.ExecutableSectionHits}/{resolved.ExecutableSectionSampleSize} in executable sections ({execRate:P0})");
+    Console.WriteLine($"  confidence              {resolved.DiscoveryConfidence.ToString().ToUpperInvariant()}");
+    Console.WriteLine();
+
+    var (withCode, withoutCode) = resolved.CountMethodsWithCode();
+    Console.WriteLine("METHODS");
+    Console.WriteLine($"  with code           {withCode,8:N0}");
+    Console.WriteLine($"  no code             {withoutCode,8:N0}");
+    Console.WriteLine();
+
+    extraWarnings.Add(new Diagnostic(Severity.Info, BinaryDiagnosticCodes.MethodsWithNoCodeSummary,
+        $"{withoutCode:N0} of {metadata.Methods.Length:N0} methods have no code (abstract/interface/icall/stripped)"));
+
+    return 0;
 }
 
 static string FormatFeatures(FeatureSet features)
