@@ -1,25 +1,23 @@
 //! R-4 — console + file logging (doc 09 §9).
 //!
 //! Unity games are typically built without a console, so `AllocConsole` is how you see anything
-//! at all. File output opens next to the DLL, is flushed after every line (an unflushed log is
-//! useless precisely when the game crashes), and every line carries a timestamp and thread id
-//! because hooks run on many threads concurrently.
+//! at all. File output opens next to the DLL and is written **unbuffered**: every line reaches the
+//! OS via `WriteFile` before the call returns, so a line is never lost to a game crash — it just
+//! isn't fsync'd to disk (see `write` below for why `FlushFileBuffers` is not in this path). Every
+//! line carries a timestamp and thread id, and writes are serialised, because hooks run on many
+//! threads concurrently (doc 09 §9).
 //!
 //! Deviation from doc 09's sketch: none of `std.fs.File`, `std.Thread.Mutex`, or
-//! `std.time.milliTimestamp` are used, and that's deliberate rather than an oversight. Zig 0.16
-//! reworked all three away from what doc 09 implicitly assumed:
-//! - `std.fs.File` moved to `std.Io.File`, which threads an `Io` interface value through every
-//!   call — overkill for "open a file next to the DLL and append lines to it".
-//! - `std.Thread.Mutex` no longer exists as a plain type; `std.Io.Mutex` needs the same `Io` value.
-//! - `std.time` lost `milliTimestamp`/`nanoTimestamp` entirely (grepped `lib/std/time.zig`: only
-//!   unit-conversion constants remain).
-//! So this file talks to Win32 directly (`CreateFileW`/`WriteFile`, `GetLocalTime`, `AllocConsole`
-//! + `WriteConsoleA`) and uses a small hand-rolled spinlock instead of `std.Thread.Mutex` — all
-//! consistent with appendix/zig-cheatsheet.md gotcha #25 ("declare the extern yourself") and with
-//! `il2cpp.zig` / `api.zig` already doing the same for `GetModuleHandleW`/`GetProcAddress`.
+//! `std.time.milliTimestamp` are used, and that's deliberate rather than an oversight — Zig 0.16
+//! reworked all three away from what doc 09 implicitly assumed (details in "Gotchas that cost an
+//! afternoon", appendix/zig-cheatsheet.md). So this file talks to Win32 directly (`CreateFileW`/
+//! `WriteFile`, `GetLocalTime`, `AllocConsole` + `WriteConsoleA`) and locks writes with
+//! `sync.Lock` (a Win32 SRWLOCK) instead of `std.Thread.Mutex` — the same lock type `class.zig`
+//! uses to guard its image cache, since both are shared state hooks touch from arbitrary threads.
 
 const std = @import("std");
 const windows = std.os.windows;
+const sync = @import("sync.zig");
 
 pub const Level = enum(u8) {
     info = 0,
@@ -66,6 +64,7 @@ const SYSTEMTIME = extern struct {
 };
 
 extern "kernel32" fn AllocConsole() callconv(.winapi) windows.BOOL;
+extern "kernel32" fn SetConsoleOutputCP(wCodePageID: windows.UINT) callconv(.winapi) windows.BOOL;
 extern "kernel32" fn GetStdHandle(nStdHandle: windows.DWORD) callconv(.winapi) ?HANDLE;
 extern "kernel32" fn WriteConsoleA(
     hConsoleOutput: HANDLE,
@@ -94,25 +93,7 @@ extern "kernel32" fn FlushFileBuffers(hFile: HANDLE) callconv(.winapi) windows.B
 extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) windows.BOOL;
 extern "kernel32" fn GetLocalTime(lpSystemTime: *SYSTEMTIME) callconv(.winapi) void;
 
-// ---------------------------------------------------------------------------- spinlock
-// A small hand-rolled lock instead of `std.Thread.Mutex` (removed in 0.16 in favour of
-// `std.Io.Mutex`, which needs an `Io` value we have no reason to thread through this file).
-
-const SpinLock = struct {
-    state: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-
-    fn lock(self: *SpinLock) void {
-        while (self.state.cmpxchgWeak(false, true, .acquire, .monotonic) != null) {
-            std.atomic.spinLoopHint();
-        }
-    }
-
-    fn unlock(self: *SpinLock) void {
-        self.state.store(false, .release);
-    }
-};
-
-var write_lock: SpinLock = .{};
+var write_lock: sync.Lock = .{};
 
 var console_handle: ?HANDLE = null;
 var file_handle: ?HANDLE = null;
@@ -125,6 +106,10 @@ pub fn open(opts: Options) void {
 
     if (opts.console) {
         _ = AllocConsole();
+        // Without this, WriteConsoleA renders any non-ASCII byte (e.g. UTF-8 from a game string
+        // via str.toUtf8) using the console's default OEM code page, which is mojibake for
+        // anything outside 7-bit ASCII. 65001 is CP_UTF8.
+        _ = SetConsoleOutputCP(65001);
         console_handle = GetStdHandle(STD_OUTPUT_HANDLE);
     }
 
@@ -185,8 +170,16 @@ fn write(level: Level, comptime fmt: []const u8, args: anytype) void {
         &buf,
         "[{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}] [tid {d}] [{s}] " ++ fmt ++ "\n",
         .{ t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, tid, level.label() } ++ args,
-    ) catch buf[0..0];
-    if (line.len == 0) return;
+    ) catch line: {
+        // A line that overflows the 4096-byte buffer must never vanish silently — that's the
+        // worst failure mode a log can have. Overwrite the tail with a visible marker instead of
+        // dropping the line, so a reader can tell truncation happened rather than trusting a
+        // shortened value.
+        const marker = " …[truncated]\n";
+        const prefix_len = buf.len - marker.len;
+        @memcpy(buf[prefix_len..][0..marker.len], marker);
+        break :line buf[0..];
+    };
 
     write_lock.lock();
     defer write_lock.unlock();
@@ -196,9 +189,13 @@ fn write(level: Level, comptime fmt: []const u8, args: anytype) void {
         _ = WriteConsoleA(h, line.ptr, @intCast(line.len), &written, null);
     }
     if (file_handle) |h| {
+        // No `FlushFileBuffers` here — `WriteFile` with no user-space buffering already hands
+        // this line to the OS before returning, which is what survives a game crash. Forcing an
+        // fsync on every line would add a millisecond-scale disk-sync syscall inside this lock,
+        // on a game thread, potentially every frame; `FlushFileBuffers` in `close()` is enough to
+        // guarantee the data is durable on a clean shutdown.
         var written: windows.DWORD = 0;
         _ = WriteFile(h, line.ptr, @intCast(line.len), &written, null);
-        _ = FlushFileBuffers(h);
     }
 }
 
@@ -242,7 +239,8 @@ fn readWholeFile(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
     var total: windows.DWORD = 0;
     var read: windows.DWORD = 0;
     // `windows.BOOL` is `Bool(c_int)`, an enum where only `.FALSE` is a real field (`TRUE` is a
-    // `pub const`, appendix/zig-cheatsheet.md #11) — compare against `.FALSE`, not `0`.
+    // `pub const` — see the DLLs section of appendix/zig-cheatsheet.md) — compare against
+    // `.FALSE`, not `0`.
     while (ReadFile(h, out[total..].ptr, @intCast(out.len - total), &read, null) != .FALSE and read > 0) {
         total += read;
         if (total == out.len) break;
@@ -309,4 +307,26 @@ test "level filtering drops lines below the configured level" {
     defer testing.allocator.free(contents);
     try testing.expect(std.mem.indexOf(u8, contents, "should not appear") == null);
     try testing.expect(std.mem.indexOf(u8, contents, "should appear") != null);
+}
+
+test "a line too long for the buffer is truncated visibly, not dropped" {
+    var path_buf: [520]u8 = undefined;
+    const full_path = tempFilePath(&path_buf, "il2zig_log_truncate_test.log");
+    var wpath: [260]u16 = undefined;
+    const wlen = try std.unicode.wtf8ToWtf16Le(&wpath, full_path);
+    wpath[wlen] = 0;
+    defer _ = DeleteFileW(wpath[0..wlen :0]);
+
+    open(.{ .console = false, .file = full_path });
+
+    // Comfortably over the 4096-byte line buffer.
+    const long_payload = "x" ** 5000;
+    info("payload: {s}", .{long_payload});
+    close();
+
+    const contents = try readWholeFile(testing.allocator, full_path);
+    defer testing.allocator.free(contents);
+    try testing.expect(std.mem.indexOf(u8, contents, "[truncated]") != null);
+    // Never silently vanished: something from the line's start is still present.
+    try testing.expect(std.mem.indexOf(u8, contents, "payload: xxx") != null);
 }

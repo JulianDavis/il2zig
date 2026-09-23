@@ -12,26 +12,22 @@ const Il2CppString = types.Il2CppString;
 
 /// `il2cpp_string_new_len` — allocates a managed string from UTF-8 bytes.
 pub fn new(utf8: []const u8) !*Il2CppString {
-    // il2cpp_string_new_len takes a UTF-8 byte pointer + byte length, not a code-point count —
-    // see il2cpp-api-functions.h line 233. A null pointer is fine for a zero-length string, so an
-    // empty slice still needs a valid (if unused) pointer; `utf8.ptr` on an empty slice is valid
-    // for that purpose in Zig.
-    const ptr: [*:0]const u8 = @ptrCast(utf8.ptr); // the C string need not be NUL-terminated
-    // NOTE: il2cpp_string_new_len does not require NUL termination since length is explicit; the
-    // cast above is only to match the exported signature's parameter type.
-    return api.string_new_len(ptr, @intCast(utf8.len)) orelse error.AllocationFailed;
+    // il2cpp_string_new_len(const char*, uint32_t length) is length-delimited, not a C string —
+    // see il2cpp-api-functions.h line 233 — so the byte pointer needs no NUL terminator and the
+    // length argument is the byte count, not a code-point count.
+    return api.string_new_len(utf8.ptr, @intCast(utf8.len)) orelse error.AllocationFailed;
 }
 
-/// UTF-16 → UTF-8, allocating.
+/// UTF-16 → UTF-8, allocating. A lone/unpaired surrogate in the managed string (invalid UTF-16,
+/// but IL2CPP strings can contain one) round-trips losslessly as WTF-8 rather than being lost or
+/// turned into U+FFFD — the result is valid UTF-8 only when the input had no such surrogate.
 pub fn toUtf8(alloc: Allocator, s: *Il2CppString) ![]u8 {
-    var s_mut = s;
-    return std.unicode.wtf16LeToWtf8Alloc(alloc, s_mut.slice());
+    return std.unicode.wtf16LeToWtf8Alloc(alloc, s.slice());
 }
 
 /// Compare a managed string against a UTF-8 literal without allocating.
 pub fn eql(s: *Il2CppString, utf8: []const u8) bool {
-    var s_mut = s;
-    var units: []const u16 = s_mut.slice();
+    var units: []const u16 = s.slice();
     var view = std.unicode.Wtf8View.initUnchecked(utf8).iterator();
 
     while (true) {
@@ -137,4 +133,44 @@ test "toUtf8: round-trips a Unicode string including a non-BMP character" {
     const utf8 = try toUtf8(testing.allocator, s);
     defer testing.allocator.free(utf8);
     try testing.expectEqualStrings("z\u{e9}\u{1F600}", utf8);
+}
+
+var new_call_ptr: ?[*]const u8 = null;
+var new_call_len: ?u32 = null;
+var new_should_fail = false;
+var new_result_storage: Il2CppString = undefined;
+
+fn fakeStringNewLen(str: [*]const u8, length: u32) callconv(.c) ?*Il2CppString {
+    new_call_ptr = str;
+    new_call_len = length;
+    if (new_should_fail) return null;
+    return &new_result_storage;
+}
+
+test "new: passes the pointer and BYTE length through, not a code-point count" {
+    const saved = api.string_new_len;
+    defer api.string_new_len = saved;
+    api.string_new_len = &fakeStringNewLen;
+    new_call_ptr = null;
+    new_call_len = null;
+    new_should_fail = false;
+
+    // 'é' is 1 code point but 2 UTF-8 bytes; "café" is 4 code points, 5 bytes. If `new` ever
+    // passed a code-point count instead of a byte count, this would catch it immediately.
+    const input = "caf\u{e9}";
+    try testing.expectEqual(@as(usize, 5), input.len);
+
+    const result = try new(input);
+    try testing.expectEqual(&new_result_storage, result);
+    try testing.expectEqual(@as(?[*]const u8, input.ptr), new_call_ptr);
+    try testing.expectEqual(@as(?u32, 5), new_call_len);
+}
+
+test "new: propagates a null return as an error rather than a null pointer" {
+    const saved = api.string_new_len;
+    defer api.string_new_len = saved;
+    api.string_new_len = &fakeStringNewLen;
+    new_should_fail = true;
+
+    try testing.expectError(error.AllocationFailed, new("hello"));
 }

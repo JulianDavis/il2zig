@@ -21,8 +21,8 @@ pub fn Method(comptime rva_: u32, comptime Fn: type) type {
         // `Method(0x1000, Fn)` becomes the *same type* as `Method(0x2000, Fn)` — every method with
         // a matching signature would then share one trampoline, and hooking any of them would
         // corrupt all the others. Not hypothetical: this exact bug was found in zhook's own
-        // `StaticHook` during development (ADR-0006, appendix/zig-cheatsheet.md #20) and zhook
-        // carries a regression test for it. Do not "clean this up".
+        // `StaticHook` during development (ADR-0006; appendix/zig-cheatsheet.md's Comptime
+        // section) and zhook carries a regression test for it. Do not "clean this up".
         pub const rva: u32 = rva_;
         pub const Signature = Fn;
 
@@ -122,6 +122,6 @@ test "NoCode makes hook() a compile error only when actually called" {
     try testing.expect(@TypeOf(T.rva) == ?u32);
     try testing.expect(T.rva == null);
     // T.hook(...) is intentionally not called here — @compileError inside a function that's
-    // never invoked is never triggered (appendix/zig-cheatsheet.md #21). Calling it would fail
+    // never invoked is never triggered (appendix/zig-cheatsheet.md's Comptime section). Calling it would fail
     // this file's compilation, which is exactly the point in generated code.
 }

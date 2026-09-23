@@ -7,6 +7,7 @@
 const std = @import("std");
 const api = @import("api.zig");
 const types = @import("types.zig");
+const sync = @import("sync.zig");
 const Il2CppClass = types.Il2CppClass;
 const Il2CppImage = types.Il2CppImage;
 const MethodInfo = types.MethodInfo;
@@ -14,14 +15,26 @@ const MethodInfo = types.MethodInfo;
 var image_cache = std.StringHashMapUnmanaged(*Il2CppImage){};
 var image_cache_alloc: std.mem.Allocator = std.heap.page_allocator;
 
+// `classFromName` is what generated `klassOf()` functions call, and those run from hooks on
+// arbitrary game threads — doc 09 §9 says outright that hooks run concurrently. A hash map with
+// unsynchronised put/get from multiple threads is memory corruption, not just a stale read, so
+// every access to `image_cache` (including the enumerate-and-fill path in `findImage`) happens
+// under this lock.
+var cache_lock: sync.Lock = .{};
+
 /// Reset the image cache. Exposed for tests, which install fake `api.*` implementations and must
 /// not see a previous test's cached image.
 pub fn resetCache() void {
+    cache_lock.lock();
+    defer cache_lock.unlock();
     image_cache.deinit(image_cache_alloc);
     image_cache = .{};
 }
 
 fn findImage(image_name: []const u8) ?*Il2CppImage {
+    cache_lock.lock();
+    defer cache_lock.unlock();
+
     if (image_cache.get(image_name)) |img| return img;
 
     const domain = api.domain_get() orelse return null;
@@ -81,13 +94,16 @@ fn fieldInfo(k: *Il2CppClass, field: []const u8) ?*types.FieldInfo {
     return api.class_get_field_from_name(k, field_z.ptr);
 }
 
-pub fn staticFieldGet(k: *Il2CppClass, field: []const u8, out: *anyopaque) void {
-    const fi = fieldInfo(k, field) orelse return;
+/// Errors when `field` doesn't resolve rather than returning silently — leaving `out` untouched
+/// on a lookup failure would hand the caller uninitialised memory it will read as a plausible but
+/// wrong value, exactly the failure mode doc 03 §4.3 calls out as worse than an obvious crash.
+pub fn staticFieldGet(k: *Il2CppClass, field: []const u8, out: *anyopaque) error{FieldNotFound}!void {
+    const fi = fieldInfo(k, field) orelse return error.FieldNotFound;
     api.field_static_get_value(fi, out);
 }
 
-pub fn staticFieldSet(k: *Il2CppClass, field: []const u8, value: *const anyopaque) void {
-    const fi = fieldInfo(k, field) orelse return;
+pub fn staticFieldSet(k: *Il2CppClass, field: []const u8, value: *const anyopaque) error{FieldNotFound}!void {
+    const fi = fieldInfo(k, field) orelse return error.FieldNotFound;
     api.field_static_set_value(fi, @constCast(value));
 }
 
@@ -249,4 +265,52 @@ test "nestedClass walks the nested-type iterator to find a match" {
 
     const missing = nestedClass(fake_outer, "NoSuchType");
     try testing.expectEqual(@as(?*types.Il2CppClass, null), missing);
+}
+
+fn fakeClassGetFieldFromNameAlwaysMissing(k: ?*types.Il2CppClass, name: [*:0]const u8) callconv(.c) ?*types.FieldInfo {
+    _ = k;
+    _ = name;
+    return null;
+}
+
+test "staticFieldGet/staticFieldSet report FieldNotFound instead of touching `out` silently" {
+    const saved = api.class_get_field_from_name;
+    defer api.class_get_field_from_name = saved;
+    api.class_get_field_from_name = &fakeClassGetFieldFromNameAlwaysMissing;
+
+    var out: u32 = 0xDEADBEEF;
+    try testing.expectError(error.FieldNotFound, staticFieldGet(fake_outer, "noSuchField", @ptrCast(&out)));
+    // `out` must be untouched on failure — this is the whole point of the error return.
+    try testing.expectEqual(@as(u32, 0xDEADBEEF), out);
+
+    const value: u32 = 42;
+    try testing.expectError(error.FieldNotFound, staticFieldSet(fake_outer, "noSuchField", @ptrCast(&value)));
+}
+
+test "classFromName is safe under concurrent calls from multiple threads" {
+    // Doc 09 §9: hooks run on many game threads concurrently, and klassOf() (which calls
+    // classFromName) is exactly what a generated type's hook-installed methods call. This hammers
+    // the shared image_cache from several threads at once; without cache_lock this either crashes
+    // or corrupts the hash map under `-fsanitize=thread`-style scrutiny (Debug's safety checks
+    // catch a good fraction of that too).
+    const saved = installFakes();
+    defer restore(saved);
+
+    const Worker = struct {
+        fn run() void {
+            var i: usize = 0;
+            while (i < 500) : (i += 1) {
+                _ = classFromName("Assembly-CSharp.dll", "Game", "Player");
+                _ = classFromName("mscorlib.dll", "System", "Object");
+                _ = classFromName("DoesNotExist.dll", "Game", "Player");
+            }
+        }
+    };
+
+    var threads: [4]std.Thread = undefined;
+    for (0..4) |i| threads[i] = try std.Thread.spawn(.{}, Worker.run, .{});
+    for (threads) |th| th.join();
+
+    // Cache still holds exactly the two real images after the storm.
+    try testing.expect(image_cache.count() == 2);
 }

@@ -50,7 +50,7 @@ pub const InitOptions = struct {
     wait_ms: u32 = 60_000,
 };
 
-pub const InitError = error{ModuleNotFound} || std.mem.Allocator.Error;
+pub const InitError = error{ModuleNotFound};
 
 /// Resolve `GameAssembly.dll`'s base address and bind the `api.*` exports against it.
 ///
@@ -64,8 +64,8 @@ pub fn init(opts: InitOptions) InitError!void {
 }
 
 // `std.os.windows` was reworked in 0.16 to call NtDll directly and no longer declares
-// `GetModuleHandleW` (appendix/zig-cheatsheet.md gotcha #25 — confirmed by grepping
-// `lib/std/os/windows/kernel32.zig`, zero matches). Declare it ourselves.
+// `GetModuleHandleW` (see "Gotchas that cost an afternoon" in appendix/zig-cheatsheet.md —
+// confirmed by grepping `lib/std/os/windows/kernel32.zig`, zero matches). Declare it ourselves.
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?[*:0]const u16) callconv(.winapi) ?windows.HMODULE;
 extern "kernel32" fn Sleep(dwMilliseconds: windows.DWORD) callconv(.winapi) void;
 

@@ -28,11 +28,10 @@
 //!   thread_attach                 line 241
 //!   thread_detach                 line 242
 //!
-//! All 19 were confirmed present in the real game's export table (Ethyrial: Echoes of Yore,
-//! `GameAssembly.dll`) by reading the PE export directory directly — see the runtime-library
-//! report for the check. None are missing, so none of the stand-in bindings below exercise the
-//! "genuinely absent" path in a live game; the missing-export behaviour is still fully exercised
-//! by `bind()`'s own tests using a synthetic name list.
+//! All 19 were confirmed present (2026-09-22) by reading the PE export directory of the real
+//! game's `GameAssembly.dll` (Ethyrial: Echoes of Yore) directly. None are missing, so none of the
+//! stand-in bindings below exercise the "genuinely absent" path in a live game; the missing-export
+//! behaviour is still fully exercised by `bind()`'s own tests using a synthetic name list.
 //!
 //! Every export is a `pub var` function pointer, initialised to a stub that panics naming the
 //! missing export, and rebound by `bind()` via `GetProcAddress`. This is the shape the generated
@@ -43,9 +42,9 @@ const std = @import("std");
 const windows = std.os.windows;
 const t = @import("types.zig");
 
-// `std.os.windows` was reworked in Zig 0.16 to call NtDll directly (appendix/zig-cheatsheet.md
-// gotcha #25) and no longer declares `GetProcAddress` — confirmed by grepping
-// `lib/std/os/windows/kernel32.zig` for it (zero matches). Declare it ourselves.
+// `std.os.windows` was reworked in Zig 0.16 to call NtDll directly (see "Gotchas that cost an
+// afternoon" in appendix/zig-cheatsheet.md) and no longer declares `GetProcAddress` — confirmed
+// by grepping `lib/std/os/windows/kernel32.zig` for it (zero matches). Declare it ourselves.
 extern "kernel32" fn GetProcAddress(hModule: windows.HMODULE, lpProcName: [*:0]const u8) callconv(.winapi) ?*anyopaque;
 
 fn missingStub(comptime name: []const u8) fn () callconv(.c) noreturn {
@@ -101,7 +100,8 @@ pub var field_static_set_value: *const fn (?*t.FieldInfo, *anyopaque) callconv(.
 pub var string_new: *const fn ([*:0]const u8) callconv(.c) ?*t.Il2CppString =
     @ptrCast(&missingStub("il2cpp_string_new"));
 
-pub var string_new_len: *const fn ([*:0]const u8, u32) callconv(.c) ?*t.Il2CppString =
+// Length-delimited, not NUL-terminated — the byte pointer needn't have (or honour) a sentinel.
+pub var string_new_len: *const fn ([*]const u8, u32) callconv(.c) ?*t.Il2CppString =
     @ptrCast(&missingStub("il2cpp_string_new_len"));
 
 pub var thread_current: *const fn () callconv(.c) ?*t.Il2CppThread =
