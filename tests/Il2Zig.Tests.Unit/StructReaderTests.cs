@@ -8,6 +8,16 @@ namespace Il2Zig.Tests.Unit;
 /// <summary>
 /// M-2 acceptance (doc 04 §9): "Benchmark: reads 150k <c>Il2CppMethodDefinition</c> in &lt; 50 ms."
 /// </summary>
+/// <remarks>
+/// <see cref="CompactIndexPerfGroup"/>: this class's one timing-sensitive test shares an xUnit
+/// collection with <c>CompactIndexFixtureTests</c>, whose boundary tests build large (up to 65,536-
+/// element) in-memory fixtures — CPU-heavy enough, run concurrently by xUnit's default
+/// cross-collection parallelism, to blow this test's 50 ms budget under contention (observed
+/// directly: reliably green alone, reliably red alongside that class, ADR-0008 fixture-forge work).
+/// Serialising the two classes relative to each other removes that specific contention without
+/// disabling parallelism suite-wide.
+/// </remarks>
+[Collection(CompactIndexPerfGroup.Name)]
 public class StructReaderTests
 {
     [Fact]

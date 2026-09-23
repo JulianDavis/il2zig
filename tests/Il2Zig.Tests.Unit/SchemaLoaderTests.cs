@@ -118,6 +118,185 @@ public class SchemaLoaderTests
         Assert.Equal(8, StructReader.Bind(schema.GetStruct("Il2CppFieldRef"), ethyrialWidths).Size);
     }
 
+    [Fact]
+    public void Load_RealV39Schema_ParsesCompactIndicesTable()
+    {
+        var path = Path.Combine(TestPaths.SchemasDirectory, "v39.toml");
+        var text = File.ReadAllText(path);
+
+        var schema = SchemaLoader.Load(text, path).Unwrap();
+
+        Assert.Equal(4, schema.CompactIndices.Count);
+        Assert.Equal(new CompactIndexSpec.Count("typeDefinitions"), schema.CompactIndices[SemanticKind.TypeDefinitionIndex]);
+        Assert.Equal(new CompactIndexSpec.Count("genericContainers"), schema.CompactIndices[SemanticKind.GenericContainerIndex]);
+        Assert.Equal(new CompactIndexSpec.Count("parameters"), schema.CompactIndices[SemanticKind.ParameterIndex]);
+        var typeIndexSpec = Assert.IsType<CompactIndexSpec.InferFrom>(schema.CompactIndices[SemanticKind.TypeIndex]);
+        Assert.Equal(["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"], typeIndexSpec.Structs.ToArray());
+    }
+
+    [Fact]
+    public void Load_SchemaWithoutCompactIndicesTable_ResolvesToEmpty()
+    {
+        // ADR-0008: a schema that never declares [compact_indices] (every schema before v38) still
+        // loads cleanly and behaves exactly as before — CompactIndices is simply empty.
+        var result = SchemaLoader.Load(ValidSchema, "test.toml");
+
+        Assert.False(result.Diagnostics.HasErrors);
+        Assert.Empty(result.Unwrap().CompactIndices);
+    }
+
+    [Fact]
+    public void Load_CompactIndicesUnknownSemanticKind_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            NotARealSemanticKind = { count = "typeDefinitions" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesBothCountAndInferFrom_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [struct.Foo]
+            fields = [ { name = "typeIndex", type = "TypeIndex" } ]
+
+            [compact_indices]
+            TypeDefinitionIndex = { count = "typeDefinitions", infer_from = "Foo" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesNeitherCountNorInferFrom_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeDefinitionIndex = { unrelated_key = "oops" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesCountNamesUnknownSection_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeDefinitionIndex = { count = "notASection" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesInferFromNamesUnknownStruct_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeIndex = { infer_from = "NoSuchStruct" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesNotATable_ReportsIL2008()
+    {
+        const string text = """
+            compact_indices = "oops"
+
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
     [Theory]
     [InlineData("[meta]\nversion = [1, 2\n")] // unterminated array -> syntax error
     [InlineData("this is not valid toml at all {{{\n")]
