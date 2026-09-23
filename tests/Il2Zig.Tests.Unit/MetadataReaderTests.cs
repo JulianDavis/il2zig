@@ -178,6 +178,46 @@ public class MetadataReaderTests
     }
 
     [Fact]
+    public void Read_SchemaThatRenamesTheStringBlobSection_StillReads_BecauseThePairingIsSchemaData()
+    {
+        // The v31 -> v39 rename itself, run backwards: call the string blob's section "string" in
+        // both the header list and [blobs].strings. The same bytes must read identically, names
+        // included, with no reader change.
+        var renamed = RealV39Text()
+            .Replace("\"stringLiteralData\", \"strings\",", "\"stringLiteralData\", \"string\",", StringComparison.Ordinal)
+            .Replace("strings = \"strings\"", "strings = \"string\"", StringComparison.Ordinal);
+        Assert.Equal(2, CountLineDifferences(RealV39Text(), renamed));
+        var fx = BuildDoc11Example();
+
+        var result = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemaText(renamed));
+
+        Assert.False(result.Diagnostics.HasErrors, string.Join("\n", result.Diagnostics));
+        var expected = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemaText(RealV39Text())).Unwrap();
+        var actual = result.Unwrap();
+        Assert.Equal(expected.TypeDefinitions.Length, actual.TypeDefinitions.Length);
+        Assert.Equal(
+            expected.TypeDefinitions.Select(t => expected.GetString(t.NameIndex)),
+            actual.TypeDefinitions.Select(t => actual.GetString(t.NameIndex)));
+    }
+
+    [Fact]
+    public void Read_SchemaWithoutStringBlobKey_ReportsIL2008_DoesNotThrow()
+    {
+        var noBlobs = RealV39Text().Replace("strings = \"strings\"", "", StringComparison.Ordinal);
+        Assert.NotEqual(RealV39Text(), noBlobs);
+        var fx = BuildDoc11Example();
+
+        var result = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemaText(noBlobs));
+
+        Assert.False(result.Ok);
+        var diag = Assert.Single(result.Diagnostics, d => d.Code == DiagnosticCodes.MalformedSchema);
+        Assert.Contains("[blobs].strings", diag.Message, StringComparison.Ordinal);
+    }
+
+    private static int CountLineDifferences(string a, string b) =>
+        a.Split('\n').Zip(b.Split('\n')).Count(p => p.First != p.Second);
+
+    [Fact]
     public void Read_SchemaStructWithoutTable_ReportsIL2008_DoesNotThrow()
     {
         var noTable = RealV39Text().Replace("table  = \"methods\"\r\n", "", StringComparison.Ordinal)

@@ -66,6 +66,16 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------------------------
+# Raw byte blobs the reader consumes, each paired with the [header].fields section holding it.
+# A blob has no records, so [struct.*].table can't name it, but the pairing is data for the same
+# reason (v31 calls v39's "strings" "string"): a renamed section is an edit here, never in the
+# reader (non-negotiable #3). `strings` is the NUL-terminated UTF-8 identifier blob every
+# StringIndex points into (doc 04 §3.1).
+# ---------------------------------------------------------------------------------------------
+[blobs]
+strings = "strings"
+
+# ---------------------------------------------------------------------------------------------
 # ADR-0008: which semantic index kinds are sized per file rather than fixed at i32, and how.
 # Mirrors GlobalMetadata.cpp's s_SerializedIndexSizes exactly (the only four kinds it sizes):
 #   - TypeDefinitionIndex/GenericContainerIndex/ParameterIndex: GetIndexSize() of a header

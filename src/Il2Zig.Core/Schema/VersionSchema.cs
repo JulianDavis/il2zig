@@ -15,13 +15,15 @@ public sealed class VersionSchema
         FeatureSet features,
         HeaderSchema header,
         ImmutableDictionary<string, StructDef> structs,
-        ImmutableDictionary<SemanticKind, CompactIndexSpec>? compactIndices = null)
+        ImmutableDictionary<SemanticKind, CompactIndexSpec>? compactIndices = null,
+        BlobSections? blobs = null)
     {
         Meta = meta;
         Features = features;
         Header = header;
         Structs = structs;
         CompactIndices = compactIndices ?? ImmutableDictionary<SemanticKind, CompactIndexSpec>.Empty;
+        Blobs = blobs ?? BlobSections.None;
     }
 
     public SchemaMeta Meta { get; }
@@ -40,6 +42,11 @@ public sealed class VersionSchema
     /// nothing in the reader consults this dictionary unless a semantic kind is a key in it.
     /// </summary>
     public ImmutableDictionary<SemanticKind, CompactIndexSpec> CompactIndices { get; }
+
+    /// <summary>The <c>[blobs]</c> table (doc 04 §2.1): the header section of each raw blob the
+    /// reader consumes, such as the string blob. <see cref="BlobSections.None"/> when the schema
+    /// doesn't declare the table.</summary>
+    public BlobSections Blobs { get; }
 
     /// <summary>
     /// Looks up a struct definition, throwing a clear message rather than a bare

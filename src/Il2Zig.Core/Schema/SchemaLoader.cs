@@ -34,7 +34,7 @@ namespace Il2Zig.Core.Schema;
 /// </remarks>
 public static class SchemaLoader
 {
-    private static readonly string[] TopLevelKeys = ["meta", "features", "header", "struct", "compact_indices"];
+    private static readonly string[] TopLevelKeys = ["meta", "features", "header", "struct", "compact_indices", "blobs"];
     private static readonly string[] MetaKeys = ["version", "unity", "derived_from", "source_note", "verified_by"];
     private static readonly string[] HeaderKeys = ["entry", "fields"];
     private static readonly string[] StructKeys = ["fields", "layout", "table"];
@@ -109,13 +109,77 @@ public static class SchemaLoader
         ValidateStructTables(bag, syntax, sourcePath, header, structs);
 
         var compactIndices = LoadCompactIndices(bag, root, syntax, sourcePath, header, structs);
+        var blobs = LoadBlobs(bag, root, syntax, sourcePath, header, structs);
 
         if (bag.HasErrors)
         {
             return Result.Failure<VersionSchema>(bag);
         }
 
-        return Result.Success(new VersionSchema(meta, features, header, structs, compactIndices), bag);
+        return Result.Success(new VersionSchema(meta, features, header, structs, compactIndices, blobs), bag);
+    }
+
+    /// <summary>
+    /// Parses <c>[blobs]</c> (doc 04 §2.1), e.g. <c>strings = "strings"</c>: each key is a blob role
+    /// the reader knows (<see cref="BlobSections.Roles"/>), each value the <c>[header].fields</c>
+    /// section holding that blob. Absent entirely is not an error here; the reader reports a role it
+    /// needs and can't find. An unknown role, a non-string value, a value that isn't a header
+    /// section, or a section some <c>[struct.*].table</c> already claims (a section holds either
+    /// records or a blob, not both) is <c>IL2008</c> with the key's <c>file:line:column</c>.
+    /// </summary>
+    private static BlobSections LoadBlobs(
+        DiagnosticBag bag, TomlTable root, DocumentSyntax syntax, string sourcePath, HeaderSchema header,
+        ImmutableDictionary<string, StructDef> structs)
+    {
+        if (!TryGetTable(bag, root, "blobs", sourcePath, required: false, out var blobsTable) || blobsTable is null)
+        {
+            return BlobSections.None;
+        }
+
+        string? strings = null;
+        foreach (var (role, value) in blobsTable)
+        {
+            var context = KeyContext(syntax, sourcePath, "blobs", role);
+            if (!BlobSections.Roles.Contains(role, StringComparer.Ordinal))
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[blobs] has an unrecognised key "{role}".""",
+                    context: context,
+                    suggestion: $"remove it, or fix the typo. Recognised keys here: {string.Join(", ", BlobSections.Roles)}.");
+                continue;
+            }
+
+            if (value is not string section)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"[blobs].{role} must be a string naming a [header].fields section.", context: context);
+                continue;
+            }
+
+            if (!header.Fields.Contains(section, StringComparer.Ordinal))
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[blobs].{role} = "{section}" does not name a section in [header].fields.""",
+                    context: context,
+                    suggestion: $"known sections: {string.Join(", ", header.Fields)}.");
+                continue;
+            }
+
+            if (structs.Values.FirstOrDefault(s => s.Table == section) is { } owner)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[blobs].{role} = "{section}" is already the table of [struct.{owner.Name}]; a header section holds either struct records or a blob, not both.""",
+                    context: context);
+                continue;
+            }
+
+            if (role == "strings")
+            {
+                strings = section;
+            }
+        }
+
+        return new BlobSections(strings);
     }
 
     /// <summary>

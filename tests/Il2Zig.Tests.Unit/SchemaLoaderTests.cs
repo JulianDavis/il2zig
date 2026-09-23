@@ -299,6 +299,94 @@ public class SchemaLoaderTests
     }
 
     [Fact]
+    public void Load_RealV39Schema_NamesTheStringBlobSection()
+    {
+        var schema = SchemaLoader.Load(File.ReadAllText(Path.Combine(TestPaths.SchemasDirectory, "v39.toml")), "v39.toml").Unwrap();
+
+        Assert.Equal("strings", schema.Blobs.Strings);
+    }
+
+    [Fact]
+    public void Load_BlobsStringsNamesUnknownSection_ReportsIL2008WithLineNumber()
+    {
+        // The v31 name in a v39 schema: exactly the stale-rename mistake the key exists to surface.
+        const string text = TableTestPrefix + """
+            [blobs]
+            strings = "string"
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        var diag = Assert.Single(result.Diagnostics);
+        Assert.Equal("IL2008", diag.Code);
+        Assert.Contains("[blobs].strings", diag.Message, StringComparison.Ordinal);
+        Assert.Contains("\"string\"", diag.Message, StringComparison.Ordinal);
+        Assert.Equal($"test.toml:{LineOf(text, "strings = \"string\"")}:1", diag.Context);
+        Assert.Contains("typeDefinitions, methods, interfaceOffsets", diag.Suggestion!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Load_BlobsUnknownRole_ReportsIL2008WithLineNumber()
+    {
+        const string text = TableTestPrefix + """
+            [blobs]
+            string = "methods"
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        var diag = Assert.Single(result.Diagnostics);
+        Assert.Equal("IL2008", diag.Code);
+        Assert.Contains("\"string\"", diag.Message, StringComparison.Ordinal);
+        Assert.Equal($"test.toml:{LineOf(text, "string = \"methods\"")}:1", diag.Context);
+    }
+
+    [Fact]
+    public void Load_BlobsStringsNotAString_ReportsIL2008WithLineNumber()
+    {
+        const string text = TableTestPrefix + """
+            [blobs]
+            strings = 3
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        var diag = Assert.Single(result.Diagnostics);
+        Assert.Equal("IL2008", diag.Code);
+        Assert.Equal($"test.toml:{LineOf(text, "strings = 3")}:1", diag.Context);
+    }
+
+    [Fact]
+    public void Load_BlobsStringsClaimsAStructTable_ReportsIL2008()
+    {
+        const string text = TableTestPrefix + """
+            [struct.Il2CppMethodDefinition]
+            table = "methods"
+            fields = [ { name = "nameIndex", type = "StringIndex" } ]
+
+            [blobs]
+            strings = "methods"
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        var diag = Assert.Single(result.Diagnostics);
+        Assert.Equal("IL2008", diag.Code);
+        Assert.Contains("Il2CppMethodDefinition", diag.Message, StringComparison.Ordinal);
+        Assert.Equal($"test.toml:{LineOf(text, "strings = \"methods\"")}:1", diag.Context);
+    }
+
+    [Fact]
+    public void Load_SchemaWithoutBlobsTable_LoadsWithNoStringBlobSection()
+    {
+        // Absent [blobs] is a read-time IL2008 (the reader needs the string blob), not a load error.
+        var result = SchemaLoader.Load(ValidSchema, "test.toml");
+
+        Assert.False(result.Diagnostics.HasErrors);
+        Assert.Null(result.Unwrap().Blobs.Strings);
+    }
+
+    [Fact]
     public void Load_SchemaWithoutCompactIndicesTable_ResolvesToEmpty()
     {
         // ADR-0008: a schema that never declares [compact_indices] (every schema before v38) still

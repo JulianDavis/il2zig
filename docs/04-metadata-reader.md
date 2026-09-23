@@ -84,6 +84,12 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------
+# Raw byte blobs the reader consumes: role = the [header] section holding it.
+# ---------------------------------------------------------------------------
+[blobs]
+strings = "string"                   # the identifier string blob (§3.1); v39 calls it "strings"
+
+# ---------------------------------------------------------------------------
 # Structures. Field order is layout order. Types are explicit.
 # ---------------------------------------------------------------------------
 [struct.Il2CppTypeDefinition]
@@ -175,6 +181,18 @@ schema edit ([non-negotiable #3](README.md#non-negotiables)). The loader rejects
 - a struct whose `table` disagrees with an ADR-0008 `infer_from` entry naming the same struct.
 
 A struct the reader needs but whose block has no `table` is `IL2008` at read time.
+
+A section that holds a raw blob rather than records has no struct, so `table` cannot name it. The
+`[blobs]` table names it instead: each key is a blob role the reader knows, and each value is the
+header section holding that blob. The only role today is `strings`, the identifier string blob of
+§3.1 (`"string"` in v31, `"strings"` in v39). The loader rejects each of these with `IL2008` and the
+key's `file:line:column`:
+
+- a key that is not a known role;
+- a value that is not a string naming a `[header].fields` section;
+- a section that a `[struct.*].table` already claims (a section holds records or a blob, not both).
+
+A schema with no `[blobs].strings` is `IL2008` at read time.
 
 ### 2.2 Why "no ranges"
 

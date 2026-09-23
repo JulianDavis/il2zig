@@ -88,8 +88,13 @@ public static class MetadataReader
         var image = BindTable(bag, schema, byName, "Il2CppImageDefinition", compactWidths);
         var assembly = BindTable(bag, schema, byName, "Il2CppAssemblyDefinition", compactWidths);
 
+        // The string blob's section is schema data too ([blobs].strings, doc 04 §2.1): v31 calls it
+        // "string", v39 "strings".
+        var stringBlobEntry = FindStringBlob(bag, schema, byName);
+
         if (typeDef is not { } typeDefT || method is not { } methodT || field is not { } fieldT
-            || param is not { } paramT || image is not { } imageT || assembly is not { } assemblyT)
+            || param is not { } paramT || image is not { } imageT || assembly is not { } assemblyT
+            || stringBlobEntry is not { } stringsEntry)
         {
             return Result.Failure<MetadataFile>(bag);
         }
@@ -116,7 +121,6 @@ public static class MetadataReader
         var images = ReadImages(bytes, imageT.Entry, imageT.Reader, imageCount.Value);
         var assemblies = ReadAssemblies(bytes, assemblyT.Entry, assemblyT.Reader, assemblyCount.Value);
 
-        var stringsEntry = byName["strings"];
         var stringBlobBytes = bytes.Slice(stringsEntry.Offset, stringsEntry.Size);
         var capacityHint = (typeDefCount.Value * 2) + methodCount.Value + fieldCount.Value + paramCount.Value
             + imageCount.Value + assemblyCount.Value;
@@ -192,6 +196,33 @@ public static class MetadataReader
         }
 
         return new BoundTable(StructReader.Bind(def, compactWidths), entry);
+    }
+
+    /// <summary>
+    /// Looks up the string blob's header section from the schema's <c>[blobs].strings</c> key
+    /// (doc 04 §2.1). A schema without the key is <c>IL2008</c> here, not an exception, for the same
+    /// reason as <see cref="BindTable"/>; a section missing from the header is checked too, because
+    /// a programmatically built schema skips <see cref="SchemaLoader"/>.
+    /// </summary>
+    private static HeaderEntry? FindStringBlob(DiagnosticBag bag, VersionSchema schema, Dictionary<string, HeaderEntry> byName)
+    {
+        if (schema.Blobs.Strings is not { } section)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"schema '{schema.Meta.Version}' has no [blobs].strings key, so the metadata reader cannot tell "
+                    + "which header section holds the string blob.",
+                suggestion: "add [blobs] with strings = \"<header section>\" (doc 04 §2.1).");
+            return null;
+        }
+
+        if (!byName.TryGetValue(section, out var entry))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"""schema '{schema.Meta.Version}' [blobs].strings = "{section}" does not name a header section.""");
+            return null;
+        }
+
+        return entry;
     }
 
     private static void ValidateRecords(
