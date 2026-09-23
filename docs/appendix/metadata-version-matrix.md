@@ -187,11 +187,12 @@ gives the struct's true byte size exactly, independent of any assumption about f
 - The vendor header explains *why* v39's index fields are narrower than doc 04 §2.3's "semantic
   aliases are always i32" — its own comment on `GlobalMetadataFileInternals.h` says serialized
   index width "may be one, two, or four bytes... we use the smallest possible representation... to
-  minimize the size of the serialized metadata." `genericContainerIndex` (i16 on
-  `Il2CppTypeDefinition`/`Il2CppMethodDefinition`) and `Il2CppMethodDefinition.declaringType` (u16)
-  are this in action, not a schema bug. `schemas/v39.toml`'s field-type vocabulary gained one
-  extension to say so explicitly — a `"<SemanticType>:<width>"` suffix
-  (e.g. `"GenericContainerIndex:i16"`) — see the remarks on `Il2Zig.Core.Schema.FieldTypeVocabulary`.
+  minimize the size of the serialized metadata." `genericContainerIndex` (2 bytes on this file, on
+  both `Il2CppTypeDefinition` and `Il2CppMethodDefinition`) and `Il2CppMethodDefinition.declaringType`
+  (2 bytes on this file) are this in action, not a schema bug. **Superseded by ADR-0008 below**: M1
+  pinned these as a fixed `":<width>"` schema override (`"GenericContainerIndex:i16"`); ADR-0008
+  replaced the override with a per-file resolved width, because the width is a property of *this
+  file's own counts*, not of metadata version 39 as such.
 
 **Corrected — the header caught a real mistake in this milestone's own first pass:**
 
@@ -243,6 +244,32 @@ gives the struct's true byte size exactly, independent of any assumption about f
 (`hash_alg`/`flags`/version quad) the fixture forge already flagged as position-only. No cross-check
 against Il2CppDumper or Redux on this file has been done — M2's registration-discovery milestone is
 still the first one that needs the binary side at all.
+
+#### ADR-0008 update: compact index widths are per file, not per version
+
+[ADR-0008](../adr/0008-compact-index-widths.md) replaced M1's per-Ethyrial-measured `:<width>`
+overrides with a schema-declared `[compact_indices]` rule
+(`schemas/v39.toml`'s `[compact_indices]` table) that resolves each width from this *file's own*
+counts, using `MetadataDeserialization.cpp` — not `GlobalMetadataFileInternals.h` — as the
+authoritative field list. Two consequences specific to this file:
+
+- **This file's resolved widths**, confirmed by `RealGameTests`/`RealGameDiscoveryTests`:
+  `TypeIndex` = 4 bytes, `TypeDefinitionIndex` = 2 bytes, `GenericContainerIndex` = 2 bytes,
+  `ParameterIndex` = 4 bytes — matching every width this section measured by hand above, and
+  matching Il2CppInspectorRedux 2026.2's independent report for this exact file
+  (`39.0-TypeDefinitionSize2_GenericContainerSize2_TypeSize4_ParameterSize4`). A different v39 game
+  — more than 65,535 type definitions, or fewer than 256 generic containers — would resolve
+  different widths from the same schema, with no code change.
+- **`Il2CppImageDefinition.typeStart`/`exportedTypeStart` are not a fixed `i16`** as this section's
+  M1-era text above still says — `MetadataDeserialization.cpp`'s `DeserializeImageDefinition` reads
+  both with `ReadIndex<TypeDefinitionIndex>`, i.e. the same compact, per-file, **unsigned** width as
+  every other `TypeDefinitionIndex` field on this file (2 bytes, sentinel `0xFFFF` → `-1`), not a
+  fixed signed 16-bit integer. This is `docs/verified-games.md`'s "Not yet established: i16 or u16"
+  item, closed.
+- **`Il2CppInterfaceOffsetPair`/`Il2CppFieldRef`** are now in `schemas/v39.toml`, added because
+  `[compact_indices].TypeIndex.infer_from` needs a struct whose stride the header can measure but
+  whose *count* (the binary-side `Il2CppMetadataRegistration.typesCount`) the metadata reader alone
+  never sees.
 
 ### v35, v38, v104 – v110 (Unity 6)
 Not catalogued here — derive each from the matching Unity install with

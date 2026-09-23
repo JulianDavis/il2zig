@@ -178,11 +178,21 @@ anywhere. Each file is a complete, literal description of one version. Consequen
 |---|---|---|
 | `u8 u16 u32 i8 i16 i32 u64 i64` | fixed | little-endian, always |
 | `ptr` | 8 | binary-side structs only; x64 means this is never 4 |
-| `StringIndex`, `TypeIndex`, `FieldIndex`, `MethodIndex`, … | `i32` | semantic aliases; the reader validates them against table bounds and against `kInvalidIndex` (`-1`) |
+| `StringIndex`, `TypeIndex`, `FieldIndex`, `MethodIndex`, … | `i32` by default | semantic aliases; the reader validates them against table bounds and against `kInvalidIndex` (`-1`) |
 | `Token` | `u32` | validated as `(table<<24)|rid`, rid ≥ 1 |
 
 Semantic aliases are not cosmetic — they drive the automatic **bounds validation** in §6, which is
 where most "wrong schema" bugs get caught.
+
+**A semantic alias's width is not always fixed at `i32`.** [ADR-0008](adr/0008-compact-index-widths.md)
+lets a schema declare a `[compact_indices]` table naming which semantic kinds are sized *per file*
+instead — v39's `TypeIndex`, `TypeDefinitionIndex`, `GenericContainerIndex` and `ParameterIndex`,
+resolved from the file's own table counts (or, for `TypeIndex`, from a struct whose stride implies
+it) before any struct binds. A field of a compact kind is always read **unsigned**, with the
+all-ones value for its resolved width decoding to `-1` — see the ADR for the full mechanism and why
+it replaced an earlier, version-pinned `":<width>"` schema override. A schema that never declares
+`[compact_indices]` (everything before v38) is unaffected: every semantic alias stays a fixed `i32`,
+exactly as this section originally specified.
 
 ## 3. Reader implementation
 

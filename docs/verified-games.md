@@ -198,20 +198,36 @@ build isn't in that mode. Discovery falls back to confirming `Il2CppCodeGenModul
 against real image names instead (still data-driven, no version branching) — see
 `Il2Zig.Core.Binary.Discovery.DataScanStrategy`'s remarks for the full account.
 
+### Resolved by ADR-0008
+
+- **`Il2CppImageDefinition.typeStart` is `i16` or `u16`? Neither.** It's a compact
+  `TypeDefinitionIndex` (ADR-0008), read **unsigned** at this file's per-file resolved width, with
+  `0xFFFF` (at that width) decoding to `-1`, not a fixed narrow signed/unsigned integer at all —
+  confirmed directly against `MetadataDeserialization.cpp`'s `DeserializeImageDefinition`, which
+  reads both `typeStart` and `exportedTypeStart` with `ReadIndex<TypeDefinitionIndex>`. The same
+  holds for `Il2CppTypeDefinition.genericContainerIndex` and `Il2CppMethodDefinition.declaringType`/
+  `.genericContainerIndex` — every field this file's M1 pass had pinned with a fixed `:i16`/`:u16`
+  schema override turned out to be this same pattern, not a coincidence of four separately-narrow
+  fields.
+- **This file's actual resolved widths** (ADR-0008's `[compact_indices]`, confirmed by
+  `RealGameTests.Read_RealEthyrialMetadata_CountsMatchVerifiedGamesDoc`): `TypeIndex` = 4 bytes
+  (from `Il2CppMetadataRegistration.typesCount` = 72,983 on the binary side — confirmed directly by
+  `RealGameDiscoveryTests`' stage-3 check), `TypeDefinitionIndex` = 2 bytes (from
+  `typeDefinitions.count` = 20,999), `GenericContainerIndex` = 2 bytes (from
+  `genericContainers.count`), `ParameterIndex` = 4 bytes (from `parameters.count` = 142,611).
+  Independently confirmed by Il2CppInspectorRedux 2026.2, which reports this exact file as
+  `39.0-TypeDefinitionSize2_GenericContainerSize2_TypeSize4_ParameterSize4` — an exact match with
+  every width M1 originally measured by hand, now derived from the rule instead of pinned per game.
+
 ### Not yet established
 
 - `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded.
-- Whether `Il2CppImageDefinition.typeStart` is `i16` or `u16`. It is provably 16 bits wide — a
-  32-bit read at `+0x08` yields `0x0AE50000` — but this game's 20,999 types fit comfortably in
-  either, so the ceiling is 32,767 or 65,535 and this file cannot say which. Nothing currently
-  notices an overflow either: IL2015 sums `typeCount`, which is unaffected by a truncated
-  `typeStart`. A partition check rather than a sum check would catch it on a larger game.
 - `Il2CppAssemblyNameDefinition`'s version/hash fields past `nameIndex` are placed by position
   only; a synthetic assembly has no real signing key to cross-check them against.
-- **No cross-check against a second tool for the *metadata* half (M1) yet.** M2's binary-side
-  cross-check against Il2CppInspectorRedux is done (see above) and its gate is met, but M1's own
-  done-criterion (doc 12) — an independent second opinion on the metadata table counts/layout, not
-  just the registration/method-VA side — is still open.
+- **No cross-check against a second tool for the *metadata* half (M1) yet**, beyond ADR-0008's own
+  width cross-check above. M2's binary-side cross-check against Il2CppInspectorRedux is done (see
+  above) and its gate is met, but M1's own done-criterion (doc 12) — an independent second opinion
+  on the metadata table counts/layout, not just the registration/method-VA side — is still open.
 
 > M1 already found one derivation that was self-consistent and wrong: the fixture forge and its
 > verifier agreed with each other about where `typeStart` lived, for as long as the only thing
