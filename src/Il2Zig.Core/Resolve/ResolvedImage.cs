@@ -1,0 +1,140 @@
+using System.Collections.Immutable;
+using Il2Zig.Core.Binary;
+using Il2Zig.Core.Binary.Discovery;
+using Il2Zig.Core.Metadata;
+using Il2Zig.Core.Schema;
+
+namespace Il2Zig.Core.Resolve;
+
+/// <summary>
+/// Stage 3's output (doc 03 §3.3): <see cref="MetadataFile"/> and <see cref="PeImage"/> joined —
+/// the registration structs located, the field-offset representation known, and every method's code
+/// address resolvable on demand.
+/// </summary>
+public sealed class ResolvedImage
+{
+    private readonly PeImage _image;
+    private readonly MetadataFile _metadata;
+    private readonly StructReader _codeGenModuleReader;
+    private readonly StructReader _metadataRegistrationReader;
+    private readonly StructReader _typeDefinitionSizesReader;
+    private readonly TypeImageIndex _typeImageIndex;
+    private readonly CodeGenModuleIndex _codeGenModuleIndex;
+    private readonly ulong _fieldOffsetsVa;
+    private readonly ulong _typeDefinitionsSizesVa;
+    private readonly int _instanceSizeFieldOffset;
+
+    internal ResolvedImage(
+        PeImage image,
+        MetadataFile metadata,
+        ulong codeRegistrationVa,
+        ulong metadataRegistrationVa,
+        StructReader codeGenModuleReader,
+        StructReader metadataRegistrationReader,
+        StructReader typeDefinitionSizesReader,
+        TypeImageIndex typeImageIndex,
+        CodeGenModuleIndex codeGenModuleIndex,
+        FieldOffsetMode fieldOffsetMode,
+        Confidence discoveryConfidence,
+        string discoveryStrategy,
+        int executableSectionSampleSize,
+        int executableSectionHits)
+    {
+        _image = image;
+        _metadata = metadata;
+        CodeRegistrationVa = codeRegistrationVa;
+        MetadataRegistrationVa = metadataRegistrationVa;
+        _codeGenModuleReader = codeGenModuleReader;
+        _metadataRegistrationReader = metadataRegistrationReader;
+        _typeDefinitionSizesReader = typeDefinitionSizesReader;
+        _typeImageIndex = typeImageIndex;
+        _codeGenModuleIndex = codeGenModuleIndex;
+        FieldOffsetMode = fieldOffsetMode;
+        DiscoveryConfidence = discoveryConfidence;
+        DiscoveryStrategy = discoveryStrategy;
+        ExecutableSectionSampleSize = executableSectionSampleSize;
+        ExecutableSectionHits = executableSectionHits;
+
+        _fieldOffsetsVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("fieldOffsets")].Offset);
+        _typeDefinitionsSizesVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("typeDefinitionsSizes")].Offset);
+        _instanceSizeFieldOffset = typeDefinitionSizesReader.Fields[typeDefinitionSizesReader.IndexOf("instance_size")].Offset;
+    }
+
+    public MetadataFile Metadata => _metadata;
+
+    public PeImage Binary => _image;
+
+    public ulong CodeRegistrationVa { get; }
+
+    public ulong MetadataRegistrationVa { get; }
+
+    public FieldOffsetMode FieldOffsetMode { get; }
+
+    /// <summary>How discovery found the registration structs, and how sure it is (doc 05 §5,
+    /// doc 03 §3.3).</summary>
+    public Confidence DiscoveryConfidence { get; }
+
+    /// <summary><c>"exports"</c> or <c>"data-scan"</c> (doc 10 §4's REGISTRATION section).</summary>
+    public string DiscoveryStrategy { get; }
+
+    /// <summary>Doc 05 §5.4 check 4's sample size (up to 64) — published so <c>il2zig inspect</c>
+    /// can print the exact spot-check numbers (doc 10 §4).</summary>
+    public int ExecutableSectionSampleSize { get; }
+
+    /// <summary>Doc 05 §5.4 check 4's hit count out of <see cref="ExecutableSectionSampleSize"/>.</summary>
+    public int ExecutableSectionHits { get; }
+
+    /// <summary>Every generic method instantiation IL2CPP actually compiled (doc 05 §7.2) — always
+    /// empty in M2; see <see cref="GenericMethodInstance"/>'s remarks.</summary>
+    public IReadOnlyList<GenericMethodInstance> GenericInstances { get; } = ImmutableArray<GenericMethodInstance>.Empty;
+
+    /// <summary>Doc 05 §7: the code VA of <paramref name="methodDefIndex"/>, or <see langword="null"/>
+    /// if it has no code (abstract/interface/extern/icall/stripped — normal, not an error).</summary>
+    public ulong? GetMethodVa(int methodDefIndex) =>
+        MethodAddressResolver.GetMethodVa(_image, _metadata, _codeGenModuleReader, _typeImageIndex, _codeGenModuleIndex, methodDefIndex);
+
+    /// <summary>Doc 05 §6/§7: the byte offset of field <paramref name="fieldIndexInType"/> (0-based,
+    /// within its declaring type) of <paramref name="typeDefIndex"/>, or <see langword="null"/> if
+    /// unavailable.</summary>
+    public int? GetFieldOffset(int typeDefIndex, int fieldIndexInType)
+    {
+        if (typeDefIndex < 0 || typeDefIndex >= _metadata.TypeDefinitions.Length)
+        {
+            return null;
+        }
+
+        var type = _metadata.TypeDefinitions[typeDefIndex];
+        return FieldOffsetResolver.GetFieldOffset(_image, typeDefIndex, type, _fieldOffsetsVa, FieldOffsetMode, fieldIndexInType);
+    }
+
+    /// <summary>Doc 03 §3.3: <c>Il2CppTypeDefinitionSizes.instance_size</c> for
+    /// <paramref name="typeDefIndex"/>, or <see langword="null"/> if the binary has no size record
+    /// for it.</summary>
+    public int? GetTypeSize(int typeDefIndex)
+    {
+        if (typeDefIndex < 0 || typeDefIndex >= _metadata.TypeDefinitions.Length)
+        {
+            return null;
+        }
+
+        var recordVa = _image.ReadPointer(_typeDefinitionsSizesVa + ((ulong)typeDefIndex * 8));
+        return recordVa == 0 ? null : _image.Read<int>(recordVa + (ulong)_instanceSizeFieldOffset);
+    }
+
+    /// <summary>Doc 05 §7.2: how many methods have no resolvable code address, summarised once
+    /// (<c>IL2160</c>) rather than per method. Walks every method — O(methods), acceptable for a
+    /// one-shot CLI summary; not called in a hot loop.</summary>
+    public (int WithCode, int WithoutCode) CountMethodsWithCode()
+    {
+        var withCode = 0;
+        for (var i = 0; i < _metadata.Methods.Length; i++)
+        {
+            if (GetMethodVa(i) is not null)
+            {
+                withCode++;
+            }
+        }
+
+        return (withCode, _metadata.Methods.Length - withCode);
+    }
+}

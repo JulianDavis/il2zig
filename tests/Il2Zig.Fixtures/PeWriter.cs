@@ -74,7 +74,8 @@ internal static class PeWriter
         IReadOnlyList<FixtureMethod> methods,
         IReadOnlyList<FixtureField> fields,
         IReadOnlyList<TypeRefEntry> typeRefs,
-        FieldOffsetMode fieldOffsetMode)
+        FieldOffsetMode fieldOffsetMode,
+        bool exportRegistrationSymbols = false)
     {
         var imageBase = PeConstants.DefaultImageBase;
         uint Rva(ulong va) => checked((uint)(va - imageBase));
@@ -122,8 +123,22 @@ internal static class PeWriter
 
         var dllNameVa = rdata.WriteCString("GameAssembly.dll");
 
+        // Optional data-exports (doc 05 §5.1's Strategy A fixture coverage): g_CodeRegistration/
+        // g_MetadataRegistration point at .data, not a .text stub — their target VA isn't known
+        // until the .data section below reserves the two registration structs, so their
+        // AddressOfFunctions slots are written as placeholders here and patched once codeRegVa/
+        // metaRegVa exist (see the patch immediately after those two Reserve calls, below).
+        var registrationExportNames = exportRegistrationSymbols
+            ? new[] { "g_CodeRegistration", "g_MetadataRegistration" }
+            : [];
+
         var exportNameVa = new Dictionary<string, ulong>(StringComparer.Ordinal);
         foreach (var name in ExportNames)
+        {
+            exportNameVa[name] = rdata.WriteCString(name);
+        }
+
+        foreach (var name in registrationExportNames)
         {
             exportNameVa[name] = rdata.WriteCString(name);
         }
@@ -163,7 +178,7 @@ internal static class PeWriter
         // Export tables (doc 05 §3's exports surface, doc 05 §3's B-1 acceptance: `il2cpp_init`
         // must resolve). Windows requires AddressOfNames sorted for GetProcAddress's binary search;
         // this forge isn't loaded by Windows, but sorting is free and correct either way.
-        var sortedNames = ExportNames.OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        var sortedNames = ExportNames.Concat(registrationExportNames).OrderBy(n => n, StringComparer.Ordinal).ToArray();
         rdata.Align(4);
         var addressOfNamesVa = rdata.Cursor;
         foreach (var name in sortedNames)
@@ -179,9 +194,18 @@ internal static class PeWriter
 
         rdata.Align(4);
         var addressOfFunctionsVa = rdata.Cursor;
+        var registrationExportSlotVa = new Dictionary<string, ulong>(StringComparer.Ordinal);
         foreach (var name in sortedNames)
         {
-            rdata.WriteU32(Rva(textBaseVa + (ulong)exportStubOffset[name]));
+            if (registrationExportNames.Contains(name))
+            {
+                registrationExportSlotVa[name] = rdata.Cursor;
+                rdata.WriteU32(0); // patched below, once .data's codeRegVa/metaRegVa are known.
+            }
+            else
+            {
+                rdata.WriteU32(Rva(textBaseVa + (ulong)exportStubOffset[name]));
+            }
         }
 
         rdata.Align(4);
@@ -209,6 +233,16 @@ internal static class PeWriter
 
         var codeRegVa = data.Reserve(Il2CppCodeRegistrationRecord.Size);
         var metaRegVa = data.Reserve(Il2CppMetadataRegistrationRecord.Size);
+
+        if (registrationExportSlotVa.TryGetValue("g_CodeRegistration", out var codeRegSlotVa))
+        {
+            rdata.Overwrite(codeRegSlotVa, Bytes32(Rva(codeRegVa)));
+        }
+
+        if (registrationExportSlotVa.TryGetValue("g_MetadataRegistration", out var metaRegSlotVa))
+        {
+            rdata.Overwrite(metaRegSlotVa, Bytes32(Rva(metaRegVa)));
+        }
 
         var codeGenModuleVa = new ulong[images.Count];
         for (var i = 0; i < images.Count; i++)
@@ -238,10 +272,15 @@ internal static class PeWriter
             codeGenModuleVa[i] = data.WriteBytes(cgm);
         }
 
+        // Doc 05 §7.1: "the arrays are not guaranteed to be in the same order" as images —
+        // deliberately written reversed here (rather than in image-index order) so any code path
+        // that assumes codeGenModules[i] belongs to images[i] fails immediately instead of
+        // "mostly working" by coincidence. Real name-based matching (Il2Zig.Core.Resolve.
+        // CodeGenModuleIndex) must resolve correctly regardless of this order.
         var codeGenModulesArrayVa = data.Cursor;
-        foreach (var va in codeGenModuleVa)
+        for (var i = codeGenModuleVa.Length - 1; i >= 0; i--)
         {
-            data.WriteU64(va);
+            data.WriteU64(codeGenModuleVa[i]);
         }
 
         // Field offsets — see this class's remarks for why Values mode is indexed the way it is.
@@ -396,6 +435,13 @@ internal static class PeWriter
     {
         var b = new byte[8];
         BinaryPrimitives.WriteUInt64LittleEndian(b, value);
+        return b;
+    }
+
+    private static byte[] Bytes32(uint value)
+    {
+        var b = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(b, value);
         return b;
     }
 

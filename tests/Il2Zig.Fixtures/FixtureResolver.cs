@@ -12,7 +12,7 @@ namespace Il2Zig.Fixtures;
 /// </summary>
 internal static class FixtureResolver
 {
-    public static Fixture Resolve(string schemaVersion, IReadOnlyList<ImageSpec> imageSpecs, FieldOffsetMode fieldOffsetMode)
+    public static Fixture Resolve(string schemaVersion, IReadOnlyList<ImageSpec> imageSpecs, FieldOffsetMode fieldOffsetMode, bool exportRegistrationSymbols = false)
     {
         // --- Pass 1: assign TypeDefinitionIndex to every declared type, in image-then-declaration
         // order. This order is what makes fieldStart/methodStart monotonic later: types are always
@@ -237,7 +237,7 @@ internal static class FixtureResolver
         // T-2: plant matching binary-side data for everything the metadata half just published
         // (publicImages/publicTypes/publicMethods/publicFields/registry) — see TypeRefEntry's and
         // Fixture's remarks for why this seam exists.
-        var (peBytes, binary) = PeWriter.Write(publicImages, publicTypes, publicMethods, publicFields, registry, fieldOffsetMode);
+        var (peBytes, binary) = PeWriter.Write(publicImages, publicTypes, publicMethods, publicFields, registry, fieldOffsetMode, exportRegistrationSymbols);
 
         return new Fixture(
             schemaVersion,
