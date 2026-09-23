@@ -50,6 +50,7 @@ being hand-waved.
 - [ADR-0005 — Windows x64 only](adr/0005-windows-x64-only.md)
 - [ADR-0006 — Hooking library](adr/0006-hooking-library.md)
 - [ADR-0007 — The schema describes the header entry shape](adr/0007-header-entry-shape.md)
+- [ADR-0008 — Compact index widths are per file](adr/0008-compact-index-widths.md)
 
 **Appendices:**
 
