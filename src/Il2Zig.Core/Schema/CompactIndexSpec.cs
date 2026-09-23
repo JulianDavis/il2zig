@@ -19,12 +19,22 @@ public abstract record CompactIndexSpec
     /// <param name="Section">A name from the schema's <c>[header].fields</c> list.</param>
     public sealed record Count(string Section) : CompactIndexSpec;
 
-    /// <summary><c>{ infer_from = "&lt;struct&gt;" }</c> or <c>{ infer_from = ["&lt;struct&gt;", ...] }</c>
-    /// — the width is solved from the first non-empty struct's table: <c>stride - (sum of the
-    /// struct's other fields' widths)</c>, where <c>stride = section.size / section.count</c>. A
-    /// solved width that isn't 1, 2 or 4 — or a list with no non-empty table at all — is
-    /// <c>IL2010</c> (ADR-0008).</param>
-    /// <param name="Structs">Struct names to try, in order; the first with a non-empty backing table
-    /// wins.</param>
-    public sealed record InferFrom(ImmutableArray<string> Structs) : CompactIndexSpec;
+    /// <summary>
+    /// <c>{ infer_from = [ { struct = "&lt;name&gt;", table = "&lt;header section&gt;" }, ... ] }</c>
+    /// — the width is solved from the first candidate whose named table is non-empty:
+    /// <c>stride - (sum of the struct's other fields' widths)</c>, where
+    /// <c>stride = table.size / table.count</c>. A solved width that isn't 1, 2 or 4 — or a list
+    /// with no non-empty table at all — is <c>IL2010</c> (ADR-0008).
+    /// </summary>
+    /// <param name="Candidates">Struct/table pairs to try, in order; the first whose table is
+    /// non-empty wins. Each pair is explicit schema data — ADR-0008's original syntax named only the
+    /// struct and left the reader to guess which header section held it (an M1-era hardcoded
+    /// struct-name-to-table-name pairing that the ADR itself calls out as debt); naming the table
+    /// here too means a future Unity version's new <c>infer_from</c> candidate is a schema edit, not
+    /// a code change (non-negotiable #3).</param>
+    public sealed record InferFrom(ImmutableArray<InferFromCandidate> Candidates) : CompactIndexSpec;
 }
+
+/// <summary>One <c>infer_from</c> candidate: a struct name plus the <c>[header].fields</c> section
+/// name that holds its records (ADR-0008).</summary>
+public readonly record struct InferFromCandidate(string Struct, string Table);

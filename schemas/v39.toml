@@ -81,7 +81,10 @@ fields = [
 TypeDefinitionIndex   = { count = "typeDefinitions" }
 GenericContainerIndex = { count = "genericContainers" }
 ParameterIndex        = { count = "parameters" }
-TypeIndex              = { infer_from = ["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"] }
+TypeIndex              = { infer_from = [
+  { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" },
+  { struct = "Il2CppFieldRef",            table = "fieldRefs" },
+] }
 
 # ---------------------------------------------------------------------------------------------
 # Structures. Field order is layout order (doc 04 §2.2); the reader computes each field's byte

@@ -25,22 +25,6 @@ public static class CompactIndexResolver
         _ => 4,
     };
 
-    /// <summary>
-    /// Maps a struct name that appears in an <c>infer_from</c> list to the header section that
-    /// holds its records. This mirrors — deliberately — the same struct-name/header-section pairing
-    /// <see cref="MetadataReader"/> already hardcodes for the six structs it reads directly (e.g.
-    /// <c>"Il2CppTypeDefinition"</c> &lt;-&gt; <c>"typeDefinitions"</c>): the pairing is not a
-    /// deducible naming rule (compare <c>"Il2CppMethodDefinition"</c> &lt;-&gt; <c>"methods"</c>), so
-    /// it is data the reader has always had to know by name, not something ADR-0008 introduces. Add
-    /// an entry here only when a schema's <c>infer_from</c> actually names the struct (ADR-0008's
-    /// "out of scope" list — <c>Il2CppEventDefinition</c> etc. — never needs one).
-    /// </summary>
-    private static readonly ImmutableDictionary<string, string> StructTableNames = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["Il2CppInterfaceOffsetPair"] = "interfaceOffsets",
-        ["Il2CppFieldRef"] = "fieldRefs",
-    }.ToImmutableDictionary();
-
     private static FieldKind WidthToKind(int width) => width switch
     {
         1 => FieldKind.U8,
@@ -74,14 +58,15 @@ public static class CompactIndexResolver
                     break;
                 }
 
-                case CompactIndexSpec.InferFrom(var structNames):
+                case CompactIndexSpec.InferFrom(var candidates):
                 {
-                    var width = InferWidth(schema, headerByName, structNames, semantic);
+                    var width = InferWidth(schema, headerByName, candidates, semantic);
                     if (width is null)
                     {
+                        var candidateList = string.Join(", ", candidates.Select(c => $"{c.Struct}/{c.Table}"));
                         bag.Add(Severity.Error, DiagnosticCodes.TableSizeNotMultipleOfStructSize,
-                            $"[compact_indices].{semantic} (infer_from = [{string.Join(", ", structNames)}]) could not be "
-                                + "resolved to a width of 1, 2 or 4 byte(s) from any listed struct.",
+                            $"[compact_indices].{semantic} (infer_from = [{candidateList}]) could not be "
+                                + "resolved to a width of 1, 2 or 4 byte(s) from any listed candidate.",
                             suggestion: "every listed table is empty, or none of them yields stride - (fixed field "
                                 + "widths) in {1, 2, 4} — re-check the struct's field list against MetadataDeserialization.cpp.");
                         return null;
@@ -100,24 +85,27 @@ public static class CompactIndexResolver
     }
 
     /// <summary>
-    /// Tries every struct in <paramref name="structNames"/>, in order, and returns the first
-    /// resolved width; <c>null</c> if none produced a valid one. "Empty" means the struct's backing
-    /// table has zero records (count == 0, or the struct name has no known table at all) — ADR-0008
-    /// says try the next struct in the list in that case, not fail immediately.
+    /// Tries every candidate in <paramref name="candidates"/>, in order, and returns the first
+    /// resolved width; <c>null</c> if none produced a valid one. "Empty" means the named table has
+    /// zero records — ADR-0008 says try the next candidate in the list in that case, not fail
+    /// immediately. Each candidate's struct/table pairing is schema data (validated at schema-load
+    /// time by <c>SchemaLoader</c>), not a hardcoded lookup — see the remarks on
+    /// <see cref="Schema.CompactIndexSpec.InferFrom"/>.
     /// </summary>
     private static int? InferWidth(
-        VersionSchema schema, IReadOnlyDictionary<string, HeaderEntry> headerByName, ImmutableArray<string> structNames, SemanticKind semantic)
+        VersionSchema schema, IReadOnlyDictionary<string, HeaderEntry> headerByName,
+        ImmutableArray<InferFromCandidate> candidates, SemanticKind semantic)
     {
-        foreach (var structName in structNames)
+        foreach (var candidate in candidates)
         {
-            if (!schema.Structs.TryGetValue(structName, out var def))
+            if (!schema.Structs.TryGetValue(candidate.Struct, out var def))
             {
                 continue; // validated at schema-load time; defensive only.
             }
 
-            if (!StructTableNames.TryGetValue(structName, out var tableName) || !headerByName.TryGetValue(tableName, out var entry))
+            if (!headerByName.TryGetValue(candidate.Table, out var entry))
             {
-                continue;
+                continue; // validated at schema-load time; defensive only.
             }
 
             if (entry.Count <= 0)

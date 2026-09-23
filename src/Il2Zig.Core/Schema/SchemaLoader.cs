@@ -120,14 +120,20 @@ public static class SchemaLoader
     /// <code>
     /// [compact_indices]
     /// TypeDefinitionIndex = { count = "typeDefinitions" }
-    /// TypeIndex            = { infer_from = ["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"] }
+    /// TypeIndex = { infer_from = [
+    ///   { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" },
+    ///   { struct = "Il2CppFieldRef", table = "fieldRefs" },
+    /// ] }
     /// </code>
     /// Absent entirely for a schema that doesn't opt in (every schema before v38) — returns an
     /// empty dictionary in that case, never an error. Every shape problem (unknown semantic-kind
     /// key, a value that isn't exactly one of <c>count</c>/<c>infer_from</c>, a <c>count</c> that
-    /// doesn't name a declared <c>[header].fields</c> section, an <c>infer_from</c> struct that
-    /// isn't a declared <c>[struct.*]</c>) is <c>IL2008</c>, matching every other schema-shape
-    /// error in this loader.
+    /// doesn't name a declared <c>[header].fields</c> section, an <c>infer_from</c> candidate whose
+    /// <c>struct</c> isn't a declared <c>[struct.*]</c> or whose <c>table</c> isn't a declared
+    /// <c>[header].fields</c> section) is <c>IL2008</c>, matching every other schema-shape error in
+    /// this loader. Each candidate names its own table explicitly — an earlier draft of this loader
+    /// hardcoded the struct-to-table pairing in C# (the ADR's own TOML syntax named only the
+    /// struct); that was schema-version debt this shape removes.
     /// </summary>
     private static ImmutableDictionary<SemanticKind, CompactIndexSpec> LoadCompactIndices(
         DiagnosticBag bag, TomlTable root, string sourcePath, HeaderSchema header, ImmutableDictionary<string, StructDef> structs)
@@ -198,68 +204,73 @@ public static class SchemaLoader
                 continue;
             }
 
-            ImmutableArray<string> structNames;
-            if (inferFromValue is string singleStruct)
+            if (inferFromValue is not TomlArray arr)
             {
-                structNames = [singleStruct];
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"[compact_indices].{kindName}.infer_from must be an array of "
+                        + """{ struct = "...", table = "..." } entries.""",
+                    context: sourcePath);
+                continue;
             }
-            else if (inferFromValue is TomlArray arr)
-            {
-                var b = ImmutableArray.CreateBuilder<string>(arr.Count);
-                var ok = true;
-                foreach (var item in arr)
-                {
-                    if (item is string s)
-                    {
-                        b.Add(s);
-                    }
-                    else
-                    {
-                        bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
-                            $"[compact_indices].{kindName}.infer_from must contain only strings.", context: sourcePath);
-                        ok = false;
-                    }
-                }
 
-                if (!ok)
+            var candidates = ImmutableArray.CreateBuilder<InferFromCandidate>(arr.Count);
+            var ok = true;
+            foreach (var item in arr)
+            {
+                if (item is not TomlTable candidateTable)
                 {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.infer_from entries must be tables (struct = "...", table = "...").""",
+                        context: sourcePath);
+                    ok = false;
                     continue;
                 }
 
-                structNames = b.ToImmutable();
-            }
-            else
-            {
-                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
-                    $"[compact_indices].{kindName}.infer_from must be a string or an array of strings.", context: sourcePath);
-                continue;
-            }
+                RejectUnknownKeys(bag, candidateTable, ["struct", "table"], sourcePath, $"[compact_indices].{kindName}.infer_from entry");
 
-            if (structNames.Length == 0)
-            {
-                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
-                    $"[compact_indices].{kindName}.infer_from must name at least one struct.", context: sourcePath);
-                continue;
-            }
+                var structName = GetRequiredString(bag, candidateTable, "struct", $"[compact_indices].{kindName}.infer_from entry", sourcePath);
+                var tableName = GetRequiredString(bag, candidateTable, "table", $"[compact_indices].{kindName}.infer_from entry", sourcePath);
+                if (structName is null || tableName is null)
+                {
+                    ok = false;
+                    continue;
+                }
 
-            var allKnown = true;
-            foreach (var structName in structNames)
-            {
                 if (!structs.ContainsKey(structName))
                 {
                     bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
-                        $"""[compact_indices].{kindName}.infer_from names "{structName}", which has no [struct.{structName}] block.""",
+                        $"""[compact_indices].{kindName}.infer_from names struct "{structName}", which has no [struct.{structName}] block.""",
                         context: sourcePath);
-                    allKnown = false;
+                    ok = false;
+                    continue;
                 }
+
+                if (!header.Fields.Contains(tableName, StringComparer.Ordinal))
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.infer_from names table "{tableName}", which is not a section in [header].fields.""",
+                        context: sourcePath,
+                        suggestion: $"known sections: {string.Join(", ", header.Fields)}.");
+                    ok = false;
+                    continue;
+                }
+
+                candidates.Add(new InferFromCandidate(structName, tableName));
             }
 
-            if (!allKnown)
+            if (!ok)
             {
                 continue;
             }
 
-            builder[semantic] = new CompactIndexSpec.InferFrom(structNames);
+            if (candidates.Count == 0)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"[compact_indices].{kindName}.infer_from must name at least one struct/table candidate.", context: sourcePath);
+                continue;
+            }
+
+            builder[semantic] = new CompactIndexSpec.InferFrom(candidates.ToImmutable());
         }
 
         return builder.ToImmutable();
