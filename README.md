@@ -35,6 +35,7 @@ Pre-M0. See [`docs/12-roadmap.md`](docs/12-roadmap.md) for the milestones and
 ```
 src/Il2Zig.Cli/          CLI entry point                      (doc 10)
 src/Il2Zig.Core/         the pipeline: ingest → parse → resolve → model → emit  (doc 03)
+src/Il2Zig.Runtime.Zig/  the hand-written Zig runtime support library, ships as lib/il2cpp/ (doc 09)
 tests/Il2Zig.Fixtures/   the fixture forge — synthesises valid metadata + PEs   (doc 11 §2)
 tests/Il2Zig.Tests.Unit/
 schemas/                 one TOML per metadata version                          (doc 04, ADR-0002)
@@ -58,6 +59,13 @@ powershell -ExecutionPolicy Bypass -File ./test.ps1
 `test.ps1` runs the unit/fixture/golden tiers. `-Gate` adds the compile gate over generated
 projects — the single most valuable test in the project, and the one that catches a template that
 no longer builds against the pinned Zig.
+
+The runtime support library (doc 09) is a standalone Zig package and has its own test suite:
+
+```bash
+cd src/Il2Zig.Runtime.Zig
+C:\zig-x86_64-windows-0.16.0\zig.exe build test
+```
 
 ### Toolchain notes
 

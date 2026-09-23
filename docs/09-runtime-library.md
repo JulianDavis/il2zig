@@ -6,6 +6,18 @@
 This is the small, stable layer the generated bindings sit on. Keep it small — every line here is
 a line you maintain forever, and the generated code is where the leverage is.
 
+> **Status:** R-1, R-2, R-4, R-5, R-6, R-7, R-8 are built and tested (`zig build test`, 28/28) at
+> `src/Il2Zig.Runtime.Zig/`, with a hand-written stand-in for R-3 (the real generator comes later).
+> A handful of sketches below were corrected against Zig 0.16.0 by actually compiling; each is
+> called out where it happens, with the reason. The headline one: **`std.os.windows` in 0.16 does
+> not declare `GetModuleHandleW`, `GetProcAddress`, or any of the console/file Win32 calls** this
+> library needs (it was reworked to call NtDll directly — confirmed by grepping
+> `lib/std/os/windows/kernel32.zig`), and **`std.fs.File`/`std.Thread.Mutex`/`std.time.Timer` don't
+> exist either** (folded into the new `std.Io` interface, which threads an `Io` value through every
+> call — overkill for "open a file next to the DLL"). Every place this library talks to Win32 or
+> needs a lock, it hand-writes the `extern "kernel32"` declaration or a tiny spinlock instead,
+> per appendix/zig-cheatsheet.md gotcha #25.
+
 ---
 
 ## 1. Surface
@@ -59,6 +71,16 @@ The list of exports and their signatures comes from the Unity `il2cpp-api-functi
 ([doc 04 §7](04-metadata-reader.md#7-api-surface-extraction)), intersected with the binary's actual
 export table.
 
+> **R-3 stand-in, checked against a real game:** the 19 exports the hand-written library itself
+> needs (domain/assembly/image enumeration, class/nested-type/method/field lookup, field offsets,
+> static field get/set, string construction, thread attach/detach) were all confirmed present in
+> Ethyrial: Echoes of Yore's `GameAssembly.dll` by reading its PE export directory directly. None
+> were missing, so the "leave the panicking stub in place" path is currently only exercised by
+> `api.zig`'s own tests (binding against a module, like `kernel32.dll`, that genuinely lacks the
+> `il2cpp_*` names) rather than by a real absent export — worth re-checking against an older/
+> smaller Unity build once one is available, since the whole point of the stub mechanism is games
+> that *do* have gaps.
+
 ## 3. `il2cpp.zig` — root and init
 
 ```zig
@@ -79,6 +101,11 @@ pub fn init(opts: InitOptions) !void {
 `waitForModule` polls `GetModuleHandleW` every 50 ms. This matters: a DLL injected at process
 start, or loaded as a proxy, runs **before** `GameAssembly.dll` exists. Every "it works when I
 inject late but crashes at startup" report traces back to skipping this.
+
+> **Deviation, found by compiling:** `std.os.windows` in 0.16 does not declare `GetModuleHandleW`
+> (grepped `lib/std/os/windows/kernel32.zig`: zero matches — the module was reworked to call NtDll
+> directly). `il2cpp.zig` hand-writes the `extern "kernel32" fn GetModuleHandleW(...)` prototype
+> itself, per appendix/zig-cheatsheet.md gotcha #25. Same story for `GetProcAddress` in `api.zig`.
 
 `base` is the single global the whole generated tree reads (doc 07 §5.2). It lives here, not in
 `gen/`, so `src/` and `gen/` share one instance.
@@ -304,6 +331,19 @@ pub fn err(comptime fmt: []const u8, args: anytype) void;
   useless precisely when the game crashes.
 - A mutex around writes; hooks run on many threads concurrently.
 - Timestamp + thread id on every line. When a hook fires on three threads at once you need it.
+
+> **Deviation, found by compiling:** none of `std.fs.File`, `std.Thread.Mutex`, or
+> `std.time.milliTimestamp`/`Timer` survive into Zig 0.16 in the shape this section originally
+> assumed. `std.fs.File` moved to `std.Io.File`, which threads an `Io` value through every read/
+> write; `std.Thread.Mutex` was replaced by `std.Io.Mutex` with the same requirement; `std.time`
+> lost its clock functions entirely (only unit-conversion constants remain — grepped
+> `lib/std/time.zig`). The implementation instead: opens/writes/flushes the file with raw
+> `CreateFileW`/`WriteFile`/`FlushFileBuffers` (and reads the console handle with `GetStdHandle` +
+> writes it with `WriteConsoleA`), gets the timestamp with `GetLocalTime` (an `HH:MM:SS.mmm` per
+> line, not epoch millis), and guards writes with a small hand-rolled spinlock over
+> `std.atomic.Value(bool)` instead of a mutex type. All four are plain `extern "kernel32"`
+> declarations, consistent with `il2cpp.zig`/`api.zig` already doing the same for
+> `GetModuleHandleW`/`GetProcAddress`.
 
 ## 10. Work breakdown
 

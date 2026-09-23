@@ -1,0 +1,10 @@
+.{
+    .name = .il2zig_runtime,
+    .version = "0.1.0",
+    .fingerprint = 0x52da395f9c059eec, // computed by `zig build` for `.name = .il2zig_runtime`
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .zhook = .{ .path = "../../../zhook" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "lib", "test" },
+}
