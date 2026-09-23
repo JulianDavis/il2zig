@@ -10,6 +10,7 @@ public sealed class FixtureBuilder
 {
     private readonly List<ImageSpec> _images = [];
     private readonly FieldOffsetMode _fieldOffsetMode;
+    private readonly bool _exportRegistrationSymbols;
 
     /// <param name="schema">
     /// Must be <c>"v39"</c> — the only version this task (T-1) targets (M0 is a narrow vertical
@@ -22,7 +23,14 @@ public sealed class FixtureBuilder
     /// shape doc 05 §6's own pseudocode initialises its scan to — so every existing call site that
     /// predates this parameter keeps building the same fixture it always did.
     /// </param>
-    public FixtureBuilder(string schema, FieldOffsetMode fieldOffsetMode = FieldOffsetMode.Pointers)
+    /// <param name="exportRegistrationSymbols">
+    /// M2 addition: plant <c>g_CodeRegistration</c>/<c>g_MetadataRegistration</c> in the export
+    /// table (doc 05 §5.1's Strategy A) pointing at the same registration structs the data scan
+    /// would otherwise have to find. Defaults to <see langword="false"/> so every fixture that
+    /// predates this parameter keeps exercising Strategy B (the data scan), which is the strategy
+    /// that matters on a real stripped retail build.
+    /// </param>
+    public FixtureBuilder(string schema, FieldOffsetMode fieldOffsetMode = FieldOffsetMode.Pointers, bool exportRegistrationSymbols = false)
     {
         if (schema != "v39")
         {
@@ -32,6 +40,7 @@ public sealed class FixtureBuilder
         }
 
         _fieldOffsetMode = fieldOffsetMode;
+        _exportRegistrationSymbols = exportRegistrationSymbols;
     }
 
     /// <summary>Declares one image (assembly), e.g. <c>"Assembly-CSharp.dll"</c>.</summary>
@@ -57,7 +66,7 @@ public sealed class FixtureBuilder
     /// </exception>
     public Fixture Build()
     {
-        var fixture = FixtureResolver.Resolve("v39", _images, _fieldOffsetMode);
+        var fixture = FixtureResolver.Resolve("v39", _images, _fieldOffsetMode, _exportRegistrationSymbols);
         var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
         if (diagnostics.HasErrors)
         {
@@ -115,7 +124,27 @@ public sealed class TypeBuilder
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(type);
-        _spec.Fields.Add(new FieldSpec(name, type, offset));
+        _spec.Fields.Add(new FieldSpec(name, type, offset, IsStatic: false));
+        return this;
+    }
+
+    /// <summary>
+    /// Declares a static field (M2 addition, doc 05 §5.4 check 5 fixture coverage). Plants
+    /// <c>FieldAttributes.Static</c> on this field's own, non-deduplicated <c>Il2CppType</c> entry
+    /// (see <see cref="TypeRefEntry"/>'s remarks on <c>FieldAttrs</c>) so a consumer that decodes
+    /// field attributes sees it as static — and, per real IL2CPP, has no per-instance storage
+    /// offset. <paramref name="offset"/> is still written into the fixture's binary-side
+    /// <c>fieldOffsets</c> array (T-2 always plants one entry per field, matching real IL2CPP's
+    /// array shape), but nothing in this project's checks should ever read it as an instance offset
+    /// — the value is deliberately unrealistic (a static's real storage lives in a per-type/per-
+    /// image statics blob this forge doesn't model) to make sure a consumer that wrongly reads it
+    /// anyway triggers a visible failure rather than an accidental pass.
+    /// </summary>
+    public TypeBuilder StaticField(string name, TypeRef type, int offset)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        _spec.Fields.Add(new FieldSpec(name, type, offset, IsStatic: true));
         return this;
     }
 
@@ -176,7 +205,7 @@ internal sealed class TypeSpec(string @namespace, string name)
     public List<MethodSpec> Methods { get; } = [];
 }
 
-internal sealed record FieldSpec(string Name, TypeRef Type, int Offset);
+internal sealed record FieldSpec(string Name, TypeRef Type, int Offset, bool IsStatic = false);
 
 internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool isStatic)
 {

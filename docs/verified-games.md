@@ -6,7 +6,7 @@ never here.
 
 | Game | Unity | Metadata | Discovery | Result |
 |---|---|---|---|---|
-| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | — | Metadata reads clean, every table count matches; binary parses; no registration discovery yet |
+| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | data scan, High | Metadata reads clean; binary parses; registration discovered in ~350-450 ms; 64/64 executable-section spot-check; 119,263/135,617 methods resolved to a code address; 100/100 sampled RVAs match an independent Il2CppInspectorRedux dump |
 
 ---
 
@@ -133,11 +133,73 @@ Two facts here are worth carrying forward, because both contradict a reasonable 
 `il2cpp_init` is present in the export table (371 exports in total, the expected `il2cpp_*` API
 surface plus zlib and WinRT activation entries) and resolves into an executable section.
 
+### M2: registration discovery, field-offset mode, method resolution
+
+Measured directly against this file's real `GameAssembly.dll` (M2 — doc 05, task brief; see
+`Il2Zig.Tests.Unit.RealGameDiscoveryTests`), preferred image base `0x180000000`:
+
+| Item | Value |
+|---|---|
+| Discovery strategy | data-scan (Strategy B, doc 05 §5.2) — no `g_CodeRegistration` export on this build |
+| Discovery time | ~350-450 ms (budget: < 5 s) |
+| `Il2CppCodeRegistration` | VA `0x1840DA490` — RVA `0x00_40DA490` |
+| `Il2CppMetadataRegistration` | VA `0x1849FC510` — RVA `0x00_49FC510` |
+| Confidence | HIGH |
+| Executable-section spot-check | 64/64 (100%) |
+| Field-offset mode | **Pointers** (`const int32_t**`, one array per type) |
+| Methods with a resolved code address | 119,263 / 135,617 |
+| Methods with no code (abstract/interface/icall/stripped) | 16,354 / 135,617 |
+| Check 5 (field offsets, doc 05 §5.4) | 56,711 instance fields checked (exhaustive, zero tolerance), 29,853 skipped as static/literal/open-generic-definition, **0 violations** |
+
+#### Independent cross-check (M2 gate, doc 12)
+
+**Done — 2026-09-22.** Tool: **Il2CppInspectorRedux 2026.2** (commit `335c379`, classic CLI), run
+independently against the same `GameAssembly.dll` / `global-metadata.dat` pair. Compared:
+
+- **Registration VAs** — `Il2CppCodeRegistration` at `0x1840DA490`, `Il2CppMetadataRegistration` at
+  `0x1849FC510`: exact match.
+- **Every resolved method's code VA** — Redux resolves the same 119,263 methods with code as this
+  project; joined by image/type/method name, **all 119,263 VAs matched exactly, in declaration
+  order.**
+- **Per-image `typeStart`/`typeCount` ranges** — all 162 images matched.
+- **Field-offset mode** — Pointers, matched.
+- **100-row spot check** (doc 12's stated M2 gate: "100 sampled RVAs match a known-good dump") —
+  committed at `tests/Il2Zig.Tests.Unit/RealGame/ethyrial-method-rvas.tsv` and asserted in
+  `Il2Zig.Tests.Unit.RealGameDiscoveryTests`: **100/100.**
+
+This makes B-3, B-6 and B-7 independently confirmed, not just self-consistent — doc 12's M2 gate is
+met.
+
+**`.pdata`/`RUNTIME_FUNCTION`, now explained rather than merely observed.** An earlier pass of this
+work used "does the resolved VA equal some `RUNTIME_FUNCTION.BeginAddress`" as a project-owned
+substitute oracle, before the Redux cross-check existed. Only 82,757 / 119,263 (69.4%) resolved VAs
+matched directly; the remaining 36,506 method references collapsed to 11,303 distinct shared
+addresses (avg 3.2 methods/address, one address alone shared by 4,874 methods). Now that every one
+of those addresses is independently confirmed *correct* (the Redux cross-check above), this gap is a
+property of the **binary**, not of this project's resolution:
+
+- **Leaf functions need no unwind data.** The x64 ABI exempts a function that allocates no stack
+  frame and calls nothing from needing a `RUNTIME_FUNCTION` entry at all. IL2CPP's shared/generic
+  dispatch trampolines are exactly this shape — trivial, leaf, and (by construction) reused by many
+  `MethodDef` entries at once.
+- **Identical-code folding shares bodies.** Multiple generic instantiations (or interface/virtual
+  dispatch thunks) that compile to byte-identical machine code are folded by the linker into one
+  physical function, referenced by many method pointers; only one `RUNTIME_FUNCTION` entry (if any)
+  exists for the shared body regardless of how many `MethodDef`s point at it.
+
+Kept in the test suite as a reported diagnostic only (not an assertion) — see
+`RealGameDiscoveryTests.RealGame_MethodVasMatchKnownGoodDump_PdataObservationOnly`.
+
+One real deviation from doc 05 §5.2's literal text, found by testing against this exact file:
+`Il2CppCodeGenModule.metadataRegistration`/`.codeRegistaration` (the "per-assembly mode only"
+back-pointers doc 05 §5.2 calls "a perfect self-consistency check") are **zero on every module in
+this build** — `il2cpp-class-internals.h` documents both fields as per-assembly-mode-only, and this
+build isn't in that mode. Discovery falls back to confirming `Il2CppCodeGenModule.moduleName`
+against real image names instead (still data-driven, no version branching) — see
+`Il2Zig.Core.Binary.Discovery.DataScanStrategy`'s remarks for the full account.
+
 ### Not yet established
 
-- Registration discovery, field-offset mode and method RVAs. The binary now parses — sections,
-  exports and VA↔offset mapping are verified above — but nothing has yet located
-  `Il2CppCodeRegistration` or resolved a single method address.
 - `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded.
 - Whether `Il2CppImageDefinition.typeStart` is `i16` or `u16`. It is provably 16 bits wide — a
   32-bit read at `+0x08` yields `0x0AE50000` — but this game's 20,999 types fit comfortably in
@@ -146,13 +208,14 @@ surface plus zlib and WinRT activation entries) and resolves into an executable 
   `typeStart`. A partition check rather than a sum check would catch it on a larger game.
 - `Il2CppAssemblyNameDefinition`'s version/hash fields past `nameIndex` are placed by position
   only; a synthetic assembly has no real signing key to cross-check them against.
-- **No cross-check against Il2CppDumper or Il2CppInspectorRedux on this file yet.** The M1 and M2
-  done-criteria ([doc 12](12-roadmap.md)) both require one, and doc 12 is explicit that reproducing
-  the counts here is *necessary but not sufficient* — the second tool is the actual gate. Every
-  count above remains self-consistent rather than independently confirmed, so **M1 is not formally
-  complete.**
+- **No cross-check against a second tool for the *metadata* half (M1) yet.** M2's binary-side
+  cross-check against Il2CppInspectorRedux is done (see above) and its gate is met, but M1's own
+  done-criterion (doc 12) — an independent second opinion on the metadata table counts/layout, not
+  just the registration/method-VA side — is still open.
 
-> The last point is not a formality. M1 already found one derivation that was self-consistent and
-> wrong: the fixture forge and its verifier agreed with each other about where `typeStart` lived,
-> for as long as the only thing either was checked against was the other. See the correction note
-> on `Il2CppImageDefinitionRecord`.
+> M1 already found one derivation that was self-consistent and wrong: the fixture forge and its
+> verifier agreed with each other about where `typeStart` lived, for as long as the only thing
+> either was checked against was the other. See the correction note on
+> `Il2CppImageDefinitionRecord`. That is exactly the class of error an independent cross-check
+> catches and self-consistency alone cannot — which is why M2's Redux cross-check above matters
+> more than "the numbers looked right."

@@ -465,7 +465,14 @@ public sealed class PeImage : IDisposable
         return exports;
     }
 
-    private string ReadCString(ulong va)
+    /// <summary>
+    /// Reads a NUL-terminated UTF-8 string starting at <paramref name="va"/>. Used internally for
+    /// export names; exposed publicly (M2) because doc 05 §5.2/§7's discovery and method-resolution
+    /// code need it too — <c>Il2CppImageDefinition.nameIndex</c>-equivalent module names on the
+    /// binary side (<c>Il2CppCodeGenModule.moduleName</c>) are C strings in the image, not indices
+    /// into a metadata string blob.
+    /// </summary>
+    public string ReadCString(ulong va)
     {
         // Export names are short; grow in small fixed steps rather than reading byte-by-byte.
         const int chunk = 64;

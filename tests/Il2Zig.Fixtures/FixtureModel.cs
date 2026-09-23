@@ -177,11 +177,15 @@ public sealed record FixtureMethod(
 /// data — real <c>Il2CppFieldDefinition</c> has no offset field; see
 /// <see cref="Il2Zig.Fixtures.Layout.Il2CppFieldDefinitionRecord"/> — carried here only for T-2's
 /// benefit).</summary>
+/// <param name="IsStatic">M2 addition: true for a field declared via
+/// <see cref="TypeBuilder.StaticField"/> — doc 05 §5.4 check 5 excludes these from the per-instance
+/// offset bound entirely (they have none).</param>
 public sealed record FixtureField(
     int FieldIndex,
     string Name,
     int DeclaringTypeDefinitionIndex,
-    int Offset);
+    int Offset,
+    bool IsStatic = false);
 
 /// <summary>What kind of thing a <see cref="TypeRefEntry"/> stands for.</summary>
 public enum TypeRefKind
@@ -232,10 +236,23 @@ public enum TypeRefKind
 /// half of the fixture forge exists.
 /// </para>
 /// </remarks>
+/// <param name="FieldAttrs">
+/// M2 addition: <c>System.Reflection.FieldAttributes</c> bits to plant in this entry's
+/// <c>Il2CppType.attrs</c> (doc 04 §4.1) — <c>0</c> (the default) for every ordinary type reference.
+/// Real IL2CPP does not deduplicate <c>Il2CppType</c> records across usage sites (a field's
+/// <c>typeIndex</c> gets its own record even when another field references the identical
+/// underlying type), because <c>attrs</c> is usage-specific (a field's own attributes), not a
+/// property of the type itself. This registry normally DOES deduplicate by (kind, namespace, name)
+/// — a simplification that was harmless until doc 05 §5.4 check 5 needed to tell a static field's
+/// <c>Il2CppType</c> apart from an instance field's — so a non-zero <see cref="FieldAttrs"/> entry
+/// is deliberately never deduplicated with anything else (see <c>FixtureResolver</c>'s field-
+/// resolution pass): each static-field declaration gets its own dedicated registry entry.
+/// </param>
 public sealed record TypeRefEntry(
     int TypeIndex,
     TypeRefKind Kind,
     Prim? Primitive,
     string? Namespace,
     string? Name,
-    int? TypeDefinitionIndex);
+    int? TypeDefinitionIndex,
+    ushort FieldAttrs = 0);

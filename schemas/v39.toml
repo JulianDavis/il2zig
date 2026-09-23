@@ -207,3 +207,119 @@ fields = [
   { name = "aname.revision",           type = "i32" },
   { name = "aname.publicKeyToken",     type = "u64" },
 ]
+
+# ---------------------------------------------------------------------------------------------
+# Binary-side structures (doc 04 §4): real C structs MSVC compiles into GameAssembly.dll, not
+# metadata Unity serializes — so `layout = "native"` (doc 04 §2.1) applies: MSVC x64 natural
+# alignment (each field aligned to its own width; struct size rounded up to the widest member's
+# alignment), computed by Il2Zig.Core.Metadata.StructReader.Bind, never hand-written as explicit
+# padding fields. Field lists and order are transcribed directly from Unity 6000.3.11f1's own
+# header (the exact editor build Ethyrial: Echoes of Yore, this project's target game, shipped
+# with — docs/verified-games.md):
+#   C:\Program Files\Unity\Hub\Editor\6000.3.11f1\Editor\Data\il2cpp\libil2cpp\il2cpp-class-internals.h
+# Every offset/size this produces was cross-checked against the independent, hand-computed
+# constants in tests/Il2Zig.Fixtures/Layout/BinaryStructs.cs (see
+# Il2Zig.Tests.Unit.StructReaderTests) — agreement between two derivations from the same header,
+# not proof; the real-game discovery run (doc 05 §5) is the actual proof.
+# ---------------------------------------------------------------------------------------------
+
+# 0x88 = 136 bytes (il2cpp-class-internals.h lines ~606-624). Discovery (doc 05 §5.2) only reads
+# codeGenModulesCount/codeGenModules; every other field exists so the struct's size — and every
+# other field's offset, should a later milestone need one — is exactly what MSVC actually laid
+# out, not a guess that happens to work for the two fields in use today.
+[struct.Il2CppCodeRegistration]
+layout = "native"
+fields = [
+  { name = "reversePInvokeWrapperCount",   type = "u32" },
+  { name = "reversePInvokeWrappers",       type = "ptr" },
+  { name = "genericMethodPointersCount",   type = "u32" },
+  { name = "genericMethodPointers",        type = "ptr" },
+  { name = "genericAdjustorThunks",        type = "ptr" },
+  { name = "invokerPointersCount",         type = "u32" },
+  { name = "invokerPointers",              type = "ptr" },
+  { name = "unresolvedIndirectCallCount",  type = "u32" },
+  { name = "unresolvedVirtualCallPointers",  type = "ptr" },
+  { name = "unresolvedInstanceCallPointers", type = "ptr" },
+  { name = "unresolvedStaticCallPointers",   type = "ptr" },
+  { name = "interopDataCount",             type = "u32" },
+  { name = "interopData",                  type = "ptr" },
+  { name = "windowsRuntimeFactoryCount",   type = "u32" },
+  { name = "windowsRuntimeFactoryTable",   type = "ptr" },
+  { name = "codeGenModulesCount",          type = "u32" },
+  { name = "codeGenModules",               type = "ptr" },
+]
+
+# 0x80 = 128 bytes (il2cpp-class-internals.h lines ~627-647). metadataUsagesCount is size_t (8
+# bytes on x64, not u32 like the other *Count fields here) — already 8-aligned, so no padding
+# lands before it; represented as "u64" since the schema's type vocabulary has no separate
+# size_t alias and the two are bit-identical on this ABI (ADR-0005: x64 only, ever).
+[struct.Il2CppMetadataRegistration]
+layout = "native"
+fields = [
+  { name = "genericClassesCount",          type = "i32" },
+  { name = "genericClasses",               type = "ptr" },
+  { name = "genericInstsCount",            type = "i32" },
+  { name = "genericInsts",                 type = "ptr" },
+  { name = "genericMethodTableCount",      type = "i32" },
+  { name = "genericMethodTable",           type = "ptr" },
+  { name = "typesCount",                   type = "i32" },
+  { name = "types",                        type = "ptr" },
+  { name = "methodSpecsCount",             type = "i32" },
+  { name = "methodSpecs",                  type = "ptr" },
+  { name = "fieldOffsetsCount",            type = "FieldIndex" },
+  { name = "fieldOffsets",                 type = "ptr" },
+  { name = "typeDefinitionsSizesCount",    type = "TypeDefinitionIndex" },
+  { name = "typeDefinitionsSizes",         type = "ptr" },
+  { name = "metadataUsagesCount",          type = "u64" },
+  { name = "metadataUsages",               type = "ptr" },
+]
+
+# 0x88 = 136 bytes (il2cpp-class-internals.h lines ~585-604). `codeRegistration` here is the
+# back-pointer doc 05 §5.2 calls "a perfect self-consistency check" (v27+, always present at v39):
+# codeGenModules[i]->codeRegistration must equal the Il2CppCodeRegistration candidate itself.
+# Named without the header's own typo ("codeRegistaration") — this is our schema's field name,
+# used only for offset lookup, not an ABI symbol.
+[struct.Il2CppCodeGenModule]
+layout = "native"
+fields = [
+  { name = "moduleName",                     type = "ptr" },
+  { name = "methodPointerCount",             type = "u32" },
+  { name = "methodPointers",                 type = "ptr" },
+  { name = "adjustorThunkCount",             type = "u32" },
+  { name = "adjustorThunks",                 type = "ptr" },
+  { name = "invokerIndices",                 type = "ptr" },
+  { name = "reversePInvokeWrapperCount",     type = "u32" },
+  { name = "reversePInvokeWrapperIndices",   type = "ptr" },
+  { name = "rgctxRangesCount",               type = "u32" },
+  { name = "rgctxRanges",                    type = "ptr" },
+  { name = "rgctxsCount",                    type = "u32" },
+  { name = "rgctxs",                         type = "ptr" },
+  { name = "debuggerMetadata",                type = "ptr" },
+  { name = "moduleInitializer",               type = "ptr" },
+  { name = "staticConstructorTypeIndices",    type = "ptr" },
+  { name = "metadataRegistration",            type = "ptr" },
+  { name = "codeRegistration",                type = "ptr" },
+]
+
+# 0x10 = 16 bytes (il2cpp-class-internals.h lines ~478-484) — four plain 32-bit fields, already
+# 4-byte aligned throughout, so native layout produces the same offsets packed layout would; kept
+# `layout = "native"` anyway for consistency with the rest of doc 04 §4 and because it is, in
+# fact, the real ABI this struct uses.
+[struct.Il2CppTypeDefinitionSizes]
+layout = "native"
+fields = [
+  { name = "instance_size",            type = "u32" },
+  { name = "native_size",              type = "i32" },
+  { name = "static_fields_size",       type = "u32" },
+  { name = "thread_static_fields_size", type = "u32" },
+]
+
+# 0x10 = 16 bytes (il2cpp-class-internals.h lines ~573-577). B-9 (adjustor thunks) is out of scope
+# for M2, but the struct is cheap to add now that the header's already open, per the task brief.
+# `Il2CppCodeGenModule.adjustorThunks` is an array of these, sorted by token.
+[struct.Il2CppTokenAdjustorThunkPair]
+layout = "native"
+fields = [
+  { name = "token",           type = "Token" },
+  { name = "adjustorThunk",   type = "ptr" },
+]
