@@ -114,7 +114,7 @@ public class CompactIndexResolverTests
         var schema = MakeSchema(
             """
             [compact_indices]
-            TypeIndex = { infer_from = "Il2CppInterfaceOffsetPair" }
+            TypeIndex = { infer_from = [ { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" } ] }
             """,
             InterfaceOffsetPairToml);
 
@@ -136,7 +136,10 @@ public class CompactIndexResolverTests
         var schema = MakeSchema(
             """
             [compact_indices]
-            TypeIndex = { infer_from = ["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"] }
+            TypeIndex = { infer_from = [
+              { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" },
+              { struct = "Il2CppFieldRef", table = "fieldRefs" },
+            ] }
             """,
             InterfaceOffsetPairToml + "\n" + FieldRefToml);
 
@@ -159,7 +162,10 @@ public class CompactIndexResolverTests
         var schema = MakeSchema(
             """
             [compact_indices]
-            TypeIndex = { infer_from = ["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"] }
+            TypeIndex = { infer_from = [
+              { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" },
+              { struct = "Il2CppFieldRef", table = "fieldRefs" },
+            ] }
             """,
             InterfaceOffsetPairToml + "\n" + FieldRefToml);
 
@@ -182,7 +188,7 @@ public class CompactIndexResolverTests
         var schema = MakeSchema(
             """
             [compact_indices]
-            TypeIndex = { infer_from = "Il2CppInterfaceOffsetPair" }
+            TypeIndex = { infer_from = [ { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" } ] }
             """,
             InterfaceOffsetPairToml);
 
