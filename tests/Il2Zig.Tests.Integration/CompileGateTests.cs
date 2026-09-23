@@ -137,8 +137,7 @@ public class CompileGateTests
             var options = new ScaffoldOptions(
                 ProjectName: "GateSmoke",
                 OutputDirectory: projectDir,
-                ZhookDirectory: IntegrationTestEnvironment.ZhookDirectory!,
-                ZigExecutablePath: IntegrationTestEnvironment.PinnedZigPath!);
+                ZhookDirectory: IntegrationTestEnvironment.ZhookDirectory!);
 
             var scaffold = ProjectScaffoldWriter.Write(options);
             Assert.True(scaffold.Ok, string.Join("; ", scaffold.Diagnostics));

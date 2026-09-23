@@ -46,6 +46,22 @@ public static class ProjectScaffoldWriter
             return Result.Failure<ScaffoldResult>(diagnostics);
         }
 
+        if (options.PackageId is { } suppliedId && !ZigFingerprint.IsValidId(suppliedId))
+        {
+            diagnostics.Add(Severity.Error, "IL4003",
+                $"PackageId 0x{suppliedId:x8} is invalid — a Zig fingerprint id must not be " +
+                "0 or 0xFFFFFFFF (both reserved).",
+                context: options.ProjectName,
+                suggestion: "omit PackageId to generate a fresh random one, or pass a previously-recorded value");
+            return Result.Failure<ScaffoldResult>(diagnostics);
+        }
+
+        var fingerprint = ZigFingerprint.Compute(options.ProjectName, options.PackageId);
+        // Recover the id actually used (either the caller's, or the one Compute freshly generated
+        // when PackageId was null) from the low 32 bits, so ScaffoldResult can report it back for
+        // persistence (doc 08 §3) without generating it a second time.
+        var packageId = (uint)(fingerprint & 0xFFFFFFFF);
+
         templates ??= new EmbeddedTemplateSet();
         Directory.CreateDirectory(options.OutputDirectory);
 
@@ -64,8 +80,8 @@ public static class ProjectScaffoldWriter
         foreach (var relativePath in TemplateManifest.Templates)
         {
             var raw = templates.ReadTemplate(relativePath);
-            var rendered = Render(raw, options, zhook);
-            AssertNoLeftoverPlaceholders(rendered, relativePath, options, zhook);
+            var rendered = Render(raw, options, zhook, fingerprint);
+            AssertNoLeftoverPlaceholders(rendered, relativePath, options, zhook, fingerprint);
             WriteFile(options.OutputDirectory, relativePath, rendered, written);
         }
 
@@ -75,31 +91,16 @@ public static class ProjectScaffoldWriter
             WriteFile(options.OutputDirectory, $"lib/il2cpp/{fileName}", content, written);
         }
 
-        ulong fingerprint;
-        try
-        {
-            fingerprint = ZigFingerprintResolver.Resolve(options.ZigExecutablePath, options.OutputDirectory);
-        }
-        catch (ZigFingerprintException ex)
-        {
-            diagnostics.Add(Severity.Error, "IL4003",
-                $"could not compute a valid build.zig.zon fingerprint: {ex.Message}",
-                context: options.OutputDirectory,
-                suggestion: $"verify '{options.ZigExecutablePath}' is the pinned Zig 0.16.0 (doc 08 §7)");
-            return Result.Failure<ScaffoldResult>(diagnostics);
-        }
-
-        PatchFingerprint(options.OutputDirectory, fingerprint);
-
         var result = new ScaffoldResult(
             FilesWritten: written,
             Fingerprint: fingerprint,
+            PackageId: packageId,
             ZhookVendored: zhook.Vendored,
             ZhookRelativePath: zhook.RelativePath);
         return Result.Success(result, diagnostics);
     }
 
-    private static string Render(string raw, ScaffoldOptions options, ZhookPathResolver.Resolution zhook)
+    private static string Render(string raw, ScaffoldOptions options, ZhookPathResolver.Resolution zhook, ulong fingerprint)
     {
         var text = raw;
         text = ReplaceWholeWord(text, ProjectNamePlaceholder, options.ProjectName);
@@ -108,6 +109,7 @@ public static class ProjectScaffoldWriter
         // dependency path is always "lib/zhook" regardless of where the real zhook checkout is.
         var zhookPath = zhook.Vendored ? "lib/zhook" : zhook.RelativePath!;
         text = text.Replace(ZhookPathPlaceholder, zhookPath, StringComparison.Ordinal);
+        text = text.Replace(FingerprintPlaceholder, $"0x{fingerprint:x16}", StringComparison.Ordinal);
 
         return text;
     }
@@ -127,7 +129,7 @@ public static class ProjectScaffoldWriter
     /// relative path really is <c>../zhook</c>) — those are correct output, not leftover markers.
     /// </summary>
     private static void AssertNoLeftoverPlaceholders(
-        string rendered, string relativePath, ScaffoldOptions options, ZhookPathResolver.Resolution zhook)
+        string rendered, string relativePath, ScaffoldOptions options, ZhookPathResolver.Resolution zhook, ulong fingerprint)
     {
         void Check(string placeholder, string realValue)
         {
@@ -147,26 +149,7 @@ public static class ProjectScaffoldWriter
         Check(ProjectNamePlaceholder, options.ProjectName);
         Check(ProcessNamePlaceholder, options.ProcessName);
         Check(ZhookPathPlaceholder, zhook.Vendored ? "lib/zhook" : zhook.RelativePath!);
-        // FingerprintPlaceholder is deliberately NOT checked here — it survives every template
-        // file's Render() pass on purpose (fingerprint resolution needs the fully-rendered
-        // build.zig.zon on disk first) and is patched separately by PatchFingerprint below.
-    }
-
-    private static void PatchFingerprint(string outputDirectory, ulong fingerprint)
-    {
-        var path = Path.Combine(outputDirectory, "build.zig.zon");
-        var content = File.ReadAllText(path);
-        var patched = content.Replace(
-            FingerprintPlaceholder,
-            $"0x{fingerprint:x16}",
-            StringComparison.Ordinal);
-        if (patched == content)
-        {
-            throw new InvalidOperationException(
-                $"'{FingerprintPlaceholder}' was not found in {path} to patch with the resolved fingerprint");
-        }
-
-        File.WriteAllText(path, patched);
+        Check(FingerprintPlaceholder, $"0x{fingerprint:x16}");
     }
 
     private static void WriteFile(string outputDirectory, string relativePath, string content, List<string> written)

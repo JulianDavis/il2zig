@@ -64,7 +64,8 @@ mod code is not.
 > **M4 implementation status.** `Il2Zig.Core/Emit/Project/ProjectScaffoldWriter.cs` writes
 > `build.zig`, `build.zig.zon`, `.gitignore`, `.gitattributes`, `src/main.zig`, `src/mod.zig`,
 > `.vscode/**`, and `lib/**` (both `lib/il2cpp/` and `lib/inject/main.zig`) today, with real
-> placeholder substitution and a real Zig-verified fingerprint (§3). `README.md`, `il2zig.toml` and
+> placeholder substitution and a real, offline-computed fingerprint (§3 — `ZigFingerprint.Compute`,
+> no Zig install required). `README.md`, `il2zig.toml` and
 > `regen-report.md` are **not** written yet — they need real provenance data (game hashes, symbol
 > counts, the exact regeneration command) that only exists once the symbol emitter (M5) and the
 > `generate` CLI verb (C-4) exist, so there is nothing this track could truthfully put in them.
@@ -187,25 +188,28 @@ pub fn build(b: *std.Build) void {
 
 Two things the generator must get right here:
 
-- **`fingerprint` is derived from `name`, not arbitrary — and "compute it the same way Zig does"
-  turned out not to be an option.** The validation logic isn't in anything Zig ships as source:
-  grepping every `.zig` file under the pinned 0.16.0 release's `lib/std` and `lib/compiler` for
-  `fingerprint` finds nothing relevant (only unrelated hits like `hash_map.zig`'s load-factor
-  comments) — it lives in the compiler frontend binary, which isn't distributed as source. So the
-  *only* implemented mechanism (`Il2Zig.Core/Emit/Project/ZigFingerprintResolver.cs`, M4) is the
-  pragmatic one this doc already named as a fallback: write a syntactically-valid-but-wrong
-  fingerprint, run the pinned `zig build --help` (the cheapest command that still forces Zig to
-  validate `build.zig.zon` as the root package manifest — confirmed by running it against a
-  directory containing only `build.zig`+`build.zig.zon`, no `src/`/`gen/`: the fingerprint error
-  surfaces before Zig reads `build.zig` at all), and parse the suggested value out of its stderr.
-  One further wrinkle found while building this: re-running that probe against byte-identical
-  project content produced a **different** suggested value on each invocation, while the high 32
-  bits stayed constant for a given `.name` across runs. Whatever the low 32 bits encode, it is not
-  a pure function of the name — so "compute it once per name and hard-code it" isn't safe either;
-  each rendered project's fingerprint must be resolved against *that* project's own rendered
-  manifest. Once resolved and written, it's recorded (implicitly, in the written `build.zig.zon`
-  itself — M4 doesn't yet write `il2zig.toml`, that's C-4/M5) and preserved across regenerations
-  per §1.1. *Found by compiling: an invented fingerprint is a hard error.*
+- **`fingerprint` is derived from `name`, not arbitrary — and it IS computable, in plain C#, with
+  no Zig install needed.** `fingerprint = (u64(crc32(name)) << 32) | id`, where `crc32` is plain
+  CRC-32 (IEEE 802.3 / zlib polynomial) of the package name's UTF-8 bytes, and `id` is any 32-bit
+  value except `0` or `0xFFFFFFFF` (both reserved). Confirmed against three real fingerprints this
+  repo's own `zig build` generated — `MyMod` → `0xa08e4849d124dcce`, `il2zig_runtime` →
+  `0x52da395f9c059eec`, `zhook` → `0xf05c933add3183d9` — whose high 32 bits are exactly
+  `crc32("MyMod")`, `crc32("il2zig_runtime")`, `crc32("zhook")` respectively; all three are checked
+  in as literal test vectors in `ZigFingerprintTests`. The validation rule itself lives in the Zig
+  compiler's own `src/Package.zig`, which the release doesn't ship as source (confirmed by grepping
+  every `.zig` file under the pinned 0.16.0 release's `lib/std`/`lib/compiler` for `fingerprint`:
+  nothing relevant) — that's why an earlier pass at this resolver ran the compiler and parsed its
+  error text instead of computing the value directly. That worked but was needlessly brittle
+  (parsing compiler stderr, and requiring a Zig install just to scaffold a project) once the actual
+  formula was known. `Il2Zig.Core/Emit/Project/ZigFingerprint.cs` (M4) implements it directly:
+  `Crc32.cs` is a small hand-written table-driven CRC-32 (no new package — the BCL's own CRC-32 is
+  a separate NuGet, `System.IO.Hashing`, not part of the framework). The `id` half is exactly what
+  doc 08 already anticipated preserving: "generated once; preserved across regenerations" means a
+  caller persists the `id` it got back (once `il2zig.toml` exists to hold it — C-4/M5) and passes
+  it back in on every subsequent regeneration of the same project, via `ScaffoldOptions.PackageId`;
+  only the very first scaffold of a project leaves it unset and gets a fresh random one. *Found by
+  compiling: an invented fingerprint is a hard error* — still true, it's just that "invented" no
+  longer means "impossible to compute", only "computed wrong."
 - **`.path` must be relative to the build root — Zig rejects an absolute path outright.** So the
   generator computes the relative path from `--out` to `--zhook` (default: a sibling `../zhook`).
   If the two are on different drives, no relative path exists: fall back to copying zhook's source

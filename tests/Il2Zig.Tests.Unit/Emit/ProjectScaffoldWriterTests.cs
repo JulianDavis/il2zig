@@ -7,8 +7,10 @@ public class ProjectScaffoldWriterTests
 {
     private static void SkipIfEnvironmentMissing()
     {
-        Skip.IfNot(ScaffoldTestEnvironment.PinnedZigPath is not null,
-            "pinned Zig 0.16.0 not found (checked $env:IL2ZIG_ZIG and C:\\zig-x86_64-windows-0.16.0\\zig.exe)");
+        // No zig.exe requirement here any more: fingerprint computation is pure C# (ZigFingerprint)
+        // since the coordinator's review corrected the "must run the compiler" premise — see
+        // ZigFingerprintTests for that in isolation. These tests still need a real zhook checkout
+        // to exercise ZhookPathResolver against real files.
         Skip.IfNot(ScaffoldTestEnvironment.ZhookDirectory is not null,
             "zhook checkout not found (checked $env:IL2ZIG_ZHOOK and C:\\Users\\Julian\\git\\zhook)");
     }
@@ -29,8 +31,7 @@ public class ProjectScaffoldWriterTests
             var options = new ScaffoldOptions(
                 ProjectName: "123-not-an-identifier",
                 OutputDirectory: outDir,
-                ZhookDirectory: @"C:\wherever",
-                ZigExecutablePath: @"C:\wherever\zig.exe");
+                ZhookDirectory: @"C:\wherever");
 
             var result = ProjectScaffoldWriter.Write(options);
 
@@ -55,7 +56,6 @@ public class ProjectScaffoldWriterTests
                 ProjectName: "HealthMod",
                 OutputDirectory: outDir,
                 ZhookDirectory: ScaffoldTestEnvironment.ZhookDirectory!,
-                ZigExecutablePath: ScaffoldTestEnvironment.PinnedZigPath!,
                 ProcessName: "TotallyRealGame.exe");
 
             var result = ProjectScaffoldWriter.Write(options);
@@ -106,6 +106,60 @@ public class ProjectScaffoldWriterTests
     }
 
     [SkippableFact]
+    public void Write_WithExplicitPackageId_ProducesTheExactFingerprintAndEchoesTheIdBack()
+    {
+        // doc 08 §3: "generated once; preserved across regenerations" — a caller that persists
+        // ScaffoldResult.PackageId and passes it back in as ScaffoldOptions.PackageId must get the
+        // byte-identical fingerprint every time, which is what makes regeneration stable.
+        SkipIfEnvironmentMissing();
+        var outDir = NewTempDir();
+        try
+        {
+            const uint id = 0x12345678;
+            var options = new ScaffoldOptions(
+                ProjectName: "StableMod",
+                OutputDirectory: outDir,
+                ZhookDirectory: ScaffoldTestEnvironment.ZhookDirectory!,
+                PackageId: id);
+
+            var result = ProjectScaffoldWriter.Write(options);
+
+            Assert.True(result.Ok, string.Join("; ", result.Diagnostics));
+            var scaffold = result.Unwrap();
+            Assert.Equal(id, scaffold.PackageId);
+            Assert.Equal((ulong)Crc32.Compute("StableMod") << 32 | id, scaffold.Fingerprint);
+        }
+        finally
+        {
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void InvalidPackageId_FailsWithoutTouchingDisk()
+    {
+        var outDir = NewTempDir();
+        try
+        {
+            var options = new ScaffoldOptions(
+                ProjectName: "SomeMod",
+                OutputDirectory: outDir,
+                ZhookDirectory: @"C:\wherever",
+                PackageId: 0);
+
+            var result = ProjectScaffoldWriter.Write(options);
+
+            Assert.False(result.Ok);
+            Assert.Contains(result.Diagnostics, d => d.Code == "IL4003");
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outDir));
+        }
+        finally
+        {
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [SkippableFact]
     public void Write_ProjectNamedExactlyMyMod_StillSucceeds()
     {
         // The one case where the placeholder literal and the real value coincide — the
@@ -117,8 +171,7 @@ public class ProjectScaffoldWriterTests
             var options = new ScaffoldOptions(
                 ProjectName: "MyMod",
                 OutputDirectory: outDir,
-                ZhookDirectory: ScaffoldTestEnvironment.ZhookDirectory!,
-                ZigExecutablePath: ScaffoldTestEnvironment.PinnedZigPath!);
+                ZhookDirectory: ScaffoldTestEnvironment.ZhookDirectory!);
 
             var result = ProjectScaffoldWriter.Write(options);
 
@@ -147,8 +200,7 @@ public class ProjectScaffoldWriterTests
             var options = new ScaffoldOptions(
                 ProjectName: "CrossDriveMod",
                 OutputDirectory: outDir,
-                ZhookDirectory: vendorSource,
-                ZigExecutablePath: ScaffoldTestEnvironment.PinnedZigPath!);
+                ZhookDirectory: vendorSource);
 
             var result = ProjectScaffoldWriter.Write(options);
 

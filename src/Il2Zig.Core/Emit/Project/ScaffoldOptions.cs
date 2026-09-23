@@ -19,17 +19,17 @@ namespace Il2Zig.Core.Emit.Project;
 /// The target game's executable name, filled into <c>run_inject.addArg(...)</c> and the VS Code
 /// attach-launch config (doc 08 §2, §6).
 /// </param>
-/// <param name="ZigExecutablePath">
-/// Path to the pinned <c>zig.exe</c> (doc 08 §7). Required: the fingerprint Zig 0.16 accepts for a
-/// given package name is not derivable from anything shipped in <c>lib/std</c> — grepped, it isn't
-/// there; it lives in the compiler binary itself, which is not distributed as source. The only
-/// approach doc 08 §3 sanctions (and <c>docs/spikes/S-6-build-template.md</c> confirms as the only
-/// one that actually works) is to run the compiler once and read the value it suggests. See
-/// <see cref="ZigFingerprintResolver"/>.
+/// <param name="PackageId">
+/// The low 32 bits of the <c>build.zig.zon</c> fingerprint (<see cref="ZigFingerprint"/>) — doc 08
+/// §3: "generated once; preserved across regenerations". Pass the value a previous scaffold wrote
+/// (once <c>il2zig.toml</c> exists to hold it, per C-4/M5) so a regenerated project's fingerprint
+/// never changes; leave it <see langword="null"/> to generate a fresh random one, which is what
+/// every *first* scaffold of a project should do. Must not be <c>0</c> or <c>0xFFFFFFFF</c> —
+/// both reserved by Zig — if supplied.
 /// </param>
 public sealed record ScaffoldOptions(
     string ProjectName,
     string OutputDirectory,
     string ZhookDirectory,
-    string ZigExecutablePath,
-    string ProcessName = "SomeGame.exe");
+    string ProcessName = "SomeGame.exe",
+    uint? PackageId = null);
