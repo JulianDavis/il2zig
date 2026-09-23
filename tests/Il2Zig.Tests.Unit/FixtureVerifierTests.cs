@@ -20,8 +20,20 @@ public class FixtureVerifierTests
     private const int SectionCount = 31;
     private const int HeaderSize = FixedHeaderSize + (SectionCount * HeaderEntrySize); // 380
     private const int TypeDefinitionsSectionIndex = 19;
-    private const int TypeDefinitionRecordSize = 82;
-    private const int TypeDef_MethodCountOffset = 0x3A;
+
+    // ADR-0008: struct sizes are per-file now, not fixed. BuildDoc11Example() below declares 2
+    // typeDefinitions, 0 genericContainers, 1 parameter and ~5 distinct type references — every
+    // one of those counts is <= 255, so every compact index kind (TypeIndex, TypeDefinitionIndex,
+    // GenericContainerIndex, ParameterIndex) resolves to width 1 for THIS fixture specifically
+    // (re-derived by hand here, independently of both MetadataWriter and FixtureVerifier, the same
+    // way every other constant in this file is). typeDefinitionSize = 8 (name+namespace) +
+    // 3×TypeIndex(1) + GenericContainerIndex(1) + flags(4) + 8×i32 starts(32) + 8×u16 counts(16) +
+    // bitfield+token(8) = 72.
+    private const int TypeDefinitionRecordSize = 72;
+
+    // method_count is the first of the 8 u16 *_count fields, right after the 8 i32 *Start fields:
+    // 8 (name+namespace) + 3×TypeIndex(1) + GenericContainerIndex(1) + flags(4) + 32 (starts) = 48.
+    private const int TypeDef_MethodCountOffset = 0x30;
 
     private static Fixture BuildDoc11Example() => new FixtureBuilder(schema: "v39")
         .Image("Assembly-CSharp.dll", img => img
@@ -101,11 +113,11 @@ public class FixtureVerifierTests
 
     [Theory]
     [InlineData(TypeDefinitionsSectionIndex, TypeDefinitionRecordSize)]
-    [InlineData(5, 32)] // methods
-    [InlineData(11, 12)] // fields
-    [InlineData(10, 12)] // parameters
-    [InlineData(20, 36)] // images
-    [InlineData(21, 68)] // assemblies
+    [InlineData(5, 24)] // methods: 4(name) + TDW(1) + TIW(1) + 4(returnParamToken) + PIW(1) + GCW(1) + 4(token) + 8(flags/iflags/slot/paramCount) = 24
+    [InlineData(11, 9)] // fields: 4(name) + TIW(1) + 4(token) = 9
+    [InlineData(10, 9)] // parameters: 4(name) + 4(token) + TIW(1) = 9
+    [InlineData(20, 34)] // images: 4(name)+4(asm)+TDW(1)+4(typeCount)+TDW(1)+4(exportedCount)+4(entry)+4(token)+4(caStart)+4(caCount) = 34
+    [InlineData(21, 68)] // assemblies: no compact fields, unaffected by ADR-0008
     public void TableSize_IsMultipleOfStructSize(int sectionIndex, int structSize)
     {
         var fx = BuildDoc11Example();

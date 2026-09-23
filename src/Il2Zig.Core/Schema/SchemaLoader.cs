@@ -34,10 +34,11 @@ namespace Il2Zig.Core.Schema;
 /// </remarks>
 public static class SchemaLoader
 {
-    private static readonly string[] TopLevelKeys = ["meta", "features", "header", "struct"];
+    private static readonly string[] TopLevelKeys = ["meta", "features", "header", "struct", "compact_indices"];
     private static readonly string[] MetaKeys = ["version", "unity", "derived_from", "source_note", "verified_by"];
     private static readonly string[] HeaderKeys = ["entry", "fields"];
     private static readonly string[] StructFieldKeys = ["name", "type"];
+    private static readonly string[] CompactIndexEntryKeys = ["count", "infer_from"];
 
     /// <summary>Parses <paramref name="tomlText"/> (from <paramref name="sourcePath"/>, used only
     /// in diagnostic messages) into a <see cref="VersionSchema"/>.</summary>
@@ -104,7 +105,175 @@ public static class SchemaLoader
             return Result.Failure<VersionSchema>(bag);
         }
 
-        return Result.Success(new VersionSchema(meta, features, header, structs), bag);
+        var compactIndices = LoadCompactIndices(bag, root, sourcePath, header, structs);
+
+        if (bag.HasErrors)
+        {
+            return Result.Failure<VersionSchema>(bag);
+        }
+
+        return Result.Success(new VersionSchema(meta, features, header, structs, compactIndices), bag);
+    }
+
+    /// <summary>
+    /// Parses <c>[compact_indices]</c> (ADR-0008), e.g.:
+    /// <code>
+    /// [compact_indices]
+    /// TypeDefinitionIndex = { count = "typeDefinitions" }
+    /// TypeIndex = { infer_from = [
+    ///   { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" },
+    ///   { struct = "Il2CppFieldRef", table = "fieldRefs" },
+    /// ] }
+    /// </code>
+    /// Absent entirely for a schema that doesn't opt in (every schema before v38) — returns an
+    /// empty dictionary in that case, never an error. Every shape problem (unknown semantic-kind
+    /// key, a value that isn't exactly one of <c>count</c>/<c>infer_from</c>, a <c>count</c> that
+    /// doesn't name a declared <c>[header].fields</c> section, an <c>infer_from</c> candidate whose
+    /// <c>struct</c> isn't a declared <c>[struct.*]</c> or whose <c>table</c> isn't a declared
+    /// <c>[header].fields</c> section) is <c>IL2008</c>, matching every other schema-shape error in
+    /// this loader. Each candidate names its own table explicitly — an earlier draft of this loader
+    /// hardcoded the struct-to-table pairing in C# (the ADR's own TOML syntax named only the
+    /// struct); that was schema-version debt this shape removes.
+    /// </summary>
+    private static ImmutableDictionary<SemanticKind, CompactIndexSpec> LoadCompactIndices(
+        DiagnosticBag bag, TomlTable root, string sourcePath, HeaderSchema header, ImmutableDictionary<string, StructDef> structs)
+    {
+        var builder = ImmutableDictionary.CreateBuilder<SemanticKind, CompactIndexSpec>();
+        if (!root.TryGetValue("compact_indices", out var value))
+        {
+            return builder.ToImmutable();
+        }
+
+        if (value is not TomlTable table)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema, "[compact_indices] must be a table.", context: sourcePath);
+            return builder.ToImmutable();
+        }
+
+        foreach (var (kindName, specValue) in table)
+        {
+            if (!FieldTypeVocabulary.TryParseSemanticKindName(kindName, out var semantic))
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[compact_indices].{kindName}: "{kindName}" is not a recognised semantic index type.""",
+                    context: sourcePath,
+                    suggestion: "use one of the semantic index aliases from doc 04 §2.3 (e.g. TypeIndex, TypeDefinitionIndex, GenericContainerIndex, ParameterIndex).");
+                continue;
+            }
+
+            if (specValue is not TomlTable specTable)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[compact_indices].{kindName} must be a table (count = "..." or infer_from = "...").""",
+                    context: sourcePath);
+                continue;
+            }
+
+            RejectUnknownKeys(bag, specTable, CompactIndexEntryKeys, sourcePath, $"[compact_indices].{kindName}");
+
+            var hasCount = specTable.TryGetValue("count", out var countValue);
+            var hasInferFrom = specTable.TryGetValue("infer_from", out var inferFromValue);
+
+            if (hasCount == hasInferFrom)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[compact_indices].{kindName} must have exactly one of "count" or "infer_from".""",
+                    context: sourcePath);
+                continue;
+            }
+
+            if (hasCount)
+            {
+                if (countValue is not string section)
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"[compact_indices].{kindName}.count must be a string.", context: sourcePath);
+                    continue;
+                }
+
+                if (!header.Fields.Contains(section, StringComparer.Ordinal))
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.count = "{section}" does not name a section in [header].fields.""",
+                        context: sourcePath,
+                        suggestion: $"known sections: {string.Join(", ", header.Fields)}.");
+                    continue;
+                }
+
+                builder[semantic] = new CompactIndexSpec.Count(section);
+                continue;
+            }
+
+            if (inferFromValue is not TomlArray arr)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"[compact_indices].{kindName}.infer_from must be an array of "
+                        + """{ struct = "...", table = "..." } entries.""",
+                    context: sourcePath);
+                continue;
+            }
+
+            var candidates = ImmutableArray.CreateBuilder<InferFromCandidate>(arr.Count);
+            var ok = true;
+            foreach (var item in arr)
+            {
+                if (item is not TomlTable candidateTable)
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.infer_from entries must be tables (struct = "...", table = "...").""",
+                        context: sourcePath);
+                    ok = false;
+                    continue;
+                }
+
+                RejectUnknownKeys(bag, candidateTable, ["struct", "table"], sourcePath, $"[compact_indices].{kindName}.infer_from entry");
+
+                var structName = GetRequiredString(bag, candidateTable, "struct", $"[compact_indices].{kindName}.infer_from entry", sourcePath);
+                var tableName = GetRequiredString(bag, candidateTable, "table", $"[compact_indices].{kindName}.infer_from entry", sourcePath);
+                if (structName is null || tableName is null)
+                {
+                    ok = false;
+                    continue;
+                }
+
+                if (!structs.ContainsKey(structName))
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.infer_from names struct "{structName}", which has no [struct.{structName}] block.""",
+                        context: sourcePath);
+                    ok = false;
+                    continue;
+                }
+
+                if (!header.Fields.Contains(tableName, StringComparer.Ordinal))
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.infer_from names table "{tableName}", which is not a section in [header].fields.""",
+                        context: sourcePath,
+                        suggestion: $"known sections: {string.Join(", ", header.Fields)}.");
+                    ok = false;
+                    continue;
+                }
+
+                candidates.Add(new InferFromCandidate(structName, tableName));
+            }
+
+            if (!ok)
+            {
+                continue;
+            }
+
+            if (candidates.Count == 0)
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"[compact_indices].{kindName}.infer_from must name at least one struct/table candidate.", context: sourcePath);
+                continue;
+            }
+
+            builder[semantic] = new CompactIndexSpec.InferFrom(candidates.ToImmutable());
+        }
+
+        return builder.ToImmutable();
     }
 
     private static SchemaMeta? LoadMeta(DiagnosticBag bag, TomlTable root, string sourcePath)
@@ -421,6 +590,25 @@ internal static class FieldTypeVocabulary
         ["AssemblyIndex"] = (SemanticKind.AssemblyIndex, FieldKind.I32),
         ["Token"] = (SemanticKind.Token, FieldKind.U32),
     };
+
+    /// <summary>
+    /// Resolves a bare semantic-type name (e.g. <c>"TypeDefinitionIndex"</c>) to its
+    /// <see cref="SemanticKind"/> — used by <see cref="SchemaLoader"/>'s <c>[compact_indices]</c>
+    /// parsing (ADR-0008), which keys entries by semantic kind name, not by a field's <c>type</c>
+    /// string. Does not accept raw primitive names (<c>"u8"</c>, ...) or the <c>":&lt;width&gt;"</c>
+    /// suffix — <c>[compact_indices]</c> keys are always a bare semantic name.
+    /// </summary>
+    public static bool TryParseSemanticKindName(string name, out SemanticKind kind)
+    {
+        if (SemanticTypes.TryGetValue(name, out var entry))
+        {
+            kind = entry.Semantic;
+            return true;
+        }
+
+        kind = default;
+        return false;
+    }
 
     public static bool TryParse(string raw, out FieldKind kind, out SemanticKind semantic, out string error)
     {

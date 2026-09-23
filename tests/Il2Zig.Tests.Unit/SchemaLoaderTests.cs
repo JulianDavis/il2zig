@@ -93,13 +93,291 @@ public class SchemaLoaderTests
         Assert.Equal(HeaderEntryShape.OffsetSizeCount, schema.Header.Entry);
         Assert.Equal(31, schema.Header.Fields.Length);
 
-        // The ADR-0007 oracle's confirmed struct sizes (docs/appendix/metadata-version-matrix.md §v39).
-        Assert.Equal(82, StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition")).Size);
-        Assert.Equal(32, StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition")).Size);
-        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition")).Size);
-        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition")).Size);
-        Assert.Equal(36, StructReader.Bind(schema.GetStruct("Il2CppImageDefinition")).Size);
-        Assert.Equal(68, StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition")).Size);
+        // ADR-0008: struct sizes now depend on the per-file resolved compact-index widths, not a
+        // fixed schema-declared width. Bind at Ethyrial's real, measured widths (TypeIndex=4,
+        // TypeDefinitionIndex=2, GenericContainerIndex=2, ParameterIndex=4 — docs/verified-games.md)
+        // and confirm the same struct sizes the ADR-0007 size/count oracle measured against the
+        // real file (docs/appendix/metadata-version-matrix.md §v39).
+        var ethyrialWidths = new Dictionary<SemanticKind, FieldKind>
+        {
+            [SemanticKind.TypeIndex] = FieldKind.U32,
+            [SemanticKind.TypeDefinitionIndex] = FieldKind.U16,
+            [SemanticKind.GenericContainerIndex] = FieldKind.U16,
+            [SemanticKind.ParameterIndex] = FieldKind.U32,
+        };
+
+        Assert.Equal(82, StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition"), ethyrialWidths).Size);
+        Assert.Equal(32, StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition"), ethyrialWidths).Size);
+        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition"), ethyrialWidths).Size);
+        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition"), ethyrialWidths).Size);
+        Assert.Equal(36, StructReader.Bind(schema.GetStruct("Il2CppImageDefinition"), ethyrialWidths).Size);
+        Assert.Equal(68, StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition"), ethyrialWidths).Size);
+
+        // The two new ADR-0008 structs [compact_indices].TypeIndex.infer_from needs.
+        Assert.Equal(8, StructReader.Bind(schema.GetStruct("Il2CppInterfaceOffsetPair"), ethyrialWidths).Size);
+        Assert.Equal(8, StructReader.Bind(schema.GetStruct("Il2CppFieldRef"), ethyrialWidths).Size);
+    }
+
+    [Fact]
+    public void Load_RealV39Schema_ParsesCompactIndicesTable()
+    {
+        var path = Path.Combine(TestPaths.SchemasDirectory, "v39.toml");
+        var text = File.ReadAllText(path);
+
+        var schema = SchemaLoader.Load(text, path).Unwrap();
+
+        Assert.Equal(4, schema.CompactIndices.Count);
+        Assert.Equal(new CompactIndexSpec.Count("typeDefinitions"), schema.CompactIndices[SemanticKind.TypeDefinitionIndex]);
+        Assert.Equal(new CompactIndexSpec.Count("genericContainers"), schema.CompactIndices[SemanticKind.GenericContainerIndex]);
+        Assert.Equal(new CompactIndexSpec.Count("parameters"), schema.CompactIndices[SemanticKind.ParameterIndex]);
+        var typeIndexSpec = Assert.IsType<CompactIndexSpec.InferFrom>(schema.CompactIndices[SemanticKind.TypeIndex]);
+        Assert.Equal(
+            [new InferFromCandidate("Il2CppInterfaceOffsetPair", "interfaceOffsets"), new InferFromCandidate("Il2CppFieldRef", "fieldRefs")],
+            typeIndexSpec.Candidates.ToArray());
+    }
+
+    [Fact]
+    public void Load_SchemaWithoutCompactIndicesTable_ResolvesToEmpty()
+    {
+        // ADR-0008: a schema that never declares [compact_indices] (every schema before v38) still
+        // loads cleanly and behaves exactly as before — CompactIndices is simply empty.
+        var result = SchemaLoader.Load(ValidSchema, "test.toml");
+
+        Assert.False(result.Diagnostics.HasErrors);
+        Assert.Empty(result.Unwrap().CompactIndices);
+    }
+
+    [Fact]
+    public void Load_CompactIndicesUnknownSemanticKind_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            NotARealSemanticKind = { count = "typeDefinitions" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesBothCountAndInferFrom_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [struct.Foo]
+            fields = [ { name = "typeIndex", type = "TypeIndex" } ]
+
+            [compact_indices]
+            TypeDefinitionIndex = { count = "typeDefinitions", infer_from = "Foo" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesNeitherCountNorInferFrom_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeDefinitionIndex = { unrelated_key = "oops" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesCountNamesUnknownSection_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeDefinitionIndex = { count = "notASection" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesInferFromNamesUnknownStruct_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeIndex = { infer_from = [ { struct = "NoSuchStruct", table = "typeDefinitions" } ] }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesInferFromNamesUnknownTable_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [struct.Foo]
+            fields = [ { name = "typeIndex", type = "TypeIndex" } ]
+
+            [compact_indices]
+            TypeIndex = { infer_from = [ { struct = "Foo", table = "notASection" } ] }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesInferFromNotAnArray_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [compact_indices]
+            TypeIndex = { infer_from = "Il2CppInterfaceOffsetPair" }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesInferFromEntryMissingTableKey_ReportsIL2008()
+    {
+        const string text = """
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+
+            [struct.Foo]
+            fields = [ { name = "typeIndex", type = "TypeIndex" } ]
+
+            [compact_indices]
+            TypeIndex = { infer_from = [ { struct = "Foo" } ] }
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
+    }
+
+    [Fact]
+    public void Load_CompactIndicesNotATable_ReportsIL2008()
+    {
+        const string text = """
+            compact_indices = "oops"
+
+            [meta]
+            version = "39"
+            unity = []
+            derived_from = "manual"
+            source_note = "x"
+            verified_by = []
+
+            [header]
+            entry = "offset_size_count"
+            fields = ["typeDefinitions"]
+            """;
+
+        var result = SchemaLoader.Load(text, "test.toml");
+
+        Assert.True(result.Diagnostics.HasErrors);
+        Assert.Contains(result.Diagnostics, d => d.Code == "IL2008");
     }
 
     [Theory]

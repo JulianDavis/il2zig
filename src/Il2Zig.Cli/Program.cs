@@ -183,6 +183,13 @@ static int InspectMetadata(string metadataPath, string? binaryPath, string? sche
     Console.WriteLine($"  selected  v{file.Schema.Meta.Version}  (exact match — no minor-version inference in M1)");
     Console.WriteLine($"  source    {file.Schema.Meta.DerivedFrom} — {string.Join(", ", file.Schema.Meta.Unity)}");
     Console.WriteLine($"  features  {FormatFeatures(file.Schema.Features)}");
+    if (file.Schema.CompactIndices.Count > 0)
+    {
+        // ADR-0008: only printed when the schema actually declares [compact_indices] — a schema
+        // without the table (everything before v38) has nothing resolved to show.
+        Console.WriteLine($"  index widths  {FormatIndexWidths(file)}");
+    }
+
     Console.WriteLine();
 
     Console.WriteLine("TABLES");
@@ -289,6 +296,18 @@ static string FormatFeatures(FeatureSet features)
     }
 
     return parts.Count == 0 ? "(none)" : string.Join(" ", parts);
+}
+
+/// <summary>
+/// ADR-0008: <c>index widths  TypeIndex 4  TypeDefinitionIndex 2  GenericContainerIndex 2
+/// ParameterIndex 4</c> — every semantic kind the schema's <c>[compact_indices]</c> table declares,
+/// in the order it declares them, each with its resolved per-file byte width.
+/// </summary>
+static string FormatIndexWidths(MetadataFile file)
+{
+    var parts = file.Schema.CompactIndices.Keys
+        .Select(kind => $"{kind} {file.GetIndexWidthBytes(kind)}");
+    return string.Join("  ", parts);
 }
 
 static string FormatBytes(long bytes)

@@ -12,7 +12,9 @@ namespace Il2Zig.Fixtures;
 /// </summary>
 internal static class FixtureResolver
 {
-    public static Fixture Resolve(string schemaVersion, IReadOnlyList<ImageSpec> imageSpecs, FieldOffsetMode fieldOffsetMode, bool exportRegistrationSymbols = false)
+    public static Fixture Resolve(
+        string schemaVersion, IReadOnlyList<ImageSpec> imageSpecs, FieldOffsetMode fieldOffsetMode,
+        bool exportRegistrationSymbols = false, int genericContainerCount = 0, int? typeIndexWidthOverride = null)
     {
         // --- Pass 1: assign TypeDefinitionIndex to every declared type, in image-then-declaration
         // order. This order is what makes fieldStart/methodStart monotonic later: types are always
@@ -265,7 +267,9 @@ internal static class FixtureResolver
             publicImages.Add(new FixtureImage(externalImageIndex, syntheticName, externalImageIndex, cumulativeTypeStart, externalStubs.Count, IsSyntheticExternal: true));
         }
 
-        var bytes = MetadataWriter.Write(writerImages, writerAssemblies, writerTypes, writerMethods, writerFields, writerParams);
+        var bytes = MetadataWriter.Write(
+            writerImages, writerAssemblies, writerTypes, writerMethods, writerFields, writerParams,
+            registry.Count, genericContainerCount, typeIndexWidthOverride);
 
         // T-2: plant matching binary-side data for everything the metadata half just published
         // (publicImages/publicTypes/publicMethods/publicFields/registry) — see TypeRefEntry's and

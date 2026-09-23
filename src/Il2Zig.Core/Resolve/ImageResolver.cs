@@ -54,6 +54,11 @@ public static class ImageResolver
         var cgm = StructReader.Bind(schema.GetStruct("Il2CppCodeGenModule"));
         var sizes = StructReader.Bind(schema.GetStruct("Il2CppTypeDefinitionSizes"));
 
+        if (!CheckTypeIndexWidth(image, metadata, mr, candidates.MetadataRegistrationVa, bag))
+        {
+            return Result.Failure<ResolvedImage>(bag);
+        }
+
         var fieldOffsetsCountOffset = mr.Fields[mr.IndexOf("fieldOffsetsCount")].Offset;
         var fieldOffsetsVaOffset = mr.Fields[mr.IndexOf("fieldOffsets")].Offset;
         var fieldOffsetsCount = image.Read<int>(candidates.MetadataRegistrationVa + (ulong)fieldOffsetsCountOffset);
@@ -90,6 +95,40 @@ public static class ImageResolver
             context: $"{withCode:N0} methods resolved to a code address");
 
         return Result.Success(resolved, bag);
+    }
+
+    /// <summary>
+    /// ADR-0008's stage-3 confirmation: <c>GetIndexSize(metadataRegistration.typesCount)</c> — a
+    /// count that lives only in the binary, which the metadata reader could not see when it solved
+    /// <c>TypeIndex</c>'s width via <c>infer_from</c> — must equal the width the metadata reader
+    /// already resolved. Only runs when the schema actually declares <c>TypeIndex</c> compact
+    /// (<see cref="SemanticKind.TypeIndex"/> is a key of <see cref="MetadataFile.CompactIndexWidths"/>);
+    /// a schema without <c>[compact_indices]</c> has nothing to confirm. This is a check, not a
+    /// re-read — a mismatch is a hard error, never a resolution attempt.
+    /// </summary>
+    private static bool CheckTypeIndexWidth(PeImage image, MetadataFile metadata, StructReader mr, ulong metadataRegistrationVa, DiagnosticBag bag)
+    {
+        if (!metadata.CompactIndexWidths.ContainsKey(SemanticKind.TypeIndex))
+        {
+            return true;
+        }
+
+        var typesCountOffset = mr.Fields[mr.IndexOf("typesCount")].Offset;
+        var typesCount = image.Read<int>(metadataRegistrationVa + (ulong)typesCountOffset);
+        var binaryWidth = CompactIndexResolver.GetIndexSize(typesCount);
+        var metadataWidth = metadata.GetIndexWidthBytes(SemanticKind.TypeIndex);
+
+        if (binaryWidth != metadataWidth)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.TypeIndexWidthMismatch,
+                $"TypeIndex width mismatch: metadata's infer_from resolved {metadataWidth} byte(s), "
+                    + $"but GetIndexSize(metadataRegistration.typesCount={typesCount}) = {binaryWidth} byte(s)",
+                suggestion: "the metadata's TypeIndex width was inferred from the wrong struct/table — "
+                    + "re-check the schema's [compact_indices].TypeIndex.infer_from list against a real dump of this game.");
+            return false;
+        }
+
+        return true;
     }
 
     private static void AddDiscoveryFailure(DiagnosticBag bag, List<string> tried)

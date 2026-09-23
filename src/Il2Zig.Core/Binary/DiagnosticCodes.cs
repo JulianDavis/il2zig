@@ -55,6 +55,17 @@ public static class DiagnosticCodes
     public const string FieldOffsetModeAmbiguous = "IL2150";
 
     /// <summary>
+    /// ADR-0008's stage-3 confirmation: once the registration structs are located,
+    /// <c>GetIndexSize(Il2CppMetadataRegistration.typesCount)</c> — the binary-side count the
+    /// metadata reader alone never sees — must equal the <c>TypeIndex</c> width the metadata
+    /// reader's <c>infer_from</c> already resolved from the metadata side alone. A mismatch is a
+    /// hard error: it means the metadata was read with the wrong <c>TypeIndex</c> width and every
+    /// <c>TypeIndex</c>-typed field decoded from it is suspect. It is a check, not a re-read
+    /// (ADR-0008; this is deliberately not doc 04 §5's minor-version-inference backward edge).
+    /// </summary>
+    public const string TypeIndexWidthMismatch = "IL2151";
+
+    /// <summary>
     /// Doc 05 §7.2: a single-line summary of how many methods have no resolvable code address.
     /// <c>Info</c>, not a per-method warning — "null pointers are normal" (abstract, interface,
     /// icall, stripped).

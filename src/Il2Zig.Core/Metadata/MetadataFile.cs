@@ -21,7 +21,8 @@ public sealed class MetadataFile
         ImmutableArray<Il2CppFieldDefinition> fields,
         ImmutableArray<Il2CppParameterDefinition> parameters,
         ImmutableArray<Il2CppImageDefinition> images,
-        ImmutableArray<Il2CppAssemblyDefinition> assemblies)
+        ImmutableArray<Il2CppAssemblyDefinition> assemblies,
+        ImmutableDictionary<SemanticKind, FieldKind>? compactIndexWidths = null)
     {
         Version = version;
         Schema = schema;
@@ -32,11 +33,30 @@ public sealed class MetadataFile
         Parameters = parameters;
         Images = images;
         Assemblies = assemblies;
+        CompactIndexWidths = compactIndexWidths ?? ImmutableDictionary<SemanticKind, FieldKind>.Empty;
     }
 
     public MetadataVersion Version { get; }
 
     public VersionSchema Schema { get; }
+
+    /// <summary>
+    /// ADR-0008's per-file resolved widths for every semantic index kind this file's schema
+    /// declares in <c>[compact_indices]</c> — empty for a schema that doesn't (every schema before
+    /// v38). Keyed by semantic kind (<c>TypeIndex</c>, <c>TypeDefinitionIndex</c>,
+    /// <c>GenericContainerIndex</c>, <c>ParameterIndex</c> for v39); the value is the
+    /// <see cref="FieldKind"/> the field actually bound at (<c>U8</c>/<c>U16</c>/<c>U32</c>),
+    /// never the fixed <c>i32</c> a non-compact semantic field defaults to. Use
+    /// <see cref="GetIndexWidthBytes"/> for the plain byte-count most callers (e.g. <c>il2zig
+    /// inspect</c>'s SCHEMA section, ADR-0008's stage-3 check) actually want.
+    /// </summary>
+    public ImmutableDictionary<SemanticKind, FieldKind> CompactIndexWidths { get; }
+
+    /// <summary>Byte width (1/2/4) of <paramref name="kind"/> in this file — the resolved
+    /// <see cref="CompactIndexWidths"/> entry if this schema declares <paramref name="kind"/>
+    /// compact, or 4 (doc 04 §2.3's fixed default for every semantic index alias) otherwise.</summary>
+    public int GetIndexWidthBytes(SemanticKind kind) =>
+        CompactIndexWidths.TryGetValue(kind, out var fieldKind) ? fieldKind.Width() : 4;
 
     public ImmutableArray<Il2CppTypeDefinition> TypeDefinitions { get; }
 

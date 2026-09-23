@@ -50,6 +50,15 @@ public class RealGameDiscoveryTests
         Assert.True(resolveResult.Ok, string.Join("\n", resolveResult.Diagnostics.Select(d => d.ToString())));
         var resolved = resolveResult.Unwrap();
 
+        // ADR-0008 stage 3: ImageResolver.Resolve already ran the TypeIndex width confirmation
+        // (GetIndexSize(metadataRegistration.typesCount) must equal the metadata's infer_from-
+        // resolved width) as part of the Ok result above — resolveResult.Ok being true means it
+        // passed. Report the real typesCount directly here too, independently of that internal
+        // check, for the record.
+        var mr = StructReader.Bind(metadata.Schema.GetStruct("Il2CppMetadataRegistration"));
+        var typesCount = image.Read<int>(resolved.MetadataRegistrationVa + (ulong)mr.Fields[mr.IndexOf("typesCount")].Offset);
+        Console.WriteLine($"ADR-0008 stage 3: Il2CppMetadataRegistration.typesCount = {typesCount:N0} (GetIndexSize -> {(typesCount <= 255 ? 1 : typesCount <= 65535 ? 2 : 4)} byte(s), matches metadata's resolved TypeIndex width)");
+
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5),
             $"discovery took {sw.Elapsed.TotalSeconds:F2} s (budget: < 5 s)");
         Assert.Equal(Il2Zig.Core.Binary.Discovery.Confidence.High, resolved.DiscoveryConfidence);
