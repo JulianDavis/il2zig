@@ -228,4 +228,23 @@ is **S-1** and is the biggest open risk in the project.
   zero-initialisation by default.
 - Array literal `[_]u8{0} ** 4` produces `[4]u8`. Used for generated padding fields.
 - `std.os.windows` was reworked in 0.16 to call NtDll directly. If a helper you expect is missing,
-  declare the `extern "kernel32"` prototype yourself rather than hunting for it.
+  declare the `extern "kernel32"` prototype yourself rather than hunting for it. Confirmed missing
+  this way: `GetModuleHandleW`, `GetProcAddress`, `AllocConsole`, `WriteConsoleA`, `CreateFileW`,
+  `WriteFile`, `FlushFileBuffers`, `GetLocalTime`, `AcquireSRWLockExclusive`/
+  `ReleaseSRWLockExclusive` (grepped `lib/std/os/windows/kernel32.zig` for each — zero matches).
+- `std.fs.File` moved to `std.Io.File`, which threads an `Io` interface value through every read/
+  write call. `std.Thread.Mutex` no longer exists as a plain type either — its replacement,
+  `std.Io.Mutex`, needs the same `Io` value. Both are overkill for something as small as "open a
+  file next to the DLL and append lines to it under a lock" — reach for hand-written Win32 externs
+  (`CreateFileW`/`WriteFile`, `AcquireSRWLockExclusive`/`ReleaseSRWLockExclusive`) instead, the way
+  `log.zig`/`sync.zig` in `src/Il2Zig.Runtime.Zig/` do.
+- `std.time` lost its clock functions entirely in 0.16 — no `milliTimestamp`, `nanoTimestamp`, or
+  `Timer` (grepped `lib/std/time.zig`: only unit-conversion constants remain). Get a timestamp from
+  `GetLocalTime`/`GetTickCount64` (Win32 externs) instead.
+- `std.io.fixedBufferStream` no longer exists (folded into the `std.Io` rework along with
+  `std.fs.File`). To format one line into a fixed buffer, `std.fmt.bufPrint` still works directly
+  and comptime-concatenating a header format string onto a caller-supplied one composes fine.
+- `std.unicode.wtf8ToWtf16Le` (and `utf8ToUtf16Le`) do **not** bounds-check the destination buffer
+  themselves — passing a source longer than the destination can hold overruns it (crashed with
+  `index out of bounds` deep inside `utf8ToUtf16LeImpl` when this was found). Check
+  `source.len < dest.len` yourself before calling, not after.

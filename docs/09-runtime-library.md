@@ -6,6 +6,12 @@
 This is the small, stable layer the generated bindings sit on. Keep it small — every line here is
 a line you maintain forever, and the generated code is where the leverage is.
 
+> **Status:** R-1, R-2, R-4, R-5, R-6, R-7, R-8 are built and tested at `src/Il2Zig.Runtime.Zig/`,
+> with a hand-written stand-in for R-3 (the real generator comes later). A handful of sketches
+> below were corrected against Zig 0.16.0 by actually compiling — each correction is called out
+> where it happens, with the reason; see "Gotchas that cost an afternoon" in
+> appendix/zig-cheatsheet.md for the underlying 0.16 stdlib facts.
+
 ---
 
 ## 1. Surface
@@ -59,6 +65,16 @@ The list of exports and their signatures comes from the Unity `il2cpp-api-functi
 ([doc 04 §7](04-metadata-reader.md#7-api-surface-extraction)), intersected with the binary's actual
 export table.
 
+> **R-3 stand-in, checked against a real game:** the 19 exports the hand-written library itself
+> needs (domain/assembly/image enumeration, class/nested-type/method/field lookup, field offsets,
+> static field get/set, string construction, thread attach/detach) were all confirmed present in
+> Ethyrial: Echoes of Yore's `GameAssembly.dll` by reading its PE export directory directly. None
+> were missing, so the "leave the panicking stub in place" path is currently only exercised by
+> `api.zig`'s own tests (binding against a module, like `kernel32.dll`, that genuinely lacks the
+> `il2cpp_*` names) rather than by a real absent export — worth re-checking against an older/
+> smaller Unity build once one is available, since the whole point of the stub mechanism is games
+> that *do* have gaps.
+
 ## 3. `il2cpp.zig` — root and init
 
 ```zig
@@ -79,6 +95,12 @@ pub fn init(opts: InitOptions) !void {
 `waitForModule` polls `GetModuleHandleW` every 50 ms. This matters: a DLL injected at process
 start, or loaded as a proxy, runs **before** `GameAssembly.dll` exists. Every "it works when I
 inject late but crashes at startup" report traces back to skipping this.
+
+> **Deviation, found by compiling:** `std.os.windows` in 0.16 does not declare `GetModuleHandleW`
+> (grepped `lib/std/os/windows/kernel32.zig`: zero matches — the module was reworked to call NtDll
+> directly, see "Gotchas that cost an afternoon" in appendix/zig-cheatsheet.md). `il2cpp.zig`
+> hand-writes the `extern "kernel32" fn GetModuleHandleW(...)` prototype itself. Same story for
+> `GetProcAddress` in `api.zig`.
 
 `base` is the single global the whole generated tree reads (doc 07 §5.2). It lives here, not in
 `gen/`, so `src/` and `gen/` share one instance.
@@ -233,8 +255,8 @@ Three properties worth understanding:
 pub fn classFromName(image_name: []const u8, namespace: []const u8, name: []const u8) ?*Il2CppClass;
 pub fn nestedClass(outer: *Il2CppClass, name: []const u8) ?*Il2CppClass;
 pub fn methodFromName(k: *Il2CppClass, name: []const u8, argc: i32) ?*const MethodInfo;
-pub fn staticFieldGet(k: *Il2CppClass, field: []const u8, out: *anyopaque) void;
-pub fn staticFieldSet(k: *Il2CppClass, field: []const u8, value: *const anyopaque) void;
+pub fn staticFieldGet(k: *Il2CppClass, field: []const u8, out: *anyopaque) error{FieldNotFound}!void;
+pub fn staticFieldSet(k: *Il2CppClass, field: []const u8, value: *const anyopaque) error{FieldNotFound}!void;
 pub fn fieldOffset(k: *Il2CppClass, field: []const u8) ?u32;   // runtime truth, for verification
 ```
 
@@ -244,6 +266,17 @@ functions call it once per type and image lookup is the slow part.
 
 Nested types need the outer class first, then `il2cpp_class_get_nested_types` iterated with a
 `void** iter`. The emitter knows the nesting chain and emits the walk.
+
+> **Concurrency:** `klassOf()` is what a hooked method's body calls, and hooks run on arbitrary
+> game threads (doc 09 §9) — so the image cache is shared, mutable state touched from multiple
+> threads at once. It's guarded by `sync.Lock` (the same Win32-`SRWLOCK` wrapper `log.zig` uses),
+> not left to chance. Building and testing it single-threaded first hid this; a dedicated
+> multi-thread test now exercises `classFromName` from several threads concurrently.
+>
+> **`staticFieldGet`/`staticFieldSet` return `error{FieldNotFound}!void`, not `void`.** An
+> unresolved field silently leaving `out` untouched hands the caller uninitialised memory it will
+> read as a plausible-looking value — exactly the failure mode doc 03 §4.3 calls "worse than
+> missing". Erroring makes that failure loud instead.
 
 `fieldOffset` exists for a specific reason: it lets a debug build cross-check a generated offset
 against what the runtime actually thinks. Wire it into an optional
@@ -299,11 +332,30 @@ pub fn err(comptime fmt: []const u8, args: anytype) void;
 ```
 
 - `AllocConsole()` + reopen stdout when `console` is set. Unity games are typically built without
-  a console, so this is how you see anything at all.
-- File output opens next to the DLL, line-buffered and flushed per line — an unflushed log is
-  useless precisely when the game crashes.
-- A mutex around writes; hooks run on many threads concurrently.
+  a console, so this is how you see anything at all. `SetConsoleOutputCP(CP_UTF8)` right after, so
+  UTF-8 text (e.g. a game string via `str.toUtf8`) renders correctly instead of as mojibake.
+- File output opens next to the DLL and is **unbuffered, not fsync'd per line**: `WriteFile` with
+  no user-space buffering hands each line to the OS before the call returns, which is what
+  protects a line against a game *crash*. It does **not** protect against a power cut — that would
+  need `FlushFileBuffers` (a disk sync) on every line, which costs milliseconds and runs on
+  whatever game thread is logging, inside the lock. `FlushFileBuffers` runs once, in `close()`, so
+  a clean shutdown is still fully durable.
+- A lock around writes — a real OS lock (see below), not a spinlock, since the holder may be
+  blocked in a syscall; hooks run on many threads concurrently.
 - Timestamp + thread id on every line. When a hook fires on three threads at once you need it.
+- A line that doesn't fit the format buffer is truncated with a visible ` …[truncated]` marker,
+  never silently dropped — a log that can lose lines without a trace is worse than a shorter one.
+
+> **Deviation, found by compiling:** none of `std.fs.File`, `std.Thread.Mutex`, or
+> `std.time.milliTimestamp`/`Timer` survive into Zig 0.16 in the shape this section originally
+> assumed — see "Gotchas that cost an afternoon" in appendix/zig-cheatsheet.md for what changed and
+> why. The implementation opens/writes/flushes the file with raw `CreateFileW`/`WriteFile`/
+> `FlushFileBuffers`, reads the console handle with `GetStdHandle` and writes it with
+> `WriteConsoleA`, gets the timestamp with `GetLocalTime` (`HH:MM:SS.mmm` per line, not epoch
+> millis), and guards writes with `sync.Lock` — a small shared wrapper over Win32's `SRWLOCK` —
+> instead of a mutex type. `class.zig`'s image cache uses the same `sync.Lock`. All of these are
+> plain `extern "kernel32"` declarations, consistent with `il2cpp.zig`/`api.zig` already doing the
+> same for `GetModuleHandleW`/`GetProcAddress`.
 
 ## 10. Work breakdown
 
