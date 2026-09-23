@@ -34,17 +34,30 @@ public sealed class StructReader
     /// <summary>The struct's name, e.g. <c>"Il2CppTypeDefinition"</c>.</summary>
     public string StructName { get; }
 
-    /// <summary>Total bytes of one record — the sum of every field's width. No padding: v39
-    /// packs fields back to back, some at offsets that are not multiples of 4 (docs/appendix/
-    /// metadata-version-matrix.md §v39).</summary>
+    /// <summary>Total bytes of one record. For <see cref="Schema.StructLayout.Packed"/> (every
+    /// metadata-side struct) this is the sum of every field's width with no padding — v39 packs
+    /// fields back to back, some at offsets that are not multiples of 4 (docs/appendix/
+    /// metadata-version-matrix.md §v39). For <see cref="Schema.StructLayout.Native"/> (the
+    /// binary-side structs, doc 04 §4) this is the MSVC x64 natural-alignment size, rounded up to
+    /// the widest member's alignment.</summary>
     public int Size { get; }
 
     public IReadOnlyList<FieldPlan> Fields => _fields;
 
     /// <summary>Computes byte offsets for every field of <paramref name="def"/>, in declared
     /// (= on-disk) order, and returns the compiled reader. Pure function of the schema; safe to
-    /// cache per <c>(schema, struct name)</c> pair.</summary>
-    public static StructReader Bind(StructDef def)
+    /// cache per <c>(schema, struct name)</c> pair. Dispatches on <see cref="StructDef.Layout"/>
+    /// (doc 04 §2.1): <see cref="StructLayout.Packed"/> sums widths with no padding (every
+    /// metadata-side struct); <see cref="StructLayout.Native"/> computes MSVC x64 natural
+    /// alignment (the binary-side structs, doc 04 §4).</summary>
+    public static StructReader Bind(StructDef def) => def.Layout switch
+    {
+        StructLayout.Packed => BindPacked(def),
+        StructLayout.Native => BindNative(def),
+        _ => throw new ArgumentOutOfRangeException(nameof(def), def.Layout, $"struct '{def.Name}' has an unrecognised layout."),
+    };
+
+    private static StructReader BindPacked(StructDef def)
     {
         var fields = new FieldPlan[def.Fields.Length];
         var offset = 0;
@@ -57,6 +70,34 @@ public sealed class StructReader
 
         return new StructReader(def.Name, fields, offset);
     }
+
+    /// <summary>
+    /// MSVC x64 natural alignment: each field is aligned to its own width (1/2/4/8 bytes — every
+    /// <see cref="FieldKind"/> width is a power of two, so "aligned to its own width" and "aligned
+    /// to its own size" coincide, matching the ABI exactly), and the struct's total size is rounded
+    /// up to the widest member's alignment. No explicit padding fields — the gaps are computed, not
+    /// declared (doc 04 §2.1: "do NOT add explicit padding fields").
+    /// </summary>
+    private static StructReader BindNative(StructDef def)
+    {
+        var fields = new FieldPlan[def.Fields.Length];
+        var offset = 0;
+        var maxAlign = 1;
+        for (var i = 0; i < def.Fields.Length; i++)
+        {
+            var f = def.Fields[i];
+            var width = f.Kind.Width();
+            offset = AlignUp(offset, width);
+            fields[i] = new FieldPlan(f.Name, f.Kind, f.Semantic, offset);
+            offset += width;
+            maxAlign = Math.Max(maxAlign, width);
+        }
+
+        var size = AlignUp(offset, maxAlign);
+        return new StructReader(def.Name, fields, size);
+    }
+
+    private static int AlignUp(int value, int alignment) => (value + alignment - 1) / alignment * alignment;
 
     /// <summary>
     /// Resolves a field name to its index in <see cref="Fields"/> — an O(n) scan over a handful of

@@ -135,6 +135,29 @@ fields = [
 #     Il2CppCodeRegistration, Il2CppMetadataRegistration, Il2CppCodeGenModule, ...
 ```
 
+A `[struct.*]` block may also carry `layout = "native"`:
+
+```toml
+[struct.Il2CppCodeRegistration]
+layout = "native"
+fields = [
+  { name = "reversePInvokeWrapperCount", type = "u32" },
+  { name = "reversePInvokeWrappers",     type = "ptr" },
+  # ...
+]
+```
+
+Omitting `layout` (every metadata-side struct) means the historical **packed** behaviour: each
+field's offset is the running sum of the widths of the fields before it, no padding, exactly as
+Unity's own metadata serializer writes them — several v39 structs land fields at offsets that are
+not multiples of 4 (§4). `layout = "native"` instead means **MSVC x64 natural alignment**: each
+field is aligned to its own width, and the struct's total size is rounded up to its widest
+member's alignment — the real ABI a binary-side struct (§4) has, because it is a C struct MSVC
+actually compiled into `GameAssembly.dll`, not something Unity's metadata writer serialized. No
+schema ever writes an explicit padding field for `native` layout; the gaps are computed by
+`StructReader.Bind`, the same way a C compiler computes them. An unrecognised `layout` value is
+`IL2008`.
+
 ### 2.2 Why "no ranges"
 
 Note that **a schema file contains no version predicates at all.** There is no `Min=`/`Max=`
@@ -212,7 +235,8 @@ Performance rules (this is called ~10⁷ times):
 `[struct.*]`, because they version in lock-step with the metadata and because discovery (doc 05)
 needs their sizes.
 
-They use `ptr` fields, sized from the binary's architecture, not from the schema.
+They use `ptr` fields, sized from the binary's architecture, not from the schema, and declare
+`layout = "native"` (§2.1) — MSVC x64 natural alignment, computed, never hand-padded.
 
 ### 4.1 `Il2CppType` — the one special case
 

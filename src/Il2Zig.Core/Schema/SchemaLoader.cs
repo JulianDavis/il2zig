@@ -210,7 +210,23 @@ public static class SchemaLoader
                 continue;
             }
 
-            RejectUnknownKeys(bag, structDefTable, ["fields"], sourcePath, $"[struct.{structName}]");
+            RejectUnknownKeys(bag, structDefTable, ["fields", "layout"], sourcePath, $"[struct.{structName}]");
+
+            var layout = StructLayout.Packed;
+            if (structDefTable.TryGetValue("layout", out var layoutValue))
+            {
+                if (layoutValue is not string layoutStr || layoutStr != "native")
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[struct.{structName}].layout = "{layoutValue}" is not a recognised layout.""",
+                        context: sourcePath,
+                        suggestion: """omit "layout" for the metadata-side default (packed, no padding), or use "native" for a binary-side C struct (MSVC x64 natural alignment, doc 04 §2.1).""");
+                }
+                else
+                {
+                    layout = StructLayout.Native;
+                }
+            }
 
             if (!structDefTable.TryGetValue("fields", out var fieldsValue) || fieldsValue is not TomlArray fieldsArray)
             {
@@ -252,7 +268,7 @@ public static class SchemaLoader
                 fields.Add(new FieldDef(name, kind, semantic));
             }
 
-            builder[structName] = new StructDef(structName, fields.ToImmutable());
+            builder[structName] = new StructDef(structName, fields.ToImmutable(), layout);
         }
 
         return builder.ToImmutable();

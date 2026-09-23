@@ -50,7 +50,7 @@ namespace Il2Zig.Fixtures.Layout;
 /// </list>
 /// Total: 0x88 = 136 bytes.
 /// </remarks>
-internal static class Il2CppCodeRegistrationRecord
+public static class Il2CppCodeRegistrationRecord
 {
     public const int CodeGenModulesCountOffset = 0x78;
     public const int CodeGenModulesOffset = 0x80;
@@ -88,7 +88,7 @@ internal static class Il2CppCodeRegistrationRecord
 /// </list>
 /// Total: 0x80 = 128 bytes.
 /// </remarks>
-internal static class Il2CppMetadataRegistrationRecord
+public static class Il2CppMetadataRegistrationRecord
 {
     public const int TypesCountOffset = 0x30;
     public const int TypesOffset = 0x38;
@@ -130,7 +130,7 @@ internal static class Il2CppMetadataRegistrationRecord
 /// </list>
 /// Total: 0x88 = 136 bytes.
 /// </remarks>
-internal static class Il2CppCodeGenModuleRecord
+public static class Il2CppCodeGenModuleRecord
 {
     public const int ModuleNameOffset = 0x00;
     public const int MethodPointerCountOffset = 0x08;
@@ -173,7 +173,7 @@ internal static class Il2CppTypeRecord
 /// per type from the fields it was given (see PeWriter.cs) so doc 05 §5.4 check 5's
 /// "field offset &lt; instance_size" has something true to compare against.
 /// </summary>
-internal static class Il2CppTypeDefinitionSizesRecord
+public static class Il2CppTypeDefinitionSizesRecord
 {
     public const int InstanceSizeOffset = 0x00;
     public const int NativeSizeOffset = 0x04;
