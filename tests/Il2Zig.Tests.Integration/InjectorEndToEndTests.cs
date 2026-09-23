@@ -170,6 +170,60 @@ public class InjectorEndToEndTests
     }
 
     [SkippableFact]
+    public void Inject_AmbiguousProcessName_RefusesAndNamesEveryMatchingPid()
+    {
+        // Coordinator review: the exact bug the original testhost.exe/VSTest collision was an
+        // instance of. `--process` matches by executable name; when two unrelated processes
+        // happen to share one, silently picking the first hit (Process32FirstW's own order) can
+        // inject into the wrong target with no indication anything went wrong. Both hosts here are
+        // spawned BY this test — the injector's job is to refuse the ambiguity, not this test's.
+        SkipIfZigMissing();
+        var zig = IntegrationTestEnvironment.PinnedZigPath!;
+        var work = NewTempDir();
+        Process? hostA = null;
+        Process? hostB = null;
+        try
+        {
+            var injectExe = InjectorFixtures.BuildInjector(zig, work);
+            var hostExe = InjectorFixtures.BuildHost(zig, work);
+            var dllPath = InjectorFixtures.BuildTestDll(zig, work);
+
+            // Two separate process instances of the SAME exe file — Process32NextW matches by
+            // base filename only, so this is a genuine name collision, not a path difference.
+            (hostA, var markerA) = SpawnHost(hostExe, work);
+            (hostB, var markerB) = SpawnHost(hostExe, work);
+            Assert.NotEqual(hostA.Id, hostB.Id);
+
+            var result = IntegrationTestEnvironment.Run(injectExe,
+                ["--process", Path.GetFileName(hostExe), dllPath], work);
+
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("ambiguous process name", result.Combined, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"pid {hostA.Id}", result.Combined, StringComparison.Ordinal);
+            Assert.Contains($"pid {hostB.Id}", result.Combined, StringComparison.Ordinal);
+            Assert.Contains("--pid", result.Combined, StringComparison.Ordinal);
+
+            // Nothing was injected into either process.
+            Assert.False(File.Exists(markerA), "the ambiguous match must not have injected into host A");
+            Assert.False(File.Exists(markerB), "the ambiguous match must not have injected into host B");
+        }
+        finally
+        {
+            if (hostA is not null)
+            {
+                KillQuietly(hostA);
+            }
+
+            if (hostB is not null)
+            {
+                KillQuietly(hostB);
+            }
+
+            TryDelete(work);
+        }
+    }
+
+    [SkippableFact]
     public void Inject_NonexistentDllPath_FailsBecauseLoadLibraryReturnedNull()
     {
         SkipIfZigMissing();

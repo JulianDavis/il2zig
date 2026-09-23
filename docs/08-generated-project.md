@@ -409,7 +409,9 @@ inject.exe --process SomeGame.exe MyMod.dll
 inject.exe --pid 12345 MyMod.dll
 ```
 
-1. `CreateToolhelp32Snapshot` / `Process32NextW` to find the PID by exe name.
+1. `CreateToolhelp32Snapshot` / `Process32NextW` to find the PID by exe name. **Collect every
+   match, don't take the first one** — a launcher, crash handler, or second instance sharing the
+   exe name is a real scenario, not a hypothetical; see the correction below.
 2. `OpenProcess(PROCESS_CREATE_THREAD | VM_OPERATION | VM_WRITE | VM_READ | QUERY_INFORMATION)`.
 3. `VirtualAllocEx` a buffer, `WriteProcessMemory` the **absolute** DLL path as UTF-16.
 4. `CreateRemoteThread` at `LoadLibraryW` (its address is identical across processes because
@@ -441,16 +443,28 @@ bound to a keystroke in `tasks.json`.
 > - **The architecture check is a real `IsWow64Process` call**, not just documentation — a 32-bit
 >   target process now fails fast with a named error (`TargetIs32Bit`) before any `OpenProcess`
 >   access rights are exercised further.
-> - Every failure path is a distinct named Zig error (`ProcessNotFound`, `OpenProcessAccessDenied`,
->   `TargetIs32Bit`, `LoadLibraryWReturnedNull`, …) with a `std.debug.print` naming the concrete
->   cause — access-denied specifically suggests running as administrator, since that's the actual
->   fix nine times out of ten.
+> - Every failure path is a distinct named Zig error (`ProcessNotFound`, `AmbiguousProcessName`,
+>   `OpenProcessAccessDenied`, `TargetIs32Bit`, `LoadLibraryWReturnedNull`, …) with a
+>   `std.debug.print` naming the concrete cause — access-denied specifically suggests running as
+>   administrator, since that's the actual fix nine times out of ten.
+> - **`--process` refuses an ambiguous name rather than silently taking the first match** — a real
+>   bug, not a theoretical one: `findPidByName` originally returned `Process32FirstW`'s first hit,
+>   and this track's own e2e test fixture host was first named `testhost.exe`, which collides with
+>   VSTest's own per-assembly worker process (also literally `testhost.exe`). `dotnet test`'s
+>   `--process` match silently hit VSTest's process instead of the test's own spawned one — the
+>   injector reported success, and the real target never got the DLL. The actual fix is in the
+>   injector, not the test fixture (which was also renamed, but that alone doesn't protect a real
+>   game with a launcher or crash handler sharing its exe name): `findPidByName` now collects every
+>   matching PID; zero is `ProcessNotFound` as before, exactly one is used, and more than one is a
+>   hard error (`AmbiguousProcessName`) that lists every matching PID and says to use `--pid`.
 >
 > Verified end-to-end (not just "builds"): `tests/Il2Zig.Tests.Integration/InjectorEndToEndTests.cs`
 > compiles the real template, spawns a throwaway host process and test DLL this test itself owns,
 > injects by both `--pid` and `--process`, and confirms the DLL's worker thread actually ran (a
-> marker file appears) — plus the nonexistent-process and nonexistent-DLL-path failure messages.
-> This is real injection into a real (if inert) Windows process, not a mock.
+> marker file appears) — plus the nonexistent-process, nonexistent-DLL-path, and (spawning two
+> hosts sharing one exe name) ambiguous-process-name failure messages, the last asserting both real
+> PIDs are named and that neither host was actually injected into. This is real injection into real
+> (if inert) Windows processes, not a mock.
 
 > **Re-injection.** Injecting the same DLL twice in one game session does not reload it —
 > `LoadLibraryW` just bumps the refcount. For iteration you either restart the game or design

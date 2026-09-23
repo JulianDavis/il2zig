@@ -79,6 +79,7 @@ const ERROR_ACCESS_DENIED: windows.DWORD = 5;
 
 const InjectError = error{
     ProcessNotFound,
+    AmbiguousProcessName,
     SnapshotFailed,
     OpenProcessAccessDenied,
     OpenProcessFailed,
@@ -95,10 +96,24 @@ const InjectError = error{
     UsageError,
 };
 
+/// Finds the PID for `exe_name`, refusing to guess when more than one process matches.
+///
+/// `--process` matches by executable NAME, and nothing stops two unrelated processes — a launcher
+/// and the game it spawned, a crash handler, or a second instance the player forgot was running —
+/// from sharing that name. Silently picking `Process32FirstW`'s first hit is exactly how you
+/// inject into the wrong process without any indication anything went wrong: found for real during
+/// this track's own e2e test, whose fixture host originally shared a name with an unrelated
+/// process already running on the test machine (dotnet test's own VSTest worker) — the injector
+/// reported success, and the intended target never got the DLL. Collecting every match and
+/// refusing the ambiguous case is the fix; renaming the one fixture that collided that one time
+/// would not be.
 fn findPidByName(allocator: std.mem.Allocator, exe_name: []const u8) InjectError!windows.DWORD {
     const snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (@intFromPtr(snapshot) == @as(usize, @bitCast(@as(isize, -1)))) return error.SnapshotFailed;
     defer _ = kernel32.CloseHandle(snapshot);
+
+    var matches: std.ArrayList(windows.DWORD) = .empty;
+    defer matches.deinit(allocator);
 
     var entry: PROCESSENTRY32W = .{};
     entry.dwSize = @sizeOf(PROCESSENTRY32W);
@@ -106,15 +121,32 @@ fn findPidByName(allocator: std.mem.Allocator, exe_name: []const u8) InjectError
     // `windows.BOOL` is `Bool(c_int)`, an enum where only `.FALSE` is a real field (`TRUE` is a
     // `pub const`, not a field — see appendix/zig-cheatsheet.md's DLLs section). `.toBool()` is
     // the safe way to test it everywhere below.
-    if (!kernel32.Process32FirstW(snapshot, &entry).toBool()) return error.ProcessNotFound;
-    while (true) {
-        const len = std.mem.indexOfScalar(u16, &entry.szExeFile, 0) orelse entry.szExeFile.len;
-        const name_utf8 = std.unicode.utf16LeToUtf8Alloc(allocator, entry.szExeFile[0..len]) catch return error.ProcessNotFound;
-        defer allocator.free(name_utf8);
-        if (std.ascii.eqlIgnoreCase(name_utf8, exe_name)) return entry.th32ProcessID;
-        if (!kernel32.Process32NextW(snapshot, &entry).toBool()) break;
+    if (kernel32.Process32FirstW(snapshot, &entry).toBool()) {
+        while (true) {
+            const len = std.mem.indexOfScalar(u16, &entry.szExeFile, 0) orelse entry.szExeFile.len;
+            if (std.unicode.utf16LeToUtf8Alloc(allocator, entry.szExeFile[0..len])) |name_utf8| {
+                defer allocator.free(name_utf8);
+                if (std.ascii.eqlIgnoreCase(name_utf8, exe_name)) {
+                    matches.append(allocator, entry.th32ProcessID) catch return error.ProcessNotFound;
+                }
+            } else |_| {
+                // A process whose name doesn't decode as valid UTF-16 can't be `exe_name` either
+                // way — skip it rather than failing the whole scan over one unrelated process.
+            }
+            if (!kernel32.Process32NextW(snapshot, &entry).toBool()) break;
+        }
     }
-    return error.ProcessNotFound;
+
+    switch (matches.items.len) {
+        0 => return error.ProcessNotFound,
+        1 => return matches.items[0],
+        else => {
+            std.debug.print("ambiguous process name '{s}' — {d} running processes match:\n", .{ exe_name, matches.items.len });
+            for (matches.items) |pid| std.debug.print("  pid {d}\n", .{pid});
+            std.debug.print("use --pid <pid> to pick one.\n", .{});
+            return error.AmbiguousProcessName;
+        },
+    }
 }
 
 /// ADR-0005: Windows x64 only. A 32-bit target process is a hard error, not a degraded mode —
@@ -204,7 +236,14 @@ pub fn main(init: std.process.Init) !void {
 
     const pid: windows.DWORD = if (std.mem.eql(u8, mode, "--process"))
         findPidByName(allocator, target) catch |e| {
-            std.debug.print("process not found: '{s}' ({s})\n", .{ target, @errorName(e) });
+            switch (e) {
+                // findPidByName already printed the detailed "N processes match" listing —
+                // nothing to add here, and printing a second, different-sounding message over it
+                // would be actively confusing.
+                error.AmbiguousProcessName => {},
+                error.ProcessNotFound => std.debug.print("process not found: '{s}' ({s})\n", .{ target, @errorName(e) }),
+                else => std.debug.print("could not enumerate processes: '{s}' ({s})\n", .{ target, @errorName(e) }),
+            }
             return e;
         }
     else if (std.mem.eql(u8, mode, "--pid"))
