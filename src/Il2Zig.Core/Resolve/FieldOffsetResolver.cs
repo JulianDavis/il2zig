@@ -41,6 +41,17 @@ public static class FieldOffsetResolver
                 return null; // legitimately empty: this type has no instance fields.
             }
 
+            // A wrong field-offset mode (the caller passed Pointers over data that's actually a flat
+            // Values-mode array) reinterprets a small int32 offset pair as a bogus 64-bit "pointer"
+            // that doesn't land in any real section — doc 03 §4.3's "degrade, don't die": that is
+            // unreadable data, not a crash. RegistrationValidator's check 5 relies on this returning
+            // null (uncheckable) rather than throwing, precisely for the deliberately-wrong-mode
+            // fixture that exercises this path.
+            if (image.SectionContaining(perTypeArrayVa) is null)
+            {
+                return null;
+            }
+
             return image.Read<int>(perTypeArrayVa + ((ulong)fieldIndexInType * 4));
         }
 

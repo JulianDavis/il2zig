@@ -416,7 +416,12 @@ internal static class PeWriter
             typeByte = (byte)Il2CppElementType.Class;
         }
 
-        var bitfield = ((uint)typeByte << Il2CppTypeRecord.BitfieldTypeShift) | ((valueType ? 1u : 0u) << Il2CppTypeRecord.BitfieldValueTypeShift);
+        // attrs (bits 0-15, doc 04 §4.1's v27_2 packing) carries TypeRefEntry.FieldAttrs — 0 for
+        // every ordinary type reference; a static field's dedicated, non-deduplicated entry (see
+        // TypeRefEntry's remarks) plants FieldAttributes.Static here.
+        var bitfield = typeRef.FieldAttrs
+            | ((uint)typeByte << Il2CppTypeRecord.BitfieldTypeShift)
+            | ((valueType ? 1u : 0u) << Il2CppTypeRecord.BitfieldValueTypeShift);
         BinaryPrimitives.WriteUInt32LittleEndian(rec.AsSpan(Il2CppTypeRecord.BitfieldOffset), bitfield);
         return rdata.WriteBytes(rec);
     }

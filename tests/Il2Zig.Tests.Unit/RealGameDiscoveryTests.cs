@@ -64,6 +64,14 @@ public class RealGameDiscoveryTests
         Assert.True(execRate >= 0.95,
             $"executable-section spot-check: {resolved.ExecutableSectionHits}/{resolved.ExecutableSectionSampleSize} ({execRate:P0}) — need >= 95%");
 
+        // Check 5 (doc 05 §5.4), exhaustive and zero-tolerance (coordinator review round 1) — every
+        // instance field checked, statics/literals excluded, no violations tolerated.
+        Console.WriteLine(
+            $"check 5: {resolved.InstanceFieldsChecked:N0} instance fields checked, "
+            + $"{resolved.FieldsSkippedStaticOrLiteral:N0} skipped (static/literal), "
+            + $"{resolved.FieldOffsetViolations:N0} violations");
+        Assert.Equal(0, resolved.FieldOffsetViolations);
+
         // --- Independent oracle: every resolved method VA must equal the BeginAddress of some
         // RUNTIME_FUNCTION entry in .pdata. ---
         var runtimeFunctionBeginRvas = ExceptionDirectoryReader.ReadBeginAddresses(RealBinaryPath);

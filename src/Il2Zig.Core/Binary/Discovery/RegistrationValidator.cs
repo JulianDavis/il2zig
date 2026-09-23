@@ -11,10 +11,22 @@ namespace Il2Zig.Core.Binary.Discovery;
 /// (up to 64; fewer if the game genuinely has fewer methods).</param>
 /// <param name="ExecutableSectionHits">How many of the sample resolved into an executable
 /// section.</param>
+/// <param name="InstanceFieldsChecked">Check 5: how many instance fields (statics/literals
+/// excluded) had their offset validated against <c>[0, instance_size)</c> — every field of every
+/// type with fields, not a sample (see <see cref="RegistrationValidator.SpotCheckFieldOffsets"/>'s
+/// remarks for why this one check is exhaustive rather than sampled).</param>
+/// <param name="FieldsSkippedStaticOrLiteral">Check 5: how many fields were excluded as static or
+/// literal (const) — doc 05 §5.4 originally didn't distinguish these, but they have no per-instance
+/// offset to validate at all.</param>
+/// <param name="FieldOffsetViolations">Check 5: how many checked instance fields failed the bound.
+/// Zero tolerance — doc 05 §5.4 says "must be", not "usually is".</param>
 public sealed record RegistrationValidation(
     bool Passed,
     int ExecutableSectionSampleSize,
-    int ExecutableSectionHits);
+    int ExecutableSectionHits,
+    int InstanceFieldsChecked = 0,
+    int FieldsSkippedStaticOrLiteral = 0,
+    int FieldOffsetViolations = 0);
 
 /// <summary>
 /// Doc 05 §5.4: the five checks every discovered candidate pair — regardless of which strategy
@@ -93,14 +105,18 @@ public static class RegistrationValidator
             return new RegistrationValidation(false, sampleSize, hits);
         }
 
-        // Check 5: sample 64 types with fields; every field offset must be < instance_size and
-        // >= 16 (the object header) for reference types.
-        if (!SpotCheckFieldOffsets(image, metadata, sizes, candidates.MetadataRegistrationVa, mr, fieldOffsetMode, bag))
+        // Check 5: every instance field's offset must be in [0, instance_size), and >= 16 (the
+        // object header, ADR-0005) for reference types. Static/literal fields are excluded — they
+        // have no per-instance offset at all.
+        var fieldCheck = SpotCheckFieldOffsets(image, metadata, sizes, candidates.MetadataRegistrationVa, mr, fieldOffsetMode, bag);
+        if (!fieldCheck.Passed)
         {
-            return new RegistrationValidation(false, sampleSize, hits);
+            return new RegistrationValidation(false, sampleSize, hits,
+                fieldCheck.Checked, fieldCheck.Skipped, fieldCheck.Violations);
         }
 
-        return new RegistrationValidation(true, sampleSize, hits);
+        return new RegistrationValidation(true, sampleSize, hits,
+            fieldCheck.Checked, fieldCheck.Skipped, fieldCheck.Violations);
     }
 
     private static bool AllPointerFieldsMapped(PeImage image, StructReader reader, ulong va)
@@ -160,54 +176,55 @@ public static class RegistrationValidator
         return (checkedCount, hits);
     }
 
-    private static bool SpotCheckFieldOffsets(
+    private sealed record FieldCheckResult(bool Passed, int Checked, int Skipped, int Violations);
+
+    /// <summary>
+    /// Doc 05 §5.4 check 5, done properly rather than tolerated statistically (coordinator review
+    /// round 1 finding): a sampled field's offset previously appeared to "fail" the
+    /// <c>[0, instance_size)</c> bound at a small but nonzero rate even on the correct, validated
+    /// candidate — but that was never a real ambiguity in the check, it was this code not knowing
+    /// which fields were static/literal (no per-instance offset at all) and checking them anyway.
+    /// With that distinction available (<see cref="Il2CppTypeBits"/>), every INSTANCE field's offset
+    /// is checked with zero tolerance, exactly as doc 05 §5.4 states ("must be"), and the
+    /// reference-type lower bound (<c>&gt;= 16</c>, the object header) the doc's check 5 also
+    /// specifies — previously unimplemented — is checked too, decided from the declaring type's own
+    /// <c>valuetype</c> bit rather than by name.
+    /// </summary>
+    /// <remarks>
+    /// Exhaustive, not sampled: doc 05 §5.4 says "sample 64 types with fields", but every field of
+    /// every type is cheap here (one pointer chase and one bitfield read per field; ~90k fields on
+    /// the real target game runs in well under the 5 s discovery budget) and a full pass is strictly
+    /// more thorough than any sample — there is no reason to leave detection power on the table once
+    /// the check no longer needs the "statistical tolerance" a sample was partly compensating for.
+    /// </remarks>
+    private static FieldCheckResult SpotCheckFieldOffsets(
         PeImage image, MetadataFile metadata, StructReader sizes, ulong metadataRegistrationVa, StructReader mr,
         FieldOffsetMode mode, DiagnosticBag bag)
     {
         if (metadata.TypeDefinitions.Length == 0)
         {
-            return true;
+            return new FieldCheckResult(true, 0, 0, 0);
         }
 
         var fieldOffsetsVa = image.Read<ulong>(metadataRegistrationVa + (ulong)mr.Fields[mr.IndexOf("fieldOffsets")].Offset);
         var typeDefinitionsSizesVa = image.Read<ulong>(metadataRegistrationVa + (ulong)mr.Fields[mr.IndexOf("typeDefinitionsSizes")].Offset);
+        var typesVa = image.Read<ulong>(metadataRegistrationVa + (ulong)mr.Fields[mr.IndexOf("types")].Offset);
         var instanceSizeOffset = sizes.Fields[sizes.IndexOf("instance_size")].Offset;
+        var typeBitsLayout = metadata.Schema.Features.GetEnum("type_bits_layout");
 
-        var rng = new Random(0xF1E1D);
-        var candidatesWithFields = new List<int>();
-        for (var i = 0; i < metadata.TypeDefinitions.Length && candidatesWithFields.Count < 4096; i++)
-        {
-            if (metadata.TypeDefinitions[i].FieldCount > 0)
-            {
-                candidatesWithFields.Add(i);
-            }
-        }
-
-        if (candidatesWithFields.Count == 0)
-        {
-            return true; // nothing to check — not a failure.
-        }
-
-        // Doc 05 §5.4 check 5, read as a rate rather than a single hard fail (deliberate deviation,
-        // flagged here and in the M2 report): a sampled field's offset can legitimately fail this
-        // bound when it is a STATIC field — v39's Il2CppFieldDefinition doesn't carry a
-        // static/instance flag this milestone decodes (that lives in the field's FieldAttributes,
-        // out of scope for M2's binary-side work), and static field offsets are measured against a
-        // per-type/per-image statics blob, not instance_size. Measured directly against Ethyrial's
-        // real GameAssembly.dll: a small fraction of sampled fields genuinely violate the
-        // instance_size bound this way even for the correct, validated candidate — treating any
-        // single violation as disqualifying (the doc's literal reading) produces a false rejection
-        // on real data. A high violation RATE is still exactly the signal check 5 is meant to
-        // catch (a wrong field-offset mode or wrong candidate corrupts nearly everything, not a
-        // handful of static fields), so the check keeps that power via a threshold instead.
-        const double maxViolationRate = 0.25;
-        var sampleSize = Math.Min(SpotCheckSampleSize, candidatesWithFields.Count);
-        var totalFieldsChecked = 0;
+        var checkedCount = 0;
+        var skipped = 0;
         var violations = 0;
-        for (var s = 0; s < sampleSize; s++)
+        const int maxReportedViolations = 10;
+        var reportedViolations = new List<string>();
+
+        for (var typeIndex = 0; typeIndex < metadata.TypeDefinitions.Length; typeIndex++)
         {
-            var typeIndex = candidatesWithFields[rng.Next(candidatesWithFields.Count)];
             var type = metadata.TypeDefinitions[typeIndex];
+            if (type.FieldCount == 0)
+            {
+                continue;
+            }
 
             var sizeRecordVa = image.ReadPointer(typeDefinitionsSizesVa + ((ulong)typeIndex * 8));
             if (sizeRecordVa == 0)
@@ -216,43 +233,99 @@ public static class RegistrationValidator
             }
 
             var instanceSize = image.Read<uint>(sizeRecordVa + (ulong)instanceSizeOffset);
-            if (instanceSize == 0 || instanceSize > CountLimit)
+            if (instanceSize > CountLimit)
             {
                 continue; // implausible size record — likely a candidate mismatch elsewhere; check 2/4 already gate on that.
             }
 
+            // instance_size == 0 is not "no fields" — it's IL2CPP's answer for a type whose real
+            // per-instance layout doesn't exist yet: an open generic type definition (confirmed
+            // against the real game: every instance_size==0 case hit here has
+            // genericContainerIndex != -1) has fields declared, and each field's fieldOffsets entry
+            // is a small SYMBOLIC offset meaningful only once combined with a concrete
+            // instantiation's own layout (Il2CppGenericClass), not a real instance offset to bound
+            // against this type definition's own (absent) instance_size. There is nothing to check
+            // here — skip, don't fail.
+            if (instanceSize == 0)
+            {
+                continue;
+            }
+
+            // The declaring type's own reference/value-type-ness (doc 05 §5.4: ">= 16 for reference
+            // types") — decided once per type, from byvalTypeIndex's Il2CppType, not by name.
+            var declaringTypeIsReferenceType = false;
+            if (type.ByvalTypeIndex >= 0)
+            {
+                var byvalTypeVa = image.ReadPointer(typesVa + ((ulong)type.ByvalTypeIndex * 8));
+                if (byvalTypeVa != 0 && image.SectionContaining(byvalTypeVa) is not null)
+                {
+                    var (_, valueType) = Il2CppTypeBits.Decode(image, byvalTypeVa, typeBitsLayout);
+                    declaringTypeIsReferenceType = !valueType;
+                }
+            }
+
             for (var f = 0; f < type.FieldCount; f++)
             {
+                var globalFieldIndex = type.FieldStart + f;
+                if (globalFieldIndex < 0 || globalFieldIndex >= metadata.Fields.Length)
+                {
+                    continue;
+                }
+
+                var fieldTypeIndex = metadata.Fields[globalFieldIndex].TypeIndex;
+                if (fieldTypeIndex < 0)
+                {
+                    continue;
+                }
+
+                var fieldTypeVa = image.ReadPointer(typesVa + ((ulong)fieldTypeIndex * 8));
+                if (fieldTypeVa == 0 || image.SectionContaining(fieldTypeVa) is null)
+                {
+                    continue; // can't decode this field's attrs — not enough information, not a violation.
+                }
+
+                var (attrs, _) = Il2CppTypeBits.Decode(image, fieldTypeVa, typeBitsLayout);
+                if (Il2CppTypeBits.IsStaticOrLiteral(attrs))
+                {
+                    // Static/literal fields (including [ThreadStatic] ones, which IL2CPP still
+                    // marks Static — there is no separate FieldAttributes bit for ThreadStatic,
+                    // it's a custom attribute in ECMA-335) have no per-instance storage offset in
+                    // this array at all; whatever sentinel or thread-static-blob offset is sitting
+                    // there is simply never read.
+                    skipped++;
+                    continue;
+                }
+
                 var offset = FieldOffsetResolver.GetFieldOffset(image, typeIndex, type, fieldOffsetsVa, mode, f);
                 if (offset is not { } off)
                 {
                     continue;
                 }
 
-                totalFieldsChecked++;
-                if (off < 0 || off >= instanceSize)
+                checkedCount++;
+                var lowerBound = declaringTypeIsReferenceType ? 16 : 0;
+                if (off < lowerBound || off >= instanceSize)
                 {
                     violations++;
+                    if (reportedViolations.Count < maxReportedViolations)
+                    {
+                        reportedViolations.Add(
+                            $"typeIndex={typeIndex} field={f} offset={off} bound=[{lowerBound}, {instanceSize}) refType={declaringTypeIsReferenceType}");
+                    }
                 }
             }
         }
 
-        if (totalFieldsChecked == 0)
-        {
-            return true; // nothing resolvable to check — not a failure.
-        }
-
-        var violationRate = (double)violations / totalFieldsChecked;
-        if (violationRate > maxViolationRate)
+        if (violations > 0)
         {
             bag.Add(Severity.Error, DiagnosticCodes.RegistrationDiscoveryFailed,
-                $"{violations}/{totalFieldsChecked} ({violationRate:P0}) sampled field offsets are outside [0, instance_size) — too high to be explained by static fields alone",
-                context: $"fieldOffsetMode={mode}",
+                $"{violations}/{checkedCount} instance field offsets are outside their required bound (zero tolerance, doc 05 §5.4 check 5)",
+                context: $"fieldOffsetMode={mode}; examples: {string.Join("; ", reportedViolations)}",
                 suggestion: "the field-offset mode or the candidate registration structs are probably wrong; "
                     + "try --field-offset-mode pointers|values or --allow-low-confidence.");
-            return false;
+            return new FieldCheckResult(false, checkedCount, skipped, violations);
         }
 
-        return true;
+        return new FieldCheckResult(true, checkedCount, skipped, violations);
     }
 }

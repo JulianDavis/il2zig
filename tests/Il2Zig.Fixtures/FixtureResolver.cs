@@ -60,6 +60,39 @@ internal static class FixtureResolver
             _ => throw new NotSupportedException($"Unknown TypeRef kind: {typeRef.GetType()}"),
         };
 
+        // M2: FieldBuilder.StaticField's dedicated, non-deduplicated registry entry — see
+        // TypeRefEntry's remarks on FieldAttrs for why static fields can't share the ordinary
+        // deduplicated entry a same-typed instance field would resolve to.
+        const ushort StaticFieldAttr = 0x0010; // System.Reflection.FieldAttributes.Static
+
+        int ResolveStaticFieldTypeRef(TypeRef typeRef)
+        {
+            switch (typeRef)
+            {
+                case PrimitiveTypeRef prim:
+                {
+                    var typeIndex = registry.Count;
+                    registry.Add(new TypeRefEntry(typeIndex, TypeRefKind.Primitive, prim.Prim, null, null, null, StaticFieldAttr));
+                    return typeIndex;
+                }
+
+                case NamedTypeRef named:
+                {
+                    // Ensure the underlying type is registered/resolved (possibly auto-vivifying an
+                    // external stub) via the ordinary shared path, then clone its resolved shape
+                    // into a fresh, non-deduplicated slot carrying the Static attribute.
+                    var sharedIndex = ResolveNamed(named);
+                    var shared = registry[sharedIndex];
+                    var typeIndex = registry.Count;
+                    registry.Add(shared with { TypeIndex = typeIndex, FieldAttrs = StaticFieldAttr });
+                    return typeIndex;
+                }
+
+                default:
+                    throw new NotSupportedException($"Unknown TypeRef kind: {typeRef.GetType()}");
+            }
+        }
+
         int ResolvePrimitive(Prim prim)
         {
             if (primToIndex.TryGetValue(prim, out var existing))
@@ -148,10 +181,10 @@ internal static class FixtureResolver
             foreach (var field in spec.Fields)
             {
                 var fieldIndex = writerFields.Count;
-                var typeIndex = ResolveTypeRef(field.Type);
+                var typeIndex = field.IsStatic ? ResolveStaticFieldTypeRef(field.Type) : ResolveTypeRef(field.Type);
                 var token = MetadataConstants.MakeToken(MetadataConstants.FieldTableId, fieldIndex + 1);
                 writerFields.Add(new WriterField(fieldIndex, field.Name, typeDefIndex, typeIndex, token));
-                publicFields.Add(new FixtureField(fieldIndex, field.Name, typeDefIndex, field.Offset));
+                publicFields.Add(new FixtureField(fieldIndex, field.Name, typeDefIndex, field.Offset, field.IsStatic));
             }
 
             var methodStart = writerMethods.Count;

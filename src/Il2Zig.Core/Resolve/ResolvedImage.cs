@@ -38,7 +38,10 @@ public sealed class ResolvedImage
         Confidence discoveryConfidence,
         string discoveryStrategy,
         int executableSectionSampleSize,
-        int executableSectionHits)
+        int executableSectionHits,
+        int instanceFieldsChecked,
+        int fieldsSkippedStaticOrLiteral,
+        int fieldOffsetViolations)
     {
         _image = image;
         _metadata = metadata;
@@ -54,6 +57,9 @@ public sealed class ResolvedImage
         DiscoveryStrategy = discoveryStrategy;
         ExecutableSectionSampleSize = executableSectionSampleSize;
         ExecutableSectionHits = executableSectionHits;
+        InstanceFieldsChecked = instanceFieldsChecked;
+        FieldsSkippedStaticOrLiteral = fieldsSkippedStaticOrLiteral;
+        FieldOffsetViolations = fieldOffsetViolations;
 
         _fieldOffsetsVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("fieldOffsets")].Offset);
         _typeDefinitionsSizesVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("typeDefinitionsSizes")].Offset);
@@ -83,6 +89,18 @@ public sealed class ResolvedImage
 
     /// <summary>Doc 05 §5.4 check 4's hit count out of <see cref="ExecutableSectionSampleSize"/>.</summary>
     public int ExecutableSectionHits { get; }
+
+    /// <summary>Doc 05 §5.4 check 5: how many instance fields (statics/literals excluded) had
+    /// their offset validated — every field of every type with fields, not a sample.</summary>
+    public int InstanceFieldsChecked { get; }
+
+    /// <summary>Doc 05 §5.4 check 5: how many fields were excluded as static or literal (const) —
+    /// they have no per-instance offset to validate.</summary>
+    public int FieldsSkippedStaticOrLiteral { get; }
+
+    /// <summary>Doc 05 §5.4 check 5: how many checked instance fields failed the bound. Always 0 —
+    /// a nonzero value here would already have failed <see cref="ImageResolver.Resolve"/>.</summary>
+    public int FieldOffsetViolations { get; }
 
     /// <summary>Every generic method instantiation IL2CPP actually compiled (doc 05 §7.2) — always
     /// empty in M2; see <see cref="GenericMethodInstance"/>'s remarks.</summary>

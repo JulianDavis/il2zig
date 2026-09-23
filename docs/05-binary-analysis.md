@@ -136,6 +136,13 @@ for each 8-byte-aligned va in data sections:
     → CodeRegistration candidate
 ```
 
+> **`fieldOffsetsCount`'s expected value, measured (M2):** the pseudocode above compares it against
+> `typeDefinitions.Count` unconditionally, which is exactly right for `FieldOffsetMode.Pointers`
+> (one pointer slot per type) but not for `FieldOffsetMode.Values` (doc 05 §6), whose flat array is
+> sized by total field count instead. Implemented as accepting *either*
+> `typeDefinitions.Count` or `fields.Count` — both real-world shapes stay discoverable, and which one
+> actually matched is left for §6's detector to decide, not guessed here.
+
 Three signals make this nearly false-positive-free:
 
 1. `codeGenModulesCount == metadata.images.Count` — decisive on its own for v24.2+.
@@ -143,6 +150,14 @@ Three signals make this nearly false-positive-free:
 3. **(v27+) `codeGenModules[i]->codeRegistration` points back at the candidate itself.** A perfect
    self-consistency check. When the schema says this field exists, use it — it eliminates false
    positives entirely.
+
+> **Signal 3, measured (M2):** both back-pointer fields are documented in
+> `il2cpp-class-internals.h` as "per-assembly mode only," and Ethyrial: Echoes of Yore's real
+> `GameAssembly.dll` is not built in that mode — every module's `codeRegistration` back-pointer
+> reads zero. Signal 3 is used *when populated* (checked, and required to match, the moment any
+> module's back-pointer is non-zero), but a game that never populates it falls back to signal 2
+> (`moduleName` matching) as the confirming check instead of failing to discover at all. Still fully
+> data-driven — no version branching, no assumption about which build mode a given game used.
 
 Struct field offsets come from the schema ([doc 04 §4](04-metadata-reader.md#4-structures-on-the-binary-side)),
 so this code contains no version branching.
@@ -181,6 +196,25 @@ Before accepting any candidate pair:
 
 **Check 4 is the real test** and catches nearly every wrong answer, including a wrong *minor*
 version. Log the pass rate — it's the most useful number when something goes wrong.
+
+> **Check 5, implemented (M2):** two refinements the summary above doesn't spell out, both needed
+> to make "must be" actually mean zero tolerance rather than a fudge factor:
+> - **Static and literal (`const`) fields are excluded entirely**, not just tolerated — they have
+>   no per-instance storage offset at all, so there is no bound to check. Decided per field from its
+>   own `Il2CppType.attrs` (a `FieldAttributes` value, reached via the field's `typeIndex` into
+>   `metadataRegistration.types`), using the doc 04 §4.1 bitfield decoder. An open generic type
+>   definition's whole set of fields is skipped the same way, one level up: its
+>   `typeDefinitionsSizes[type].instance_size` is legitimately `0` (no concrete layout exists for an
+>   unresolved generic), confirmed directly against the real game — every `instance_size == 0` type
+>   with fields has `genericContainerIndex != -1`.
+> - **Every field of every type with fields is checked, not a sample of 64 types.** Cheap enough
+>   (one pointer chase and one bitfield read per field; ~90k fields on the real target game, well
+>   under the discovery time budget) that there's no reason to leave detection power on the table.
+> - The `>= 16` reference-type lower bound is decided from the *declaring type's own* `valuetype`
+>   bit (`typeDefinition.byvalTypeIndex` → `types[]`), never by name.
+>
+> Measured on Ethyrial: Echoes of Yore's real `GameAssembly.dll`: 56,711 instance fields checked,
+> 29,853 skipped as static/literal/generic-definition, **0 violations**.
 
 On total failure:
 

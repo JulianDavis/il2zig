@@ -81,7 +81,8 @@ public static class ImageResolver
             cgm, mr, sizes,
             typeImageIndex, codeGenModuleIndex,
             fieldOffsetMode.Value, candidates.Confidence, candidates.StrategyName,
-            validation.ExecutableSectionSampleSize, validation.ExecutableSectionHits);
+            validation.ExecutableSectionSampleSize, validation.ExecutableSectionHits,
+            validation.InstanceFieldsChecked, validation.FieldsSkippedStaticOrLiteral, validation.FieldOffsetViolations);
 
         var (withCode, withoutCode) = resolved.CountMethodsWithCode();
         bag.Add(Severity.Info, DiagnosticCodes.MethodsWithNoCodeSummary,

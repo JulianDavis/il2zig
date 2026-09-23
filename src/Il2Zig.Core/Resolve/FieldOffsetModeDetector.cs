@@ -21,7 +21,7 @@ public static class FieldOffsetModeDetector
     /// "the first non-zero entry should be a small number (&lt; the type's instance size, typically
     /// &lt; 0x1000)".
     /// </summary>
-    private const ulong ValuesModeMagnitudeCeiling = 0x1000;
+    public const ulong ValuesModeMagnitudeCeiling = 0x1000;
 
     /// <param name="forced">
     /// <c>--field-offset-mode</c> (doc 10 §2) — when supplied, both heuristics are skipped
@@ -40,44 +40,96 @@ public static class FieldOffsetModeDetector
         }
 
         var sampleCount = Math.Min(fieldOffsetsCount, SampleSize);
+        // 4-byte stride covers twice the byte range per Pointers-mode sample.
+        var valuesSampleCount = Math.Min(fieldOffsetsCount, SampleSize * 2);
 
-        // The two hypotheses are sampled independently, each at the stride its OWN shape implies —
-        // Pointers mode is an array of 8-byte pointers; Values mode is a flat array of 4-byte
-        // int32s. Reusing one 8-byte-strided read for both (reading a Values-mode array as if it
-        // were 8-byte pointers, which is what doc 05 §6's literal pseudocode pairs together) means a
-        // pair of adjacent small int32 offsets gets reinterpreted as one much larger 64-bit number —
-        // still usually caught by the "is this a valid VA" test (heuristic 1 still flips to Values
-        // correctly), but it corrupts heuristic 2's "first non-zero entry is small" cross-check,
-        // which then reads a value that was never actually written as a single field, producing a
-        // false IL2150 on real Values-mode data. Sampling each hypothesis at its own natural width
-        // avoids that entirely and is a strictly more faithful reading of doc 05 §6's intent
-        // ("in Values mode the first non-zero entry should be small... in Pointers mode it's a full
-        // VA" — describing each mode's own entries, not one shared byte offset).
+        var result = EvaluateHypotheses(
+            sampleCount,
+            valuesSampleCount,
+            i => image.ReadPointer(fieldOffsetsVa + ((ulong)i * 8)),
+            v => v >= image.ImageBase && image.SectionContaining(v) is not null,
+            i => image.Read<uint>(fieldOffsetsVa + ((ulong)i * 4)));
 
-        // Hypothesis "Pointers": every non-zero 8-byte-strided entry must be a valid VA.
-        var pointersHypothesisHolds = true;
-        for (var i = 0; i < sampleCount; i++)
+        if (result.PointersHolds != result.ValuesHolds)
         {
-            var v = image.ReadPointer(fieldOffsetsVa + ((ulong)i * 8));
+            return result.PointersHolds ? FieldOffsetMode.Pointers : FieldOffsetMode.Values;
+        }
+
+        bag.Add(
+            Severity.Error,
+            DiagnosticCodes.FieldOffsetModeAmbiguous,
+            result.PointersHolds
+                ? "field-offset-mode heuristics disagree: BOTH the Pointers hypothesis (a sampled 8-byte "
+                    + "entry is a valid VA) and the Values hypothesis (the first sampled 4-byte entry is small) hold"
+                : "field-offset-mode heuristics disagree: NEITHER the Pointers hypothesis (a sampled 8-byte "
+                    + "entry is a valid VA) nor the Values hypothesis (the first sampled 4-byte entry is small) holds",
+            context: $"fieldOffsets=0x{fieldOffsetsVa:X}, sampled up to {sampleCount} (Pointers) / {valuesSampleCount} (Values) entries "
+                + $"of {fieldOffsetsCount} total; first non-zero 4-byte entry = 0x{result.FirstNonZeroValue:X}",
+            suggestion: "pass --field-offset-mode pointers|values explicitly.");
+        return null;
+    }
+
+    /// <summary>One heuristic evaluation's outcome, before the ambiguity/agreement decision.</summary>
+    public readonly record struct HypothesisResult(bool PointersHolds, bool ValuesHolds, uint FirstNonZeroValue);
+
+    /// <summary>
+    /// The pure decision core, independent of <see cref="PeImage"/> — factored out so the
+    /// "both hold" and "neither holds" ambiguity paths can be unit-tested directly with synthetic
+    /// samples. This matters concretely for this project: every real VA on a Windows x64 image based
+    /// at <c>0x180000000</c> (this forge's fixed <c>PeConstants.DefaultImageBase</c>, matching every
+    /// real IL2CPP <c>GameAssembly.dll</c> this project targets) has its low 32 bits &gt;=
+    /// <c>0x80000000</c> for any RVA under 2&#160;GB — i.e. strictly greater than
+    /// <see cref="ValuesModeMagnitudeCeiling"/> — so a genuine, mapped VA's low 4 bytes can never
+    /// simultaneously read as a small Values-mode entry. The "both hold" ambiguity is therefore
+    /// architecturally unreachable via any real PE fixture on this image base; it is only
+    /// reachable — and only worth testing — as a property of the decision function itself, with
+    /// hand-supplied samples. See <c>Il2Zig.Tests.Unit.FieldOffsetModeDetectorTests</c>.
+    /// </summary>
+    /// <param name="readEightByteEntry">Reads the raw 8-byte-strided entry at sample index
+    /// <paramref name="i"/> (i.e. the bytes at <c>base + i*8</c>, interpreted as a little-endian
+    /// <see cref="ulong"/>) — a candidate Pointers-mode pointer value.</param>
+    /// <param name="isValidVa">True if the given value is a plausible mapped VA (>= image base,
+    /// inside some section) — the "is this a real pointer" test.</param>
+    /// <param name="readFourByteEntry">Reads the raw 4-byte-strided entry at sample index
+    /// <paramref name="i"/> — a candidate Values-mode <c>int32_t</c> offset.</param>
+    public static HypothesisResult EvaluateHypotheses(
+        int eightByteSampleCount,
+        int fourByteSampleCount,
+        Func<int, ulong> readEightByteEntry,
+        Func<ulong, bool> isValidVa,
+        Func<int, uint> readFourByteEntry)
+    {
+        // Hypothesis "Pointers": every non-zero 8-byte-strided entry must be a valid VA — AND at
+        // least one non-zero, valid entry must actually have been observed. Coordinator review
+        // round 1 finding: an all-null head (every sampled type happens to have no fields yet, or
+        // the sample starts on a run of nulls) satisfies "every non-null entry is a valid VA"
+        // vacuously — there were zero non-null entries to check — which previously fell through to
+        // silently returning Pointers with no positive evidence for it at all. Requiring at least
+        // one confirmed valid VA closes that.
+        var pointersHypothesisHolds = false;
+        for (var i = 0; i < eightByteSampleCount; i++)
+        {
+            var v = readEightByteEntry(i);
             if (v == 0)
             {
                 continue; // null is legitimate in Pointers mode (a type with no instance fields).
             }
 
-            if (v < image.ImageBase || image.SectionContaining(v) is null)
+            if (!isValidVa(v))
             {
                 pointersHypothesisHolds = false;
                 break;
             }
+
+            pointersHypothesisHolds = true; // at least one non-zero entry that IS a valid VA so far.
         }
 
         // Hypothesis "Values": the first non-zero 4-byte-strided entry should be small.
-        var valuesSampleCount = Math.Min(fieldOffsetsCount, SampleSize * 2); // 4-byte stride covers twice the byte range per Pointers-mode sample
         var foundNonZeroValue = false;
         var firstNonZeroValue = 0u;
-        for (var i = 0; i < valuesSampleCount; i++)
+        for (var i = 0; i < fourByteSampleCount; i++)
         {
-            var v = image.Read<uint>(fieldOffsetsVa + ((ulong)i * 4));
+            var v = readFourByteEntry(i);
             if (v == 0)
             {
                 continue;
@@ -90,36 +142,6 @@ public static class FieldOffsetModeDetector
 
         var valuesHypothesisHolds = foundNonZeroValue && firstNonZeroValue < ValuesModeMagnitudeCeiling;
 
-        if (pointersHypothesisHolds && !valuesHypothesisHolds)
-        {
-            return FieldOffsetMode.Pointers;
-        }
-
-        if (!pointersHypothesisHolds && valuesHypothesisHolds)
-        {
-            return FieldOffsetMode.Values;
-        }
-
-        if (pointersHypothesisHolds && valuesHypothesisHolds)
-        {
-            // Genuinely ambiguous data (e.g. every sampled Pointers-mode entry happened to be a
-            // small, in-range-looking value too) — extremely unlikely on a real 20k+-type binary,
-            // but not impossible on a tiny fixture. Prefer Pointers, doc 05 §6's own default
-            // ("mode = Pointers" before the loop runs), rather than failing outright when both
-            // readings are self-consistent.
-            return FieldOffsetMode.Pointers;
-        }
-
-        // Neither hypothesis holds — most likely a wrong candidate elsewhere in the pipeline, not
-        // actually an ambiguous field-offset mode, but there is nothing more this detector can do.
-        bag.Add(
-            Severity.Error,
-            DiagnosticCodes.FieldOffsetModeAmbiguous,
-            "field-offset-mode heuristics disagree: neither the Pointers hypothesis (all sampled 8-byte "
-                + "entries look like valid VAs) nor the Values hypothesis (the first sampled 4-byte entry is small) holds",
-            context: $"fieldOffsets=0x{fieldOffsetsVa:X}, sampled up to {sampleCount} (Pointers) / {valuesSampleCount} (Values) entries "
-                + $"of {fieldOffsetsCount} total; first non-zero 4-byte entry = 0x{firstNonZeroValue:X}",
-            suggestion: "pass --field-offset-mode pointers|values explicitly.");
-        return null;
+        return new HypothesisResult(pointersHypothesisHolds, valuesHypothesisHolds, firstNonZeroValue);
     }
 }

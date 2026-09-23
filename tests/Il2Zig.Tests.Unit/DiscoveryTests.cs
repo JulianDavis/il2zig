@@ -42,6 +42,10 @@ public class DiscoveryTests
                     .Field("mana", Prim.Single, offset: 0x14)
                     .Field("name", Prim.String, offset: 0x18)
                     .Field("level", Prim.Int32, offset: 0x20)
+                    // doc 05 §5.4 check 5 fixture coverage: a static field, with a deliberately
+                    // unrealistic offset (see StaticField's remarks) — must be excluded from the
+                    // instance-offset bound entirely, never counted as a violation.
+                    .StaticField("instanceCounter", Prim.Int32, offset: 0x999)
                     .Method("TakeDamage", Prim.Void, rva: 0x1000, m => m.Param("amount", Prim.Single))
                     .Method("Heal", Prim.Void, rva: 0x1010)
                     .Method("LevelUp", Prim.Void, rva: 0x1020))
@@ -234,5 +238,84 @@ public class DiscoveryTests
         var result = ImageResolver.Resolve(metadataA, imageB);
         Assert.False(result.Ok);
         Assert.Contains(result.Diagnostics, d => d.Code == "IL2140");
+    }
+
+    [Fact]
+    public void Check5_SkipsStaticField_ChecksInstanceFields_ZeroViolations()
+    {
+        // BuildStandardFixture's PlayerController.instanceCounter is a StaticField — coordinator
+        // review round 1 fixture requirement: check 5 must exclude it from the offset bound
+        // entirely, not just tolerate it.
+        var (metadata, image, _) = LoadFixture(BuildStandardFixture());
+        using (image)
+        {
+            var resolved = ImageResolver.Resolve(metadata, image).Unwrap();
+
+            Assert.Equal(0, resolved.FieldOffsetViolations);
+            Assert.True(resolved.FieldsSkippedStaticOrLiteral >= 1,
+                "expected at least the one StaticField declared in BuildStandardFixture to be skipped");
+            Assert.True(resolved.InstanceFieldsChecked > 0);
+        }
+    }
+
+    [Fact]
+    public void Check5_WrongFieldOffsetMode_FailsWithViolations()
+    {
+        // Build a Pointers-mode fixture but validate it as if it were Values mode. Deliberately this
+        // direction, not the reverse: reading real Pointers-mode data (8-byte pointers) as Values
+        // mode (plain 4-byte reads, no pointer chase at all) can never crash — it just reads the low
+        // or high half of a real pointer as a plain int32, which is a huge, clearly out-of-bounds
+        // "offset" — guaranteed violations. The reverse direction (validating real Values-mode data
+        // as Pointers) dereferences small int32 offset pairs as if they were a 64-bit pointer, which
+        // — proven in FieldOffsetModeDetectorTests' remarks — essentially never lands on a mapped
+        // section on this project's image base, so FieldOffsetResolver correctly reports it as
+        // unreadable (null) rather than a violation; that direction tests robustness (doc 03 §4.3,
+        // "degrade, don't die" — no crash), not check 5's detection power, so it isn't used here.
+        var (metadata, image, _) = LoadFixture(BuildStandardFixture(Il2Zig.Fixtures.FieldOffsetMode.Pointers));
+        using (image)
+        {
+            var candidates = DataScanStrategy.TryFind(image, metadata);
+            Assert.NotNull(candidates);
+
+            var typeImageIndex = TypeImageIndex.Build(metadata);
+            var cr = StructReader.Bind(metadata.Schema.GetStruct("Il2CppCodeRegistration"));
+            var cgm = StructReader.Bind(metadata.Schema.GetStruct("Il2CppCodeGenModule"));
+            var codeGenModuleIndex = CodeGenModuleIndex.Build(image, cr, cgm, candidates!.CodeRegistrationVa);
+            var bag = new Il2Zig.Core.Diagnostics.DiagnosticBag();
+
+            var validation = RegistrationValidator.Validate(
+                image, metadata, candidates, Il2Zig.Core.Resolve.FieldOffsetMode.Values, // wrong on purpose
+                typeImageIndex, codeGenModuleIndex, bag);
+
+            Assert.False(validation.Passed);
+            Assert.True(validation.FieldOffsetViolations > 0);
+            Assert.Contains(bag, d => d.Code == "IL2140");
+        }
+    }
+
+    [Fact]
+    public void FieldOffsetResolver_WrongMode_ReverseDirection_NeverCrashes()
+    {
+        // The other direction (real Values-mode data read as Pointers) — covered separately from
+        // Check5_WrongFieldOffsetMode_FailsWithViolations because it exercises a different property
+        // (no crash) rather than violation detection; see that test's remarks for why.
+        var (metadata, image, _) = LoadFixture(BuildStandardFixture(Il2Zig.Fixtures.FieldOffsetMode.Values));
+        using (image)
+        {
+            var candidates = DataScanStrategy.TryFind(image, metadata);
+            Assert.NotNull(candidates);
+
+            var typeImageIndex = TypeImageIndex.Build(metadata);
+            var cr = StructReader.Bind(metadata.Schema.GetStruct("Il2CppCodeRegistration"));
+            var cgm = StructReader.Bind(metadata.Schema.GetStruct("Il2CppCodeGenModule"));
+            var codeGenModuleIndex = CodeGenModuleIndex.Build(image, cr, cgm, candidates!.CodeRegistrationVa);
+            var bag = new Il2Zig.Core.Diagnostics.DiagnosticBag();
+
+            var exception = Record.Exception(() => RegistrationValidator.Validate(
+                image, metadata, candidates, Il2Zig.Core.Resolve.FieldOffsetMode.Pointers, // wrong on purpose
+                typeImageIndex, codeGenModuleIndex, bag));
+
+            Assert.Null(exception);
+        }
     }
 }
