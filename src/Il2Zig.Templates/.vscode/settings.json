@@ -1,0 +1,7 @@
+{
+  "zig.zls.enabled": "on",
+  "zig.formattingProvider": "zls",
+  "editor.formatOnSave": true,
+  "files.exclude": { "**/zig-out": true, "**/.zig-cache": true },
+  "search.exclude": { "gen/**": true }
+}

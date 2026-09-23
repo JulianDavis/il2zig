@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "zig build",
+      "type": "shell",
+      "command": "zig",
+      "args": ["build"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "zig build inject",
+      "type": "shell",
+      "command": "zig",
+      "args": ["build", "inject"],
+      "group": "build",
+      "problemMatcher": [],
+      // The inner development loop (doc 08 §8): edit mod.zig, hit this, look at the log.
+      // Bind a keystroke to this task in your user keybindings, e.g.:
+      //   { "key": "ctrl+shift+i", "command": "workbench.action.tasks.runTask", "args": "zig build inject" }
+      "detail": "Build the DLL and inject it into the running game."
+    },
+    {
+      "label": "zig build verify",
+      "type": "shell",
+      "command": "zig",
+      "args": ["build", "verify"],
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+.{
+    .name = .MyMod,
+    .version = "0.1.0",
+    // PLACEHOLDER: an intentionally-wrong value (doc 08 §3) — Zig rejects it and prints the
+    // fingerprint it actually wants for `.name = .MyMod`. The scaffold writer runs the pinned zig
+    // once against the rendered project and rewrites this line with what it reports (S-6).
+    .fingerprint = 0x9e3f1a2b4c5d6e7f,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .zhook = .{ .path = "../zhook" }, // relative to the build root — absolute paths are rejected
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "gen", "lib" },
+}

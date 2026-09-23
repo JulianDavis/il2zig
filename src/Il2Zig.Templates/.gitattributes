@@ -1,0 +1,2 @@
+* text=auto eol=lf
+gen/** -diff linguist-generated=true
