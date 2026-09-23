@@ -30,4 +30,15 @@ internal static class TestPaths
     /// never an early return that xunit would score as a pass.</summary>
     public static string RealEthyrialMetadataPath =>
         @"C:\SteamLibrary\steamapps\common\Ethyrial Echoes of Yore\Ethyrial_Data\il2cpp_data\Metadata\global-metadata.dat";
+
+    /// <summary>
+    /// A 100-row known-good dump of (methodIndex, typeIndex, type name, method name, code RVA)
+    /// tuples for Ethyrial's real <c>GameAssembly.dll</c>, produced independently by
+    /// Il2CppInspectorRedux 2026.2 (commit 335c379) — doc 12's M2 gate ("100 sampled RVAs match a
+    /// known-good dump"). Committed to the repo (unlike the game itself), so this file is read
+    /// directly, the same way <see cref="SchemasDirectory"/> is, rather than copied to the test
+    /// output directory by the csproj.
+    /// </summary>
+    public static string RealEthyrialMethodRvasPath =>
+        Path.Combine(RepoRoot, "tests", "Il2Zig.Tests.Unit", "RealGame", "ethyrial-method-rvas.tsv");
 }
