@@ -5,7 +5,7 @@
 //!
 //! Wraps Win32's SRWLOCK rather than a spinlock: a spinlock burns CPU on whichever game thread is
 //! waiting while the lock holder is off doing a syscall (a `WriteFile`, say), which is exactly
-//! the situation both callers are in. SRWLOCK is two words, `SRWLOCK_INIT` is all-zero (so a
+//! the situation both callers are in. SRWLOCK is a single pointer-sized word, `SRWLOCK_INIT` is all-zero (so a
 //! zero-initialised `Lock` is already a valid unlocked lock — no separate init call needed), and
 //! it parks a blocked thread instead of spinning it.
 //!
