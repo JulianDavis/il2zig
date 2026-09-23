@@ -381,7 +381,11 @@ internal static class PeWriter
         CollectionsMarshal_CopyTo(rdata.Bytes, file, (int)rdataRawOffset);
         CollectionsMarshal_CopyTo(data.Bytes, file, (int)dataRawOffset);
 
-        var exports = sortedNames.ToImmutableDictionary(n => n, n => textBaseVa + (ulong)exportStubOffset[n]);
+        var exports = sortedNames.ToImmutableDictionary(
+            n => n,
+            n => registrationExportSlotVa.ContainsKey(n)
+                ? (n == "g_CodeRegistration" ? codeRegVa : metaRegVa)
+                : textBaseVa + (ulong)exportStubOffset[n]);
         var sections = ImmutableArray.Create(
             new FixtureSection(".text", textBaseVa, textVirtualSize, textRawOffset, textRawSize),
             new FixtureSection(".rdata", imageBase + rdataRva, rdataVirtualSize, rdataRawOffset, rdataRawSize),

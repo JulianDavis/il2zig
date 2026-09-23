@@ -88,6 +88,8 @@ public static class DataScanStrategy
         var offTypesCount = mr.Fields[mr.IndexOf("typesCount")].Offset;
         var offTypeDefSizes = mr.Fields[mr.IndexOf("typeDefinitionsSizes")].Offset;
         var offFieldOffsets = mr.Fields[mr.IndexOf("fieldOffsets")].Offset;
+        var sizesReader = StructReader.Bind(metadata.Schema.GetStruct("Il2CppTypeDefinitionSizes"));
+        var offInstanceSize = sizesReader.Fields[sizesReader.IndexOf("instance_size")].Offset;
 
         foreach (var candidate in ScanAlignedPositions(image, mr.Size))
         {
@@ -109,9 +111,24 @@ public static class DataScanStrategy
                 continue;
             }
 
+            var typeDefSizesArrayVa = image.Read<ulong>(candidate + (ulong)offTypeDefSizes);
             if (!LooksLikeMappedPointer(image, image.Read<ulong>(candidate + (ulong)offTypes))
-                || !LooksLikeMappedPointer(image, image.Read<ulong>(candidate + (ulong)offTypeDefSizes))
+                || !LooksLikeMappedPointer(image, typeDefSizesArrayVa)
                 || !LooksLikeMappedPointer(image, image.Read<ulong>(candidate + (ulong)offFieldOffsets)))
+            {
+                continue;
+            }
+
+            // Extra confirmation beyond doc 05 §5.2's literal pseudocode: dereference the first few
+            // typeDefinitionsSizes entries (Il2CppTypeDefinitionSizes** — one pointer per type) and
+            // check they yield a plausible instance_size. `sizesCount == typeDefinitions.Count`
+            // alone is a strong signal on a 90 MB real binary where that count is a specific,
+            // essentially-unique five- or six-digit number, but on a small synthetic fixture a
+            // count like "5" or "9" can coincidentally match unrelated bytes elsewhere in the file
+            // — this two-level pointer chase is cheap and collapses that false-positive rate back
+            // down, without changing behaviour on a real game (a garbage candidate essentially never
+            // survives it).
+            if (typeDefSizesArrayVa != 0 && !LooksLikeRealTypeDefinitionSizes(image, typeDefSizesArrayVa, sizesCount, offInstanceSize))
             {
                 continue;
             }
@@ -120,6 +137,47 @@ public static class DataScanStrategy
         }
 
         return null;
+    }
+
+    /// <summary>Dereferences up to 8 entries of a candidate <c>typeDefinitionsSizes</c> array
+    /// (<c>Il2CppTypeDefinitionSizes**</c>) and checks each non-null entry yields a plausible
+    /// <c>instance_size</c> — see the call site's remarks for why this exists.</summary>
+    private static bool LooksLikeRealTypeDefinitionSizes(PeImage image, ulong arrayVa, int count, int instanceSizeOffset)
+    {
+        var sampleLimit = Math.Min(count, 8);
+        var checkedAny = false;
+        try
+        {
+            for (var i = 0; i < sampleLimit; i++)
+            {
+                var recordVa = image.ReadPointer(arrayVa + ((ulong)i * 8));
+                if (recordVa == 0)
+                {
+                    continue;
+                }
+
+                if (image.SectionContaining(recordVa) is null)
+                {
+                    return false;
+                }
+
+                // instance_size == 0 is legitimate (interfaces, static-only types, <Module>) — only
+                // an implausibly huge value disqualifies the candidate.
+                var instanceSize = image.Read<uint>(recordVa + (ulong)instanceSizeOffset);
+                if (instanceSize > CountLimit)
+                {
+                    return false;
+                }
+
+                checkedAny = true;
+            }
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+
+        return checkedAny; // at least one real, plausible record — not every type is nullable.
     }
 
     private static ulong? FindCodeRegistration(PeImage image, MetadataFile metadata, StructReader cr, StructReader cgm, HashSet<string> imageNames)
