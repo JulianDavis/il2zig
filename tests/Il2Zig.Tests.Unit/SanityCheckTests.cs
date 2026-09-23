@@ -31,18 +31,24 @@ public class SanityCheckTests
     private const int ImagesIndex = 20;
     private const int AssembliesIndex = 21;
 
-    private const int TypeDefinitionSize = 82;
-    private const int MethodDefinitionSize = 32;
+    // ADR-0008: struct sizes are per-file, not fixed. BuildDoc11Example() below declares 2
+    // typeDefinitions, 0 genericContainers, 1 parameter and ~5 distinct type references — every one
+    // of those counts is <= 255, so every compact index kind (TypeIndex, TypeDefinitionIndex,
+    // GenericContainerIndex, ParameterIndex) resolves to width 1 for THIS fixture specifically
+    // (hand-derived here, independently of MetadataWriter/StructReader, the same way every other
+    // constant in this file already is).
+    private const int TypeDefinitionSize = 72; // 8 (name+ns) + 3×TypeIndex(1) + GenericContainerIndex(1) + 4 (flags) + 32 (starts) + 16 (counts) + 8 (bitfield+token)
+    private const int MethodDefinitionSize = 24; // 4 (name) + TypeDefinitionIndex(1) + TypeIndex(1) + 4 (returnParamToken) + ParameterIndex(1) + GenericContainerIndex(1) + 4 (token) + 8 (flags/iflags/slot/paramCount)
 
-    // Offsets within one 82-byte Il2CppTypeDefinition record.
+    // Offsets within one 72-byte Il2CppTypeDefinition record (this fixture's widths).
     private const int TypeDef_NameIndex = 0x00;
     private const int TypeDef_ByvalTypeIndex = 0x08;
-    private const int TypeDef_MethodCount = 0x3A;
-    private const int TypeDef_FieldCount = 0x3E;
-    private const int TypeDef_Token = 0x4E;
+    private const int TypeDef_MethodCount = 0x30; // 8 (name+ns) + 3×TypeIndex(1) + GenericContainerIndex(1) + 4 (flags) + 32 (starts) = 48
+    private const int TypeDef_FieldCount = TypeDef_MethodCount + 2 + 2; // method_count, property_count, field_count — each u16
+    private const int TypeDef_Token = TypeDefinitionSize - 4;
 
-    // Offsets within one 32-byte Il2CppMethodDefinition record.
-    private const int Method_ParameterCount = 0x1E;
+    // Offsets within one 24-byte Il2CppMethodDefinition record (this fixture's widths).
+    private const int Method_ParameterCount = MethodDefinitionSize - 2;
 
     private static Fixture BuildDoc11Example() => new FixtureBuilder(schema: "v39")
         .Image("Assembly-CSharp.dll", img => img
@@ -250,8 +256,9 @@ public class SanityCheckTests
     {
         var (bytes, schemas) = ValidFixture();
         var (imagesOffset, _, _) = ReadSection(bytes, ImagesIndex);
-        // typeCount lives at +0x0A in the corrected v39 layout (schemas/v39.toml).
-        var countOffset = imagesOffset + 0x0A;
+        // typeCount lives right after nameIndex(4)+assemblyIndex(4)+typeStart(TypeDefinitionIndex
+        // width, 1 byte for this fixture — ADR-0008) = offset 9.
+        var countOffset = imagesOffset + 9;
         var original = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(countOffset, 4));
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(countOffset, 4), original + 1);
 
@@ -278,7 +285,22 @@ public class SanityCheckTests
     [Fact]
     public void Trips_IL2017_TypeIndexNeitherSentinelNorNonNegative()
     {
-        var (bytes, schemas) = ValidFixture();
+        // ADR-0008: TypeIndex is read UNSIGNED with an all-ones sentinel (-1) — at ValidFixture()'s
+        // usual 1-byte TypeIndex width, every possible byte value decodes to either -1 or a
+        // non-negative int, so "neither sentinel nor non-negative" is unreachable by corrupting
+        // bytes alone. Force TypeIndex to width 4 for this test specifically (a plain corrupted
+        // i32, like the old fixed-width behaviour) so the "< -1" case is reachable again.
+        var fx = new FixtureBuilder(schema: "v39").WithTypeIndexWidthOverride(4)
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "PlayerController", t => t
+                    .Extends("UnityEngine", "MonoBehaviour")
+                    .Field("health", Prim.Single, offset: 0x18)
+                    .Field("target", Ref("UnityEngine", "Transform"), offset: 0x20)
+                    .Method("TakeDamage", Prim.Void, rva: 0x1000, p => p.Param("amount", Prim.Single))
+                    .StaticMethod("get_Local", Ref("Game", "PlayerController"), rva: 0x1100)))
+            .Build();
+        var bytes = fx.GlobalMetadataBytes.ToArray();
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
         var (typeDefOffset, _, _) = ReadSection(bytes, TypeDefinitionsIndex);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(typeDefOffset + TypeDef_ByvalTypeIndex, 4), -42);
 

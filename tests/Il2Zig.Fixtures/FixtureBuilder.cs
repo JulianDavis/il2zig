@@ -11,6 +11,8 @@ public sealed class FixtureBuilder
     private readonly List<ImageSpec> _images = [];
     private readonly FieldOffsetMode _fieldOffsetMode;
     private readonly bool _exportRegistrationSymbols;
+    private int _genericContainerCount;
+    private int? _typeIndexWidthOverride;
 
     /// <param name="schema">
     /// Must be <c>"v39"</c> — the only version this task (T-1) targets (M0 is a narrow vertical
@@ -55,6 +57,35 @@ public sealed class FixtureBuilder
     }
 
     /// <summary>
+    /// ADR-0008 test lever: sets the <c>genericContainers</c> header section's element count. This
+    /// DSL never models real generic containers, so it defaults to 0 (<c>GenericContainerIndex</c>
+    /// width 1, since <c>GetIndexSize(0) == 1</c>) — set this to drive a fixture's
+    /// <c>GenericContainerIndex</c> width to a specific boundary (255/256/65535/65536) for
+    /// ADR-0008's compact-index width tests. No real record content is written for this table
+    /// (nothing in the M1 pipeline binds it); only the header's own count changes.
+    /// </summary>
+    public FixtureBuilder WithGenericContainerCount(int count)
+    {
+        _genericContainerCount = count;
+        return this;
+    }
+
+    /// <summary>
+    /// ADR-0008 test lever: forces the metadata side's resolved <c>TypeIndex</c> width to
+    /// <paramref name="width"/> regardless of what the type-reference registry's own count would
+    /// otherwise imply — used only to build a fixture where the metadata's own
+    /// <c>infer_from</c>-solved width deliberately disagrees with
+    /// <c>GetIndexSize(Il2CppMetadataRegistration.typesCount)</c> on the binary side (T-2's PE
+    /// writer always plants the registry's real count there, unaffected by this override), i.e. a
+    /// fixture that exercises ADR-0008's stage-3 <c>IL2151</c> check.
+    /// </summary>
+    public FixtureBuilder WithTypeIndexWidthOverride(int width)
+    {
+        _typeIndexWidthOverride = width;
+        return this;
+    }
+
+    /// <summary>
     /// Resolves every <see cref="TypeRef"/> reachable from the declared images, lays out and
     /// writes <c>global-metadata.dat</c>, and verifies the result before returning it.
     /// </summary>
@@ -66,7 +97,8 @@ public sealed class FixtureBuilder
     /// </exception>
     public Fixture Build()
     {
-        var fixture = FixtureResolver.Resolve("v39", _images, _fieldOffsetMode, _exportRegistrationSymbols);
+        var fixture = FixtureResolver.Resolve(
+            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, _genericContainerCount, _typeIndexWidthOverride);
         var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
         if (diagnostics.HasErrors)
         {

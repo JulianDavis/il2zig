@@ -53,7 +53,11 @@ public static class DiagnosticCodes
     public const string UnknownFieldType = "IL2009";
 
     /// <summary>Doc 04 §6 / §3 step 6 — "the single highest-value check in the entire reader":
-    /// <c>size % structSize == 0</c> for a fixed-stride table.</summary>
+    /// <c>size % structSize == 0</c> for a fixed-stride table. ADR-0008 reuses this same code for
+    /// a <c>[compact_indices]</c> <c>infer_from</c> entry that could not be solved to a width of 1,
+    /// 2 or 4 byte(s) from any struct in its list (<see cref="CompactIndexResolver.Resolve"/>) — the
+    /// same class of failure (a stride that doesn't decompose the way the schema expects), just
+    /// caught before any struct binds rather than after.</summary>
     public const string TableSizeNotMultipleOfStructSize = "IL2010";
 
     /// <summary>

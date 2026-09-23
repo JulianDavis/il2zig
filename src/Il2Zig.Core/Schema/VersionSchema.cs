@@ -14,12 +14,14 @@ public sealed class VersionSchema
         SchemaMeta meta,
         FeatureSet features,
         HeaderSchema header,
-        ImmutableDictionary<string, StructDef> structs)
+        ImmutableDictionary<string, StructDef> structs,
+        ImmutableDictionary<SemanticKind, CompactIndexSpec>? compactIndices = null)
     {
         Meta = meta;
         Features = features;
         Header = header;
         Structs = structs;
+        CompactIndices = compactIndices ?? ImmutableDictionary<SemanticKind, CompactIndexSpec>.Empty;
     }
 
     public SchemaMeta Meta { get; }
@@ -30,6 +32,14 @@ public sealed class VersionSchema
 
     /// <summary>Every <c>[struct.*]</c> block, keyed by struct name (e.g. <c>"Il2CppTypeDefinition"</c>).</summary>
     public ImmutableDictionary<string, StructDef> Structs { get; }
+
+    /// <summary>
+    /// The <c>[compact_indices]</c> table (ADR-0008): which semantic index kinds are sized per file
+    /// rather than fixed at <c>i32</c>, and how. Empty for a schema that doesn't declare the table
+    /// (every schema before v38) — such a schema behaves exactly as before ADR-0008, because
+    /// nothing in the reader consults this dictionary unless a semantic kind is a key in it.
+    /// </summary>
+    public ImmutableDictionary<SemanticKind, CompactIndexSpec> CompactIndices { get; }
 
     /// <summary>
     /// Looks up a struct definition, throwing a clear message rather than a bare

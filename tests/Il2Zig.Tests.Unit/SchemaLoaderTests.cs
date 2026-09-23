@@ -93,13 +93,29 @@ public class SchemaLoaderTests
         Assert.Equal(HeaderEntryShape.OffsetSizeCount, schema.Header.Entry);
         Assert.Equal(31, schema.Header.Fields.Length);
 
-        // The ADR-0007 oracle's confirmed struct sizes (docs/appendix/metadata-version-matrix.md §v39).
-        Assert.Equal(82, StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition")).Size);
-        Assert.Equal(32, StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition")).Size);
-        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition")).Size);
-        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition")).Size);
-        Assert.Equal(36, StructReader.Bind(schema.GetStruct("Il2CppImageDefinition")).Size);
-        Assert.Equal(68, StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition")).Size);
+        // ADR-0008: struct sizes now depend on the per-file resolved compact-index widths, not a
+        // fixed schema-declared width. Bind at Ethyrial's real, measured widths (TypeIndex=4,
+        // TypeDefinitionIndex=2, GenericContainerIndex=2, ParameterIndex=4 — docs/verified-games.md)
+        // and confirm the same struct sizes the ADR-0007 size/count oracle measured against the
+        // real file (docs/appendix/metadata-version-matrix.md §v39).
+        var ethyrialWidths = new Dictionary<SemanticKind, FieldKind>
+        {
+            [SemanticKind.TypeIndex] = FieldKind.U32,
+            [SemanticKind.TypeDefinitionIndex] = FieldKind.U16,
+            [SemanticKind.GenericContainerIndex] = FieldKind.U16,
+            [SemanticKind.ParameterIndex] = FieldKind.U32,
+        };
+
+        Assert.Equal(82, StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition"), ethyrialWidths).Size);
+        Assert.Equal(32, StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition"), ethyrialWidths).Size);
+        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition"), ethyrialWidths).Size);
+        Assert.Equal(12, StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition"), ethyrialWidths).Size);
+        Assert.Equal(36, StructReader.Bind(schema.GetStruct("Il2CppImageDefinition"), ethyrialWidths).Size);
+        Assert.Equal(68, StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition"), ethyrialWidths).Size);
+
+        // The two new ADR-0008 structs [compact_indices].TypeIndex.infer_from needs.
+        Assert.Equal(8, StructReader.Bind(schema.GetStruct("Il2CppInterfaceOffsetPair"), ethyrialWidths).Size);
+        Assert.Equal(8, StructReader.Bind(schema.GetStruct("Il2CppFieldRef"), ethyrialWidths).Size);
     }
 
     [Theory]

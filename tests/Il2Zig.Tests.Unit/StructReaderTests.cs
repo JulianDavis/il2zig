@@ -108,8 +108,8 @@ public class StructReaderTests
         {
             var rec = buffer.AsSpan(i * reader.Size, reader.Size);
             warmupSink += reader.ReadSigned(rec, iName);
-            warmupSink += (long)reader.ReadUnsigned(rec, iDeclaringType);
-            warmupSink += reader.ReadSigned(rec, iReturnType);
+            warmupSink += reader.ReadIndex(rec, iDeclaringType); // ADR-0008: compact TypeDefinitionIndex.
+            warmupSink += reader.ReadIndex(rec, iReturnType); // ADR-0008: compact TypeIndex.
             warmupSink += (long)reader.ReadUnsigned(rec, iToken);
             warmupSink += (long)reader.ReadUnsigned(rec, iParamCount);
         }
@@ -127,8 +127,8 @@ public class StructReaderTests
             {
                 var rec = buffer.AsSpan(i * reader.Size, reader.Size);
                 sink += reader.ReadSigned(rec, iName);
-                sink += (long)reader.ReadUnsigned(rec, iDeclaringType);
-                sink += reader.ReadSigned(rec, iReturnType);
+                sink += reader.ReadIndex(rec, iDeclaringType);
+                sink += reader.ReadIndex(rec, iReturnType);
                 sink += (long)reader.ReadUnsigned(rec, iToken);
                 sink += (long)reader.ReadUnsigned(rec, iParamCount);
             }

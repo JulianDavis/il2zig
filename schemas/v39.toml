@@ -1,22 +1,30 @@
 # schemas/v39.toml — the only schema M1 supports (doc 12 roadmap retarget: M0-M4 read v39, not
 # v31, because the first real target — Ethyrial: Echoes of Yore — is v39; see docs/verified-games.md).
 #
-# Derivation: primarily the vendor header (see [meta] source_note below), cross-checked field by
-# field against Ethyrial's real global-metadata.dat using the doc 04 §3/ADR-0007 oracle — for a
-# fixed-stride table, size / count from the file's own header gives the struct's true byte size
-# exactly, straight from the file, independent of any assumption about field widths. Every struct
-# size below was confirmed this way. Where the two sources disagreed (see docs/appendix/
-# metadata-version-matrix.md §v39 for the full account), the real file wins: the vendor header
-# describes indices in their *deserialized* (in-memory) form and says explicitly that the
-# *serialized* (on-disk) width of an index "may be one, two, or four bytes... we use the smallest
-# possible representation... to minimize the size of the serialized metadata" — i.e. narrower
-# on-disk widths than the header's C struct are expected behaviour, not a bug in this schema.
+# Derivation (ADR-0008 supersedes the field-list half of this note): every field's on-disk shape —
+# which struct has which fields, in which order, and which of them are semantic index types — is
+# transcribed directly from Unity 6000.3.11f1's own serializer/deserializer,
+# Editor/Data/il2cpp/libil2cpp/vm/MetadataDeserialization.cpp (one Deserialize* function per struct,
+# reading every field in declared order) and MetadataDeserialization.h (ReadIndex<T>, GetIndexSize).
+# That file is authoritative for layout, ahead of both GlobalMetadataFileInternals.h (which
+# describes the in-memory, not on-disk, structs) and measurement against a real file (which can only
+# confirm the widths one game happens to use). Real-file measurement against Ethyrial's
+# global-metadata.dat is kept as the cross-check it should have been: every struct size below is
+# still confirmed by the ADR-0007 size/count oracle, and it agrees with MetadataDeserialization.cpp
+# in every case checked.
+#
+# The four semantic index kinds MetadataDeserialization.cpp reads with ReadIndex<T> (not the fixed
+# Read<T>) are declared "compact" in [compact_indices] below (ADR-0008): their on-disk width is
+# resolved per file from GetIndexSize(...) of the named count, not fixed at i32. Every field of that
+# semantic type across every struct in this schema loses its old ":<width>" override — the override
+# was M1's per-Ethyrial-measurement pin, superseded now that the schema states the *rule* Unity uses
+# to pick the width, not one game's answer to it.
 
 [meta]
 version      = "39"
 unity        = ["6000.3.11f1"]
 derived_from = "unity-header"
-source_note  = "Unity 6000.3.11f1 Editor/Data/il2cpp/libil2cpp/vm/GlobalMetadataFileInternals.h (struct field sets, header section list and order), cross-checked field-by-field against Ethyrial: Echoes of Yore's real global-metadata.dat (docs/verified-games.md) using the ADR-0007 size/count oracle"
+source_note  = "Unity 6000.3.11f1 Editor/Data/il2cpp/libil2cpp/vm/MetadataDeserialization.cpp+.h (authoritative field lists/order/compactness, ADR-0008) and GlobalMetadataFileInternals.h (header section list and order), cross-checked field-by-field against Ethyrial: Echoes of Yore's real global-metadata.dat (docs/verified-games.md) using the ADR-0007 size/count oracle"
 verified_by  = ["fixture:v39-doc11-example (Il2Zig.Tests.Unit.MetadataReaderTests, patched for a fixture-forge Image/Assembly gap — see the note below and schemas/v39.toml's own [struct.Il2CppImageDefinition] remarks)", "game:ethyrial-echoes-of-yore (Il2Zig.Tests.Unit.RealGameTests — full read, zero errors, every table count matches docs/verified-games.md exactly)"]
 
 # Feature predicates — the ONLY thing downstream code may branch on (ADR-0002).
@@ -58,17 +66,36 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------------------------
+# ADR-0008: which semantic index kinds are sized per file rather than fixed at i32, and how.
+# Mirrors GlobalMetadata.cpp's s_SerializedIndexSizes exactly (the only four kinds it sizes):
+#   - TypeDefinitionIndex/GenericContainerIndex/ParameterIndex: GetIndexSize() of a header
+#     section's own element count — a number the metadata file states directly.
+#   - TypeIndex: sized from Il2CppMetadataRegistration.typesCount, which lives in the *binary*, not
+#     the metadata. The metadata reader alone (stage 2) doesn't have that count, so it infers the
+#     same width by solving Il2CppInterfaceOffsetPair's (or, if that table is empty,
+#     Il2CppFieldRef's) known stride for the one width that makes the struct fit. Stage 3
+#     (Il2Zig.Core.Resolve.ImageResolver) confirms this against the real typesCount once the
+#     registration structs are found — a check, not a re-read.
+# ---------------------------------------------------------------------------------------------
+[compact_indices]
+TypeDefinitionIndex   = { count = "typeDefinitions" }
+GenericContainerIndex = { count = "genericContainers" }
+ParameterIndex        = { count = "parameters" }
+TypeIndex              = { infer_from = ["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"] }
+
+# ---------------------------------------------------------------------------------------------
 # Structures. Field order is layout order (doc 04 §2.2); the reader computes each field's byte
 # offset by summing the widths of the fields before it — there is no padding between fields, and
 # several v39 structs are not uniformly 4-byte aligned (Il2CppTypeDefinition and
 # Il2CppMethodDefinition both carry fields at 2-mod-4 byte offsets; see docs/appendix/
 # metadata-version-matrix.md §v39).
 #
-# The ":<width>" suffix on a semantic type (e.g. "GenericContainerIndex:i16") is this schema's one
-# extension over doc 04 §2.3's literal type table — see the remarks on
-# Il2Zig.Core.Schema.FieldTypeVocabulary for why it exists: v39 serializes some index fields
-# narrower than their doc-04-documented i32 default, exactly as the vendor header's own comment
-# says is expected ("the smallest possible representation of an index").
+# Field types are the bare semantic alias (e.g. "TypeDefinitionIndex", not
+# "TypeDefinitionIndex:u16") for every field [compact_indices] above names — ADR-0008 replaced the
+# old per-field ":<width>" override with a per-file resolved width, so a field's *declared* type
+# no longer says how wide it is on disk; only [compact_indices] + the file's own counts do. The
+# ":<width>" suffix stays in Il2Zig.Core.Schema.FieldTypeVocabulary's vocabulary for a field that
+# is genuinely fixed-narrow regardless of file (none is known in this schema today).
 # ---------------------------------------------------------------------------------------------
 
 # 82 bytes — confirmed exactly by 1,721,918 / 20,999 (typeDefinitions.size / .count) on the real
@@ -81,7 +108,7 @@ fields = [
   { name = "byvalTypeIndex",         type = "TypeIndex" },
   { name = "declaringTypeIndex",     type = "TypeIndex" },
   { name = "parentIndex",            type = "TypeIndex" },
-  { name = "genericContainerIndex",  type = "GenericContainerIndex:i16" },
+  { name = "genericContainerIndex",  type = "GenericContainerIndex" },
   { name = "flags",                  type = "u32" },
   { name = "fieldStart",             type = "FieldIndex" },
   { name = "methodStart",            type = "MethodIndex" },
@@ -109,11 +136,11 @@ fields = [
 [struct.Il2CppMethodDefinition]
 fields = [
   { name = "nameIndex",             type = "StringIndex" },
-  { name = "declaringType",         type = "TypeDefinitionIndex:u16" },
+  { name = "declaringType",         type = "TypeDefinitionIndex" },
   { name = "returnType",            type = "TypeIndex" },
   { name = "returnParameterToken",  type = "Token" },
   { name = "parameterStart",        type = "ParameterIndex" },
-  { name = "genericContainerIndex", type = "GenericContainerIndex:i16" },
+  { name = "genericContainerIndex", type = "GenericContainerIndex" },
   { name = "token",                 type = "Token" },
   { name = "flags",                 type = "u16" },
   { name = "iflags",                type = "u16" },
@@ -150,15 +177,20 @@ fields = [
 # docs/appendix/metadata-version-matrix.md §v39 for that correction, kept in the record on purpose):
 #   - typeStart/typeCount move to right after assemblyIndex (as the vendor header's field ORDER
 #     says, unlike this schema's other structs where field order stayed put and only widths
-#     shrank). typeStart is i16; typeCount is a full u32 whose top 16 bits happen to be 0 for
-#     every one of the 162 images in this file (no image owns >65,535 types), so u16 vs u32 is not
-#     distinguishable from this file alone — u32 is kept because that's what the vendor header
-#     declares and nothing here contradicts it. Confirmed by an EXACT 0-based partition across all
-#     162 images summing to typeDefinitions.count (20,999), zero gaps or overlaps.
-#   - exportedTypeStart is narrowed to i16 (sentinel -1 when a image exports nothing, matching
-#     every other *Start field's convention in this schema) and exportedTypeCount stays a full
-#     u32. Confirmed by an exact running-sum match against every image's exportedTypeCount, and by
-#     Σ exportedTypeCount == exportedTypeDefinitions.count (3,169) exactly.
+#     shrank). ADR-0008 closes the open "typeStart i16 or u16" question definitively:
+#     MetadataDeserialization.cpp's DeserializeImageDefinition reads it with
+#     ReadIndex<TypeDefinitionIndex>(sizes.typeDefinitionIndex) — a compact TypeDefinitionIndex,
+#     read UNSIGNED, with all-ones (0xFFFF at Ethyrial's 2-byte width) decoding to -1, not a fixed
+#     signed i16. typeCount is a full u32 whose top 16 bits happen to be 0 for every one of the 162
+#     images in this file (no image owns >65,535 types), so u16 vs u32 is not distinguishable from
+#     this file alone — u32 is kept because that's what MetadataDeserialization.cpp declares.
+#     Confirmed by an EXACT 0-based partition across all 162 images summing to typeDefinitions.count
+#     (20,999), zero gaps or overlaps.
+#   - exportedTypeStart is the same compact TypeDefinitionIndex (same ReadIndex call in the .cpp,
+#     sentinel -1 when an image exports nothing, matching every other *Start field's convention in
+#     this schema) and exportedTypeCount stays a full u32. Confirmed by an exact running-sum match
+#     against every image's exportedTypeCount, and by Σ exportedTypeCount ==
+#     exportedTypeDefinitions.count (3,169) exactly.
 #   - customAttributeStart/customAttributeCount (both i32/u32, vendor-header widths, unnarrowed)
 #     sit last, exactly where the vendor header puts them. Positionally very likely (an exact,
 #     gap-free 0-based partition across all 162 images, the same structural signature that
@@ -170,9 +202,9 @@ fields = [
 fields = [
   { name = "nameIndex",              type = "StringIndex" },
   { name = "assemblyIndex",          type = "AssemblyIndex" },
-  { name = "typeStart",              type = "TypeDefinitionIndex:i16" },
+  { name = "typeStart",              type = "TypeDefinitionIndex" },
   { name = "typeCount",              type = "u32" },
-  { name = "exportedTypeStart",      type = "TypeDefinitionIndex:i16" },
+  { name = "exportedTypeStart",      type = "TypeDefinitionIndex" },
   { name = "exportedTypeCount",      type = "u32" },
   { name = "entryPointIndex",        type = "MethodIndex" },
   { name = "token",                  type = "Token" },
@@ -206,6 +238,28 @@ fields = [
   { name = "aname.build",              type = "i32" },
   { name = "aname.revision",           type = "i32" },
   { name = "aname.publicKeyToken",     type = "u64" },
+]
+
+# 8 bytes (TypeIndex + i32) — ADR-0008 needs this struct immediately, because
+# [compact_indices].TypeIndex.infer_from depends on it: interfaceOffsets.size / .count gives this
+# struct's true per-file stride, and TypeIndex's width is solved as stride - 4 (the fixed "offset"
+# field). Field list and order from MetadataDeserialization.cpp's DeserializeInterfaceOffsetPair
+# (interfaceTypeIndex, offset) — not yet cross-checked against Ethyrial's real interfaceOffsets
+# table beyond the width this infers (4 bytes, confirmed independently by the real-game test).
+[struct.Il2CppInterfaceOffsetPair]
+fields = [
+  { name = "interfaceTypeIndex", type = "TypeIndex" },
+  { name = "offset",             type = "i32" },
+]
+
+# 8 bytes (TypeIndex + FieldIndex) — the fallback infer_from struct for TypeIndex's width, used only
+# if interfaceOffsets is empty (not the case for Ethyrial). Field list and order from
+# MetadataDeserialization.cpp's DeserializeFieldRef (typeIndex, fieldIndex). Not otherwise read by
+# this milestone's pipeline.
+[struct.Il2CppFieldRef]
+fields = [
+  { name = "typeIndex",  type = "TypeIndex" },
+  { name = "fieldIndex", type = "FieldIndex" },
 ]
 
 # ---------------------------------------------------------------------------------------------

@@ -68,13 +68,23 @@ public static class MetadataReader
         SanityChecks.CheckSectionsDoNotOverlap(bag, entries);
         var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
 
+        // ADR-0008: resolve every [compact_indices] semantic kind's per-file width from the header
+        // alone, before any struct is bound. A schema without a [compact_indices] table (everything
+        // before v38) resolves to an empty dictionary, and StructReader.Bind below is then a no-op
+        // override — every field binds at its schema-declared default, exactly as before ADR-0008.
+        var compactWidths = CompactIndexResolver.Resolve(bag, schema, byName);
+        if (compactWidths is null)
+        {
+            return Result.Failure<MetadataFile>(bag);
+        }
+
         // Step 5: bind.
-        var typeDefReader = StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition"));
-        var methodReader = StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition"));
-        var fieldReader = StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition"));
-        var paramReader = StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition"));
-        var imageReader = StructReader.Bind(schema.GetStruct("Il2CppImageDefinition"));
-        var assemblyReader = StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition"));
+        var typeDefReader = StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition"), compactWidths);
+        var methodReader = StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition"), compactWidths);
+        var fieldReader = StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition"), compactWidths);
+        var paramReader = StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition"), compactWidths);
+        var imageReader = StructReader.Bind(schema.GetStruct("Il2CppImageDefinition"), compactWidths);
+        var assemblyReader = StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition"), compactWidths);
 
         // Step 6: read tables (IL2010/IL2011 per table).
         var typeDefCount = SanityChecks.CheckTableStride(bag, byName["typeDefinitions"], typeDefReader.Size, schema.Header.Entry);
@@ -119,7 +129,7 @@ public static class MetadataReader
 
         var file = new MetadataFile(
             new MetadataVersion(versionNumber, null), schema, stringBlob,
-            typeDefs, methods, fields, parameters, images, assemblies);
+            typeDefs, methods, fields, parameters, images, assemblies, compactWidths);
         return Result.Success(file, bag);
     }
 
@@ -243,10 +253,10 @@ public static class MetadataReader
             result.Add(new Il2CppTypeDefinition(
                 NameIndex: (int)reader.ReadSigned(rec, iName),
                 NamespaceIndex: (int)reader.ReadSigned(rec, iNs),
-                ByvalTypeIndex: (int)reader.ReadSigned(rec, iByval),
-                DeclaringTypeIndex: (int)reader.ReadSigned(rec, iDeclaring),
-                ParentIndex: (int)reader.ReadSigned(rec, iParent),
-                GenericContainerIndex: (int)reader.ReadSigned(rec, iGeneric),
+                ByvalTypeIndex: reader.ReadIndex(rec, iByval),
+                DeclaringTypeIndex: reader.ReadIndex(rec, iDeclaring),
+                ParentIndex: reader.ReadIndex(rec, iParent),
+                GenericContainerIndex: reader.ReadIndex(rec, iGeneric),
                 Flags: (uint)reader.ReadUnsigned(rec, iFlags),
                 FieldStart: (int)reader.ReadSigned(rec, iFieldStart),
                 MethodStart: (int)reader.ReadSigned(rec, iMethodStart),
@@ -287,11 +297,11 @@ public static class MetadataReader
             var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
             result.Add(new Il2CppMethodDefinition(
                 NameIndex: (int)reader.ReadSigned(rec, iName),
-                DeclaringType: (int)reader.ReadUnsigned(rec, iDeclType),
-                ReturnType: (int)reader.ReadSigned(rec, iReturnType),
+                DeclaringType: reader.ReadIndex(rec, iDeclType),
+                ReturnType: reader.ReadIndex(rec, iReturnType),
                 ReturnParameterToken: (uint)reader.ReadUnsigned(rec, iReturnParamToken),
-                ParameterStart: (int)reader.ReadSigned(rec, iParamStart),
-                GenericContainerIndex: (int)reader.ReadSigned(rec, iGeneric),
+                ParameterStart: reader.ReadIndex(rec, iParamStart),
+                GenericContainerIndex: reader.ReadIndex(rec, iGeneric),
                 Token: (uint)reader.ReadUnsigned(rec, iToken),
                 Flags: (int)reader.ReadUnsigned(rec, iFlags),
                 Iflags: (int)reader.ReadUnsigned(rec, iIflags),
@@ -312,7 +322,7 @@ public static class MetadataReader
         {
             var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
             result.Add(new Il2CppFieldDefinition(
-                (int)reader.ReadSigned(rec, iName), (int)reader.ReadSigned(rec, iType), (uint)reader.ReadUnsigned(rec, iToken)));
+                (int)reader.ReadSigned(rec, iName), reader.ReadIndex(rec, iType), (uint)reader.ReadUnsigned(rec, iToken)));
         }
 
         return result.MoveToImmutable();
@@ -328,7 +338,7 @@ public static class MetadataReader
         {
             var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
             result.Add(new Il2CppParameterDefinition(
-                (int)reader.ReadSigned(rec, iName), (uint)reader.ReadUnsigned(rec, iToken), (int)reader.ReadSigned(rec, iType)));
+                (int)reader.ReadSigned(rec, iName), (uint)reader.ReadUnsigned(rec, iToken), reader.ReadIndex(rec, iType)));
         }
 
         return result.MoveToImmutable();
@@ -351,9 +361,9 @@ public static class MetadataReader
             result.Add(new Il2CppImageDefinition(
                 NameIndex: (int)reader.ReadSigned(rec, iName),
                 AssemblyIndex: (int)reader.ReadSigned(rec, iAsm),
-                TypeStart: (int)reader.ReadSigned(rec, iTypeStart),
+                TypeStart: reader.ReadIndex(rec, iTypeStart),
                 TypeCount: (uint)reader.ReadUnsigned(rec, iTypeCount),
-                ExportedTypeStart: (int)reader.ReadSigned(rec, iExpStart),
+                ExportedTypeStart: reader.ReadIndex(rec, iExpStart),
                 ExportedTypeCount: (uint)reader.ReadUnsigned(rec, iExpCount),
                 EntryPointIndex: (int)reader.ReadSigned(rec, iEntry),
                 Token: (uint)reader.ReadUnsigned(rec, iToken),

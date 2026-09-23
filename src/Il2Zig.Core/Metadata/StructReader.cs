@@ -50,22 +50,51 @@ public sealed class StructReader
     /// (doc 04 §2.1): <see cref="StructLayout.Packed"/> sums widths with no padding (every
     /// metadata-side struct); <see cref="StructLayout.Native"/> computes MSVC x64 natural
     /// alignment (the binary-side structs, doc 04 §4).</summary>
-    public static StructReader Bind(StructDef def) => def.Layout switch
+    /// <remarks>
+    /// Equivalent to <c>Bind(def, null)</c> — no <c>[compact_indices]</c> (ADR-0008) widths are
+    /// applied, so every semantic field binds at its schema-declared (or vocabulary-default)
+    /// width. This is what a schema without a <c>[compact_indices]</c> table gets, and it is also
+    /// what the compiled widths of a <see cref="StructLayout.Native"/> struct always get — see the
+    /// two-argument overload's remarks for why native structs never take a per-file override.
+    /// </remarks>
+    public static StructReader Bind(StructDef def) => Bind(def, null);
+
+    /// <summary>
+    /// Same as <see cref="Bind(StructDef)"/>, but for <see cref="StructLayout.Packed"/> structs,
+    /// every field whose <see cref="FieldDef.Semantic"/> is a key of
+    /// <paramref name="compactIndexWidths"/> (ADR-0008's per-file resolved compact-index widths,
+    /// see <see cref="CompactIndexResolver"/>) binds at that resolved width instead of its
+    /// schema-declared default. <paramref name="compactIndexWidths"/> is ignored entirely for
+    /// <see cref="StructLayout.Native"/> structs: those are real C structs MSVC compiled into the
+    /// binary (doc 04 §4), where every index is a plain, never-narrowed <c>i32</c>/<c>size_t</c> —
+    /// ADR-0008's per-file narrowing is a property of Unity's *metadata serializer*, not of the
+    /// binary's ABI, so a native struct's fields (e.g.
+    /// <c>Il2CppMetadataRegistration.typeDefinitionsSizesCount</c>, which is a
+    /// <c>TypeDefinitionIndex</c>-semantic field purely for bounds-check purposes) must never be
+    /// reinterpreted at a narrower width just because that semantic kind happens to be compact on
+    /// the metadata side.
+    /// </summary>
+    public static StructReader Bind(StructDef def, IReadOnlyDictionary<SemanticKind, FieldKind>? compactIndexWidths) => def.Layout switch
     {
-        StructLayout.Packed => BindPacked(def),
+        StructLayout.Packed => BindPacked(def, compactIndexWidths),
         StructLayout.Native => BindNative(def),
         _ => throw new ArgumentOutOfRangeException(nameof(def), def.Layout, $"struct '{def.Name}' has an unrecognised layout."),
     };
 
-    private static StructReader BindPacked(StructDef def)
+    private static StructReader BindPacked(StructDef def, IReadOnlyDictionary<SemanticKind, FieldKind>? compactIndexWidths)
     {
         var fields = new FieldPlan[def.Fields.Length];
         var offset = 0;
         for (var i = 0; i < def.Fields.Length; i++)
         {
             var f = def.Fields[i];
-            fields[i] = new FieldPlan(f.Name, f.Kind, f.Semantic, offset);
-            offset += f.Kind.Width();
+            var kind = f.Semantic != SemanticKind.None
+                && compactIndexWidths is not null
+                && compactIndexWidths.TryGetValue(f.Semantic, out var resolved)
+                ? resolved
+                : f.Kind;
+            fields[i] = new FieldPlan(f.Name, kind, f.Semantic, offset);
+            offset += kind.Width();
         }
 
         return new StructReader(def.Name, fields, offset);
@@ -145,6 +174,34 @@ public sealed class StructReader
             FieldKind.U32 => BinaryPrimitives.ReadUInt32LittleEndian(at),
             FieldKind.U64 or FieldKind.Ptr => BinaryPrimitives.ReadUInt64LittleEndian(at),
             _ => throw new InvalidOperationException($"field '{plan.Name}' is {plan.Kind}, not an unsigned integer kind."),
+        };
+    }
+
+    /// <summary>
+    /// Reads a semantic index field (<c>StringIndex</c>, <c>TypeIndex</c>, ...) the way Unity's own
+    /// <c>ReadIndex&lt;T&gt;</c> does (<c>MetadataDeserialization.h</c>, ADR-0008): the raw bytes are
+    /// read <b>unsigned</b> at the field's bound width, and the all-ones value for that width
+    /// (<c>0xFF</c>, <c>0xFFFF</c>, <c>0xFFFFFFFF</c>) decodes to <c>-1</c> ("no value"); every
+    /// other value widens to <see cref="int"/> unchanged. For a field whose semantic kind is not in
+    /// a file's <c>[compact_indices]</c> table, <see cref="FieldPlan.Kind"/> is the schema's fixed
+    /// default (<c>i32</c> for every semantic alias doc 04 §2.3 defines) and this is exactly
+    /// equivalent to a plain signed 32-bit read — the only fields that ever bind at
+    /// <see cref="FieldKind.U8"/>/<see cref="FieldKind.U16"/> are ones ADR-0008 resolved a narrower
+    /// width for.
+    /// </summary>
+    public int ReadIndex(ReadOnlySpan<byte> record, int fieldIndex)
+    {
+        var plan = _fields[fieldIndex];
+        var at = record.Slice(plan.Offset, plan.Kind.Width());
+        return plan.Kind switch
+        {
+            FieldKind.U8 => at[0] == byte.MaxValue ? -1 : at[0],
+            FieldKind.U16 => BinaryPrimitives.ReadUInt16LittleEndian(at) is var u16 && u16 == ushort.MaxValue ? -1 : u16,
+            FieldKind.U32 => BinaryPrimitives.ReadUInt32LittleEndian(at) is var u32 && u32 == uint.MaxValue ? -1 : (int)u32,
+            FieldKind.I32 => BinaryPrimitives.ReadInt32LittleEndian(at), // 0xFFFFFFFF already reads as -1.
+            FieldKind.I16 => BinaryPrimitives.ReadInt16LittleEndian(at), // 0xFFFF already reads as -1.
+            FieldKind.I8 => (sbyte)at[0], // 0xFF already reads as -1.
+            _ => throw new InvalidOperationException($"field '{plan.Name}' is {plan.Kind}, not a valid index field kind."),
         };
     }
 }

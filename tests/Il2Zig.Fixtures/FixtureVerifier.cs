@@ -15,7 +15,10 @@ namespace Il2Zig.Fixtures;
 /// <see cref="Il2Zig.Fixtures.Layout.MetadataConstants"/> or any <c>Layout/*Record</c> type, and
 /// must not start to. If it did, a bug in the writer's layout constants would verify itself: the
 /// whole point of doc 11 §2's fixture forge is that a fixture is ground truth, which requires a
-/// real second opinion, not the same arithmetic read twice.
+/// real second opinion, not the same arithmetic read twice. ADR-0008's compact-index width
+/// resolution (<see cref="GetIndexSize"/> below) is re-typed here for exactly the same reason — it
+/// must not call <c>Il2Zig.Core.Metadata.CompactIndexResolver</c> or
+/// <c>Il2Zig.Fixtures.Layout.CompactIndexSizing</c>.
 /// </para>
 /// <para>
 /// <b>What this cannot check without the M1 reader:</b> global-metadata.dat's header has no
@@ -55,61 +58,27 @@ public static class FixtureVerifier
         "exportedTypeDefinitions",
     ];
 
+    private const int ParametersIndex = 10;
+    private const int GenericContainersIndex = 14;
+    private const int InterfaceOffsetsIndex = 18;
     private const int TypeDefinitionsIndex = 19;
     private const int ImagesIndex = 20;
     private const int AssembliesIndex = 21;
     private const int MethodsIndex = 5;
     private const int FieldsIndex = 11;
-    private const int ParametersIndex = 10;
     private const int StringsIndex = 2;
 
-    // Struct strides re-typed from Layout/MetadataStructs.cs's provenance comments, independently.
-    private const int TypeDefinitionSize = 82;
-    private const int MethodDefinitionSize = 32;
-    private const int FieldDefinitionSize = 12;
-    private const int ParameterDefinitionSize = 12;
-    private const int ImageDefinitionSize = 36;
+    // Fixed (non-compact) field byte-offsets within one Il2CppAssemblyDefinition record (68 bytes
+    // regardless of any compact width — nothing in this struct is compact, ADR-0008).
     private const int AssemblyDefinitionSize = 68;
-
-    // Byte offsets within one Il2CppTypeDefinition record (82 bytes).
-    private const int TypeDef_NameIndex = 0x00;
-    private const int TypeDef_NamespaceIndex = 0x04;
-    private const int TypeDef_ByvalTypeIndex = 0x08;
-    private const int TypeDef_ParentIndex = 0x10;
-    private const int TypeDef_MethodCount = 0x3A;
-    private const int TypeDef_FieldCount = 0x3E;
-    private const int TypeDef_Token = 0x4E;
-
-    // Byte offsets within one Il2CppMethodDefinition record (32 bytes).
-    private const int Method_NameIndex = 0x00;
-    private const int Method_ReturnType = 0x06;
-    private const int Method_Token = 0x14;
-    private const int Method_ParameterCount = 0x1E;
-
-    // Byte offsets within one Il2CppFieldDefinition record (12 bytes).
-    private const int Field_NameIndex = 0x00;
-    private const int Field_TypeIndex = 0x04;
-    private const int Field_Token = 0x08;
-
-    // Byte offsets within one Il2CppParameterDefinition record (12 bytes).
-    private const int Param_NameIndex = 0x00;
-    private const int Param_Token = 0x04;
-    private const int Param_TypeIndex = 0x08;
-
-    // Byte offsets within one Il2CppImageDefinition record (36 bytes).
-    //
-    // Image_TypeCount was 0x20 until M1. That was wrong, and it is worth saying why this file did
-    // not catch it: re-typing a constant independently of the writer only defends against a typo,
-    // not against the writer and the verifier inheriting the same mistaken derivation. Both read
-    // 0x1C/0x20 — a pair that really does form a gap-free chain in the real file, but which counts
-    // custom attributes, not types. Against a fixture, IL2015 then compared the forge's own
-    // typeCount against the forge's own typeDefinitions count and agreed with itself. The real
-    // file is the only thing that could have settled it, and it did.
-    private const int Image_NameIndex = 0x00;
-    private const int Image_TypeCount = 0x0A;
-
-    // Byte offsets within one Il2CppAssemblyDefinition record (68 bytes).
     private const int Assembly_Token = 0x04;
+
+    /// <summary>
+    /// ADR-0008's <c>GetIndexSize</c>, re-typed independently a THIRD time (the reader has one, the
+    /// writer has one, this is the verifier's own) — 1 byte if <paramref name="elementCount"/>
+    /// &lt;= 255, 2 if &lt;= 65535, else 4.
+    /// </summary>
+    private static int GetIndexSize(int elementCount) => elementCount <= 255 ? 1 : elementCount <= 65535 ? 2 : 4;
 
     public static DiagnosticBag Verify(ReadOnlySpan<byte> data)
     {
@@ -179,12 +148,30 @@ public static class FixtureVerifier
             }
         }
 
+        // ADR-0008: resolve every compact index kind's width, independently of both the reader and
+        // the writer, from the same header entries a real reader would use.
+        var typeDefinitionIndexWidth = GetIndexSize(sections[TypeDefinitionsIndex].Count);
+        var genericContainerIndexWidth = GetIndexSize(sections[GenericContainersIndex].Count);
+        var parameterIndexWidth = GetIndexSize(sections[ParametersIndex].Count);
+        var typeIndexWidth = InferTypeIndexWidth(bag, sections[InterfaceOffsetsIndex]);
+        if (typeIndexWidth is null)
+        {
+            // IL2010 already added by InferTypeIndexWidth — nothing further can be trusted.
+            return bag;
+        }
+
+        var typeDefinitionSize = 8 + (3 * typeIndexWidth.Value) + genericContainerIndexWidth + 4 + 32 + 16 + 8;
+        var methodDefinitionSize = 4 + typeDefinitionIndexWidth + typeIndexWidth.Value + 4 + parameterIndexWidth + genericContainerIndexWidth + 4 + 8;
+        var fieldDefinitionSize = 4 + typeIndexWidth.Value + 4;
+        var parameterDefinitionSize = 4 + 4 + typeIndexWidth.Value;
+        var imageDefinitionSize = 4 + typeDefinitionIndexWidth + 4 + typeDefinitionIndexWidth + 4 + 4 + 4 + 4 + 4 + 4;
+
         // IL2010: size % structSize == 0 for every fixed-stride table this fixture forge writes.
-        CheckStride(bag, sections, TypeDefinitionsIndex, TypeDefinitionSize);
-        CheckStride(bag, sections, MethodsIndex, MethodDefinitionSize);
-        CheckStride(bag, sections, FieldsIndex, FieldDefinitionSize);
-        CheckStride(bag, sections, ParametersIndex, ParameterDefinitionSize);
-        CheckStride(bag, sections, ImagesIndex, ImageDefinitionSize);
+        CheckStride(bag, sections, TypeDefinitionsIndex, typeDefinitionSize);
+        CheckStride(bag, sections, MethodsIndex, methodDefinitionSize);
+        CheckStride(bag, sections, FieldsIndex, fieldDefinitionSize);
+        CheckStride(bag, sections, ParametersIndex, parameterDefinitionSize);
+        CheckStride(bag, sections, ImagesIndex, imageDefinitionSize);
         CheckStride(bag, sections, AssembliesIndex, AssemblyDefinitionSize);
 
         if (bag.HasErrors)
@@ -201,12 +188,13 @@ public static class FixtureVerifier
         var (imagesOffset, imagesSize, _) = sections[ImagesIndex];
         var (assembliesOffset, assembliesSize, _) = sections[AssembliesIndex];
         var (stringsOffset, stringsSize, _) = sections[StringsIndex];
+        _ = stringsOffset;
 
-        var typeDefCount = typeDefSize / TypeDefinitionSize;
-        var methodCount = methodsSize / MethodDefinitionSize;
-        var fieldCount = fieldsSize / FieldDefinitionSize;
-        var paramCount = paramsSize / ParameterDefinitionSize;
-        var imageCount = imagesSize / ImageDefinitionSize;
+        var typeDefCount = typeDefSize / typeDefinitionSize;
+        var methodCount = methodsSize / methodDefinitionSize;
+        var fieldCount = fieldsSize / fieldDefinitionSize;
+        var paramCount = paramsSize / parameterDefinitionSize;
+        var imageCount = imagesSize / imageDefinitionSize;
         var assemblyCount = assembliesSize / AssemblyDefinitionSize;
 
         // IL2018: images.Count == assemblies.Count (v24+).
@@ -216,25 +204,33 @@ public static class FixtureVerifier
                 $"images.Count ({imageCount}) != assemblies.Count ({assemblyCount})");
         }
 
+        // Il2CppTypeDefinition field offsets (ADR-0008: byvalTypeIndex/declaringTypeIndex/
+        // parentIndex/genericContainerIndex are all compact, so their offsets depend on the
+        // resolved widths above, not fixed constants).
+        var typeDef_ByvalTypeIndex = 8;
+        var typeDef_MethodCount = 8 + (3 * typeIndexWidth.Value) + genericContainerIndexWidth + 4 + 32;
+        var typeDef_FieldCount = typeDef_MethodCount + 2 + 2;
+        var typeDef_Token = typeDefinitionSize - 4;
+
         // IL2012/IL2013: Σ typeDef.method_count == methods.Count, Σ typeDef.field_count == fields.Count.
         long methodCountSum = 0;
         long fieldCountSum = 0;
         for (var i = 0; i < typeDefCount; i++)
         {
-            var rec = data.Slice(typeDefOffset + (i * TypeDefinitionSize), TypeDefinitionSize);
-            methodCountSum += BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(TypeDef_MethodCount, 2));
-            fieldCountSum += BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(TypeDef_FieldCount, 2));
+            var rec = data.Slice(typeDefOffset + (i * typeDefinitionSize), typeDefinitionSize);
+            methodCountSum += BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(typeDef_MethodCount, 2));
+            fieldCountSum += BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(typeDef_FieldCount, 2));
 
             CheckStringIndex(bag, "IL2016", "typeDefinitions", i, "nameIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(TypeDef_NameIndex, 4)), stringsSize);
+                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(0, 4)), stringsSize);
             CheckStringIndex(bag, "IL2016", "typeDefinitions", i, "namespaceIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(TypeDef_NamespaceIndex, 4)), stringsSize);
+                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(4, 4)), stringsSize);
             CheckTypeIndex(bag, "typeDefinitions", i, "byvalTypeIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(TypeDef_ByvalTypeIndex, 4)));
+                ReadIndex(rec, typeDef_ByvalTypeIndex, typeIndexWidth.Value));
             CheckTypeIndex(bag, "typeDefinitions", i, "parentIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(TypeDef_ParentIndex, 4)));
+                ReadIndex(rec, 8 + (2 * typeIndexWidth.Value), typeIndexWidth.Value));
             CheckToken(bag, "typeDefinitions", i,
-                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(TypeDef_Token, 4)));
+                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(typeDef_Token, 4)));
         }
 
         if (methodCountSum != methodCount)
@@ -249,19 +245,24 @@ public static class FixtureVerifier
                 $"Σ typeDef.field_count ({fieldCountSum}) != fields.Count ({fieldCount})");
         }
 
+        // Il2CppMethodDefinition field offsets.
+        var method_ReturnType = 4 + typeDefinitionIndexWidth;
+        var method_Token = method_ReturnType + typeIndexWidth.Value + 4 + parameterIndexWidth + genericContainerIndexWidth;
+        var method_ParameterCount = methodDefinitionSize - 2;
+
         // IL2014: Σ method.parameterCount == parameters.Count.
         long parameterCountSum = 0;
         for (var i = 0; i < methodCount; i++)
         {
-            var rec = data.Slice(methodsOffset + (i * MethodDefinitionSize), MethodDefinitionSize);
-            parameterCountSum += BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(Method_ParameterCount, 2));
+            var rec = data.Slice(methodsOffset + (i * methodDefinitionSize), methodDefinitionSize);
+            parameterCountSum += BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(method_ParameterCount, 2));
 
             CheckStringIndex(bag, "IL2016", "methods", i, "nameIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Method_NameIndex, 4)), stringsSize);
+                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(0, 4)), stringsSize);
             CheckTypeIndex(bag, "methods", i, "returnType",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Method_ReturnType, 4)));
+                ReadIndex(rec, method_ReturnType, typeIndexWidth.Value));
             CheckToken(bag, "methods", i,
-                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(Method_Token, 4)));
+                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(method_Token, 4)));
         }
 
         if (parameterCountSum != paramCount)
@@ -270,14 +271,17 @@ public static class FixtureVerifier
                 $"Σ method.parameterCount ({parameterCountSum}) != parameters.Count ({paramCount})");
         }
 
+        // Il2CppImageDefinition field offsets: nameIndex(4), assemblyIndex(4), typeStart(W), ...
+        var image_TypeCount = 8 + typeDefinitionIndexWidth;
+
         // IL2015: Σ image.typeCount == typeDefinitions.Count.
         long typeCountSum = 0;
         for (var i = 0; i < imageCount; i++)
         {
-            var rec = data.Slice(imagesOffset + (i * ImageDefinitionSize), ImageDefinitionSize);
-            typeCountSum += BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Image_TypeCount, 4));
+            var rec = data.Slice(imagesOffset + (i * imageDefinitionSize), imageDefinitionSize);
+            typeCountSum += BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(image_TypeCount, 4));
             CheckStringIndex(bag, "IL2016", "images", i, "nameIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Image_NameIndex, 4)), stringsSize);
+                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(0, 4)), stringsSize);
         }
 
         if (typeCountSum != typeDefCount)
@@ -286,26 +290,26 @@ public static class FixtureVerifier
                 $"Σ image.typeCount ({typeCountSum}) != typeDefinitions.Count ({typeDefCount})");
         }
 
+        // Il2CppFieldDefinition: nameIndex(4), typeIndex(W), token(4).
         for (var i = 0; i < fieldCount; i++)
         {
-            var rec = data.Slice(fieldsOffset + (i * FieldDefinitionSize), FieldDefinitionSize);
+            var rec = data.Slice(fieldsOffset + (i * fieldDefinitionSize), fieldDefinitionSize);
             CheckStringIndex(bag, "IL2016", "fields", i, "nameIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Field_NameIndex, 4)), stringsSize);
-            CheckTypeIndex(bag, "fields", i, "typeIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Field_TypeIndex, 4)));
+                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(0, 4)), stringsSize);
+            CheckTypeIndex(bag, "fields", i, "typeIndex", ReadIndex(rec, 4, typeIndexWidth.Value));
             CheckToken(bag, "fields", i,
-                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(Field_Token, 4)));
+                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(4 + typeIndexWidth.Value, 4)));
         }
 
+        // Il2CppParameterDefinition: nameIndex(4), token(4), typeIndex(W).
         for (var i = 0; i < paramCount; i++)
         {
-            var rec = data.Slice(paramsOffset + (i * ParameterDefinitionSize), ParameterDefinitionSize);
+            var rec = data.Slice(paramsOffset + (i * parameterDefinitionSize), parameterDefinitionSize);
             CheckStringIndex(bag, "IL2016", "parameters", i, "nameIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Param_NameIndex, 4)), stringsSize);
-            CheckTypeIndex(bag, "parameters", i, "typeIndex",
-                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(Param_TypeIndex, 4)));
+                BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(0, 4)), stringsSize);
+            CheckTypeIndex(bag, "parameters", i, "typeIndex", ReadIndex(rec, 8, typeIndexWidth.Value));
             CheckToken(bag, "parameters", i,
-                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(Param_Token, 4)));
+                BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(4, 4)));
         }
 
         for (var i = 0; i < assemblyCount; i++)
@@ -317,6 +321,47 @@ public static class FixtureVerifier
 
         return bag;
     }
+
+    /// <summary>
+    /// ADR-0008's <c>infer_from</c>, re-typed independently: solves <c>TypeIndex</c>'s width from
+    /// <c>interfaceOffsets</c>' own stride (<c>Il2CppInterfaceOffsetPair</c> is <c>{ TypeIndex,
+    /// i32 }</c>, so width = stride - 4). Adds <c>IL2010</c> and returns <c>null</c> if the table is
+    /// empty or the solved width isn't 1, 2 or 4 — the forge always writes exactly one dummy
+    /// interfaceOffsets record (see <c>MetadataWriter.WriteInterfaceOffsets</c>), so an empty table
+    /// here means the fixture itself is broken, not a normal "try the next struct" case.
+    /// </summary>
+    private static int? InferTypeIndexWidth(DiagnosticBag bag, (int Offset, int Size, int Count) interfaceOffsets)
+    {
+        if (interfaceOffsets.Count <= 0 || interfaceOffsets.Size % interfaceOffsets.Count != 0)
+        {
+            bag.Add(Severity.Error, "IL2010",
+                "interfaceOffsets is empty or not evenly divisible; cannot infer TypeIndex's width.");
+            return null;
+        }
+
+        var stride = interfaceOffsets.Size / interfaceOffsets.Count;
+        var width = stride - 4;
+        if (width is 1 or 2 or 4)
+        {
+            return width;
+        }
+
+        bag.Add(Severity.Error, "IL2010",
+            $"interfaceOffsets stride {stride} does not imply a valid TypeIndex width (stride - 4 = {width}).");
+        return null;
+    }
+
+    /// <summary>Reads a compact index field at <paramref name="offset"/>/<paramref name="width"/>,
+    /// unsigned, with the all-ones sentinel for that width decoding to -1 — Unity's own
+    /// <c>ReadIndex&lt;T&gt;</c> convention, re-typed independently (see remarks at the top of this
+    /// class).</summary>
+    private static int ReadIndex(ReadOnlySpan<byte> rec, int offset, int width) => width switch
+    {
+        1 => rec[offset] == 0xFF ? -1 : rec[offset],
+        2 => BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(offset, 2)) is 0xFFFF ? -1 : BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(offset, 2)),
+        4 => BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(offset, 4)) == 0xFFFFFFFF ? -1 : (int)BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(offset, 4)),
+        _ => throw new ArgumentOutOfRangeException(nameof(width), width, "compact index width must be 1, 2 or 4."),
+    };
 
     private static void CheckStride(DiagnosticBag bag, (int Offset, int Size, int Count)[] sections, int sectionIndex, int structSize)
     {

@@ -67,13 +67,23 @@ namespace Il2Zig.Fixtures.Layout;
 /// // real reader needs them; not required for a self-consistent v39 fixture.</item>
 /// </list>
 /// </remarks>
+/// <remarks>
+/// ADR-0008 update: <c>ByvalTypeIndex</c>/<c>DeclaringTypeIndex</c>/<c>ParentIndex</c> (all
+/// <c>TypeIndex</c>-semantic) and <c>GenericContainerIndex</c> are compact — their on-disk width is
+/// resolved per file from <see cref="CompactIndexSizing.GetIndexSize"/> of the relevant count, not
+/// fixed. This record always stores the full-range value (widened/narrowed only at write time by
+/// <see cref="MetadataWriter"/>), and <see cref="SizeFor"/> replaces the old fixed <c>Size</c>
+/// constant — every fixture's actual stride now depends on that fixture's own
+/// <c>typeDefinitions.count</c>/<c>genericContainers.count</c>/binary <c>typesCount</c>, exactly as
+/// ADR-0008 says a real game's does.
+/// </remarks>
 internal readonly record struct Il2CppTypeDefinitionRecord(
     int NameIndex,
     int NamespaceIndex,
     int ByvalTypeIndex,
     int DeclaringTypeIndex,
     int ParentIndex,
-    short GenericContainerIndex,
+    int GenericContainerIndex,
     uint Flags,
     int FieldStart,
     int MethodStart,
@@ -95,10 +105,14 @@ internal readonly record struct Il2CppTypeDefinitionRecord(
     uint Token)
 {
     /// <summary>
-    /// 5×i32 (20) + i16 (2) + u32 (4) + 8×i32 (32) + 8×u16 (16) + u32 + u32 (8) = 82 bytes,
+    /// nameIndex+namespaceIndex(8) + 3×TypeIndex(<paramref name="typeIndexWidth"/> each) +
+    /// GenericContainerIndex(<paramref name="genericContainerIndexWidth"/>) + flags u32(4) +
+    /// 8×i32 starts(32) + 8×u16 counts(16) + bitfield+token u32×2(8) — at Ethyrial's real widths
+    /// (TypeIndex=4, GenericContainerIndex=2) this is 8 + 3×4 + 2 + 4 + 32 + 16 + 8 = 82 bytes,
     /// matching the real file's <c>typeDefinitions</c> stride exactly (1,721,918 / 20,999 = 82).
     /// </summary>
-    public const int Size = 82;
+    public static int SizeFor(int typeIndexWidth, int genericContainerIndexWidth) =>
+        8 + (3 * typeIndexWidth) + genericContainerIndexWidth + 4 + 32 + 16 + 8;
 }
 
 /// <summary>
@@ -151,13 +165,20 @@ internal readonly record struct Il2CppTypeDefinitionRecord(
 /// it is the same size-optimisation applied consistently across the schema.
 /// </para>
 /// </remarks>
+/// <remarks>
+/// ADR-0008 update: <c>DeclaringType</c> (<c>TypeDefinitionIndex</c>-semantic), <c>ReturnType</c>
+/// (<c>TypeIndex</c>), <c>ParameterStart</c> (<c>ParameterIndex</c>) and
+/// <c>GenericContainerIndex</c> are all compact — see the remarks on
+/// <see cref="Il2CppTypeDefinitionRecord"/> for why this record now stores full-range values and
+/// exposes <see cref="SizeFor"/> instead of a fixed <c>Size</c>.
+/// </remarks>
 internal readonly record struct Il2CppMethodDefinitionRecord(
     int NameIndex,
-    ushort DeclaringType,
+    int DeclaringType,
     int ReturnType,
     uint ReturnParameterToken,
     int ParameterStart,
-    short GenericContainerIndex,
+    int GenericContainerIndex,
     uint Token,
     ushort Flags,
     ushort Iflags,
@@ -165,10 +186,16 @@ internal readonly record struct Il2CppMethodDefinitionRecord(
     ushort ParameterCount)
 {
     /// <summary>
-    /// i32(4) + u16(2) + i32(4) + u32(4) + i32(4) + i16(2) + u32(4) + 4×u16(8) = 32 bytes,
-    /// matching the real file's <c>methods</c> stride exactly (4,339,744 / 135,617 = 32).
+    /// i32(4) + TypeDefinitionIndex(<paramref name="typeDefinitionIndexWidth"/>) + TypeIndex
+    /// (<paramref name="typeIndexWidth"/>) + u32(4) + ParameterIndex
+    /// (<paramref name="parameterIndexWidth"/>) + GenericContainerIndex
+    /// (<paramref name="genericContainerIndexWidth"/>) + u32(4) + 4×u16(8). At Ethyrial's real
+    /// widths (TypeDefinitionIndex=2, TypeIndex=4, ParameterIndex=4, GenericContainerIndex=2) this
+    /// is 4+2+4+4+4+2+4+8 = 32 bytes, matching the real file's <c>methods</c> stride exactly
+    /// (4,339,744 / 135,617 = 32).
     /// </summary>
-    public const int Size = 32;
+    public static int SizeFor(int typeDefinitionIndexWidth, int typeIndexWidth, int parameterIndexWidth, int genericContainerIndexWidth) =>
+        4 + typeDefinitionIndexWidth + typeIndexWidth + 4 + parameterIndexWidth + genericContainerIndexWidth + 4 + 8;
 }
 
 /// <summary>
@@ -183,8 +210,10 @@ internal readonly record struct Il2CppFieldDefinitionRecord(
     int TypeIndex,
     uint Token)
 {
-    /// <summary>3×4 = 12 bytes, matching the real file's <c>fields</c> stride exactly.</summary>
-    public const int Size = 12;
+    /// <summary>i32(4) + TypeIndex(<paramref name="typeIndexWidth"/>) + u32(4) — 12 bytes at
+    /// Ethyrial's real TypeIndex width (4), matching the real file's <c>fields</c> stride
+    /// exactly.</summary>
+    public static int SizeFor(int typeIndexWidth) => 4 + typeIndexWidth + 4;
 }
 
 /// <summary>
@@ -200,8 +229,10 @@ internal readonly record struct Il2CppParameterDefinitionRecord(
     uint Token,
     int TypeIndex)
 {
-    /// <summary>3×4 = 12 bytes, matching the real file's <c>parameters</c> stride exactly.</summary>
-    public const int Size = 12;
+    /// <summary>i32(4) + u32(4) + TypeIndex(<paramref name="typeIndexWidth"/>) — 12 bytes at
+    /// Ethyrial's real TypeIndex width (4), matching the real file's <c>parameters</c> stride
+    /// exactly.</summary>
+    public static int SizeFor(int typeIndexWidth) => 4 + 4 + typeIndexWidth;
 }
 
 /// <summary>
@@ -252,11 +283,19 @@ internal readonly record struct Il2CppParameterDefinitionRecord(
 /// // is unaffected. Worth a partition check rather than a sum check when a bigger game turns up.
 /// </para>
 /// </remarks>
+/// <remarks>
+/// ADR-0008 update: <c>TypeStart</c>/<c>ExportedTypeStart</c> are both compact
+/// <c>TypeDefinitionIndex</c>-semantic fields (confirmed directly against
+/// <c>MetadataDeserialization.cpp</c>'s <c>DeserializeImageDefinition</c>, which reads both with
+/// <c>ReadIndex&lt;TypeDefinitionIndex&gt;</c>) — not a fixed, signed <c>i16</c>. See the remarks on
+/// <see cref="Il2CppTypeDefinitionRecord"/> for why this record stores full-range values and exposes
+/// <see cref="SizeFor"/> instead of a fixed <c>Size</c>.
+/// </remarks>
 internal readonly record struct Il2CppImageDefinitionRecord(
     int NameIndex,
-    short TypeStart,
+    int TypeStart,
     uint TypeCount,
-    short ExportedTypeStart,
+    int ExportedTypeStart,
     uint ExportedTypeCount,
     int AssemblyIndex,
     int EntryPointIndex,
@@ -265,11 +304,12 @@ internal readonly record struct Il2CppImageDefinitionRecord(
     uint CustomAttributeCount)
 {
     /// <summary>
-    /// 36 bytes, matching the real file's <c>images</c> stride (5,832 / 162) exactly. Eight i32/u32
-    /// fields plus two i16 (<c>typeStart</c>, <c>exportedTypeStart</c>) — see the remarks above for
-    /// why two of the ten are narrow.
+    /// i32(4) + TypeDefinitionIndex(<paramref name="typeDefinitionIndexWidth"/>) + u32(4) +
+    /// TypeDefinitionIndex(<paramref name="typeDefinitionIndexWidth"/>) + u32(4) + i32(4) + i32(4) +
+    /// u32(4) + i32(4) + u32(4) — 36 bytes at Ethyrial's real TypeDefinitionIndex width (2),
+    /// matching the real file's <c>images</c> stride (5,832 / 162) exactly.
     /// </summary>
-    public const int Size = 36;
+    public static int SizeFor(int typeDefinitionIndexWidth) => 4 + typeDefinitionIndexWidth + 4 + typeDefinitionIndexWidth + 4 + 4 + 4 + 4 + 4 + 4;
 }
 
 /// <summary>
@@ -341,4 +381,30 @@ internal readonly record struct Il2CppAssemblyNameDefinitionRecord(
 {
     /// <summary>10×4 + 8 (byte[8] public_key_token) = 40 + 8 = 48 bytes.</summary>
     public const int Size = 48;
+}
+
+/// <summary>
+/// ADR-0008: one <c>interfaceOffsets</c> row (<c>MetadataDeserialization.cpp</c>'s
+/// <c>DeserializeInterfaceOffsetPair</c>: <c>interfaceTypeIndex</c> a compact <c>TypeIndex</c>,
+/// <c>offset</c> a fixed <c>i32</c>). The forge writes this table's records purely so
+/// <c>[compact_indices].TypeIndex.infer_from</c> has a non-empty table to solve a width from —
+/// this project's pipeline does not otherwise read interface-offset data (out of scope, ADR-0008's
+/// "Consequences" list).
+/// </summary>
+internal readonly record struct Il2CppInterfaceOffsetPairRecord(int InterfaceTypeIndex, int Offset)
+{
+    /// <summary>TypeIndex(<paramref name="typeIndexWidth"/>) + i32(4).</summary>
+    public static int SizeFor(int typeIndexWidth) => typeIndexWidth + 4;
+}
+
+/// <summary>
+/// ADR-0008: one <c>fieldRefs</c> row (<c>MetadataDeserialization.cpp</c>'s
+/// <c>DeserializeFieldRef</c>: <c>typeIndex</c> a compact <c>TypeIndex</c>, <c>fieldIndex</c> a
+/// fixed <c>FieldIndex</c>/<c>i32</c>). Only ever written by the forge as the fallback
+/// <c>infer_from</c> table in tests that deliberately leave <c>interfaceOffsets</c> empty.
+/// </summary>
+internal readonly record struct Il2CppFieldRefRecord(int TypeIndex, int FieldIndex)
+{
+    /// <summary>TypeIndex(<paramref name="typeIndexWidth"/>) + i32(4).</summary>
+    public static int SizeFor(int typeIndexWidth) => typeIndexWidth + 4;
 }

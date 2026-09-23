@@ -37,5 +37,13 @@ public class RealGameTests
         Assert.Equal(162, file.Assemblies.Length);
 
         Assert.Equal("<Module>", file.GetString(file.TypeDefinitions[0].NameIndex));
+
+        // ADR-0008: resolved compact-index widths must match Il2CppInspectorRedux's independent
+        // report for this exact file — "39.0-TypeDefinitionSize2_GenericContainerSize2_TypeSize4_
+        // ParameterSize4" (ADR-0008's "Independently confirmed" note).
+        Assert.Equal(4, file.GetIndexWidthBytes(SemanticKind.TypeIndex));
+        Assert.Equal(2, file.GetIndexWidthBytes(SemanticKind.TypeDefinitionIndex));
+        Assert.Equal(2, file.GetIndexWidthBytes(SemanticKind.GenericContainerIndex));
+        Assert.Equal(4, file.GetIndexWidthBytes(SemanticKind.ParameterIndex));
     }
 }
