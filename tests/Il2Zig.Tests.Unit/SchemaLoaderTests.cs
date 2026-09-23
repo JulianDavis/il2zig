@@ -557,6 +557,20 @@ public class SchemaLoaderTests
     }
 
     [Fact]
+    public void Load_SyntaxError_ReportsTheExactOneBasedLine()
+    {
+        var result = SchemaLoader.Load("[meta]\nversion = \"39\"\nunity = = 1\n", "bad.toml");
+
+        // Tomlyn's positions are 0-based; this pins the conversion (it was once reported as line 2).
+        Assert.NotEmpty(result.Diagnostics);
+        Assert.All(result.Diagnostics, d =>
+        {
+            Assert.Equal("IL2007", d.Code);
+            Assert.StartsWith("bad.toml:3:", d.Context!, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void Load_UnknownTopLevelKey_ReportsIL2008()
     {
         const string text = """

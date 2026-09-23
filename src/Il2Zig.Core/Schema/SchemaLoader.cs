@@ -57,13 +57,13 @@ public static class SchemaLoader
                     continue;
                 }
 
-                // Tomlyn reports 1-based lines and 0-based columns; normalise to 1-based/1-based
+                // Tomlyn positions are 0-based in both line and column; normalise to 1-based/1-based
                 // for a conventional "line:column" reading (doc 04 §9's "line numbers" criterion).
                 bag.Add(
                     Severity.Error,
                     DiagnosticCodes.SchemaSyntaxError,
                     $"malformed schema TOML: {d.Message}",
-                    context: $"{sourcePath}:{d.Span.Start.Line}:{d.Span.Start.Column + 1}",
+                    context: $"{sourcePath}:{d.Span.Start.Line + 1}:{d.Span.Start.Column + 1}",
                     suggestion: "fix the TOML syntax at the indicated line/column.");
             }
 
