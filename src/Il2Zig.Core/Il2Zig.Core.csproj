@@ -13,4 +13,22 @@
     <PackageReference Include="Tomlyn" Version="2.10.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- M4 (doc 08 / doc 03 §2): Emit/Project/EmbeddedTemplateSet reads these back via
+         Assembly.GetManifestResourceNames() + a fixed, hand-maintained manifest of relative paths
+         (Emit/Project/TemplateManifest.cs) — never by parsing the logical resource name, because
+         the SDK's directory-separator-to-dot mangling for files embedded from OUTSIDE this
+         project's own tree (both source trees below are siblings, not descendants, of
+         Il2Zig.Core) is not something to depend on byte-for-byte. This is plain
+         Assembly.GetManifestResourceStream data access, not the reflection-based TOML binder
+         Directory.Build.props's IsAotCompatible warns about above, so it stays AOT-safe.
+         Single-file/AOT publishing must keep embedded resources (they are not trimmed away). -->
+    <EmbeddedResource Include="..\Il2Zig.Templates\**\*.*">
+      <LogicalName>Il2Zig.Templates/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Il2Zig.Runtime.Zig\lib\il2cpp\**\*.zig">
+      <LogicalName>Il2Zig.Runtime/il2cpp/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
 </Project>

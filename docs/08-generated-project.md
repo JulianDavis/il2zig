@@ -61,6 +61,17 @@ MyMod/
 The `src/` rule is a non-negotiable (docs/README.md). Everything else is recoverable; hand-written
 mod code is not.
 
+> **M4 implementation status.** `Il2Zig.Core/Emit/Project/ProjectScaffoldWriter.cs` writes
+> `build.zig`, `build.zig.zon`, `.gitignore`, `.gitattributes`, `src/main.zig`, `src/mod.zig`,
+> `.vscode/**`, and `lib/**` (both `lib/il2cpp/` and `lib/inject/main.zig`) today, with real
+> placeholder substitution and a real, offline-computed fingerprint (§3 — `ZigFingerprint.Compute`,
+> no Zig install required). `README.md`, `il2zig.toml` and
+> `regen-report.md` are **not** written yet — they need real provenance data (game hashes, symbol
+> counts, the exact regeneration command) that only exists once the symbol emitter (M5) and the
+> `generate` CLI verb (C-4) exist, so there is nothing this track could truthfully put in them.
+> `gen/**` is entirely out of scope here, per the tree above — M5's problem. No CLI verb wraps any
+> of this yet; there is no `il2zig generate` to run.
+
 ## 2. `build.zig`
 
 ```zig
@@ -70,11 +81,13 @@ const std = @import("std");
 // but will write build.zig.new beside it if the template changes.
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{ .default_target = .{
-        .cpu_arch = .x86_64,
-        .os_tag = .windows,
-        .abi = .gnu, // see README §Targets — use .msvc for Visual Studio debugging
-    } });
+    const target = b.standardTargetOptions(.{
+        .default_target = .{
+            .cpu_arch = .x86_64,
+            .os_tag = .windows,
+            .abi = .gnu, // see README §Targets — use .msvc for Visual Studio debugging
+        },
+    });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
 
     // ---------------------------------------------------------------- modules
@@ -125,7 +138,7 @@ pub fn build(b: *std.Build) void {
     // `zig build inject` — build the DLL, then inject it into the running game.
     const run_inject = b.addRunArtifact(injector);
     run_inject.addArg("--process");
-    run_inject.addArg("SomeGame.exe");              // filled in by the generator
+    run_inject.addArg("SomeGame.exe"); // filled in by the generator
     run_inject.addFileArg(dll.getEmittedBin());
     run_inject.step.dependOn(b.getInstallStep());
     b.step("inject", "Build and inject into the running game").dependOn(&run_inject.step);
@@ -144,11 +157,19 @@ pub fn build(b: *std.Build) void {
 }
 ```
 
-> **[SPIKE S-6]** Verify each build-API call against the pinned Zig release before this template
-> ships — `addLibrary`/`createModule`/`addCSourceFiles` signatures have moved between releases and
-> a template that doesn't compile is the single most damaging bug this project can have. The
-> template must be built in CI against the pinned Zig version on every commit
-> ([doc 11 §3](11-testing.md#3-the-compile-gate)).
+> **[SPIKE S-6, resolved]** `docs/spikes/S-6-build-template.md` built this template verbatim
+> against the pinned Zig 0.16.0 and found six real, measured issues — all folded into the block
+> above and into `src/Il2Zig.Templates/build.zig` (M4): the `standardTargetOptions` call's nested
+> struct literal needed reformatting and the `run_inject.addArg` trailing-comment gutter-alignment
+> needed collapsing to match `zig fmt`'s canonical output (both shown above), plus three fixes that
+> land in other sections of this doc (§4's `windows.BOOL.TRUE`, §8's `std.process.Init` argv, and
+> §6/§10.2's `--release=safe`). `b.dependency`, `zhook.module`, `b.createModule`, `.addImport`,
+> `b.addLibrary(.{ .linkage = .dynamic, ... })`, `b.installArtifact`, `b.addExecutable`,
+> `run_inject.addArg`/`.addFileArg`/`.step.dependOn`, `b.addTest`, `b.addRunArtifact`, and
+> `dll.getEmittedBin()` were all verbatim-correct — cross-checked directly against
+> `std/Build.zig`/`std/Build/Module.zig`. `Il2Zig.Templates/build.zig` is built by the real T-5
+> compile gate (`tests/Il2Zig.Tests.Integration/CompileGateTests.cs`) on every gated run, so a
+> future Zig bump that breaks any of this is caught there, not discovered against a real game.
 
 ## 3. `build.zig.zon`
 
@@ -167,15 +188,38 @@ pub fn build(b: *std.Build) void {
 
 Two things the generator must get right here:
 
-- **`fingerprint` is derived from `name`, not arbitrary.** Zig rejects a wrong value and prints the
-  correct one. The generator computes it the same way Zig does (or, pragmatically, runs
-  `zig build` once and reads the suggestion), then records it in `il2zig.toml` so regeneration
-  never changes it. *Found by compiling: an invented fingerprint is a hard error.*
+- **`fingerprint` is derived from `name`, not arbitrary — and it IS computable, in plain C#, with
+  no Zig install needed.** `fingerprint = (u64(crc32(name)) << 32) | id`, where `crc32` is plain
+  CRC-32 (IEEE 802.3 / zlib polynomial) of the package name's UTF-8 bytes, and `id` is any 32-bit
+  value except `0` or `0xFFFFFFFF` (both reserved). Confirmed against three real fingerprints this
+  repo's own `zig build` generated — `MyMod` → `0xa08e4849d124dcce`, `il2zig_runtime` →
+  `0x52da395f9c059eec`, `zhook` → `0xf05c933add3183d9` — whose high 32 bits are exactly
+  `crc32("MyMod")`, `crc32("il2zig_runtime")`, `crc32("zhook")` respectively; all three are checked
+  in as literal test vectors in `ZigFingerprintTests`. The validation rule itself lives in the Zig
+  compiler's own `src/Package.zig`, which the release doesn't ship as source (confirmed by grepping
+  every `.zig` file under the pinned 0.16.0 release's `lib/std`/`lib/compiler` for `fingerprint`:
+  nothing relevant) — that's why an earlier pass at this resolver ran the compiler and parsed its
+  error text instead of computing the value directly. That worked but was needlessly brittle
+  (parsing compiler stderr, and requiring a Zig install just to scaffold a project) once the actual
+  formula was known. `Il2Zig.Core/Emit/Project/ZigFingerprint.cs` (M4) implements it directly:
+  `Crc32.cs` is a small hand-written table-driven CRC-32 (no new package — the BCL's own CRC-32 is
+  a separate NuGet, `System.IO.Hashing`, not part of the framework). The `id` half is exactly what
+  doc 08 already anticipated preserving: "generated once; preserved across regenerations" means a
+  caller persists the `id` it got back (once `il2zig.toml` exists to hold it — C-4/M5) and passes
+  it back in on every subsequent regeneration of the same project, via `ScaffoldOptions.PackageId`;
+  only the very first scaffold of a project leaves it unset and gets a fresh random one. *Found by
+  compiling: an invented fingerprint is a hard error* — still true, it's just that "invented" no
+  longer means "impossible to compute", only "computed wrong."
 - **`.path` must be relative to the build root — Zig rejects an absolute path outright.** So the
   generator computes the relative path from `--out` to `--zhook` (default: a sibling `../zhook`).
   If the two are on different drives, no relative path exists: fall back to copying zhook's source
-  into `lib/zhook/` and depending on that, and say so in the output. With `--no-hooks` the
-  dependency is omitted entirely. *Found by compiling.*
+  into `lib/zhook/` and depending on that, and say so in the output
+  (`Il2Zig.Core/Emit/Project/ZhookPathResolver.cs`, M4 — exercised end-to-end by a real cross-drive
+  test in `ProjectScaffoldWriterTests`, not just asserted in the abstract). With `--no-hooks` the
+  dependency would be omitted entirely, but M4 does not implement `--no-hooks`: the runtime
+  library's `il2cpp.zig` unconditionally imports `hook.zig`, which unconditionally imports zhook
+  (doc 09, a concurrent track), so a hookless build isn't achievable by touching only the templates
+  side — left for whoever picks up `--no-hooks` to coordinate across both. *Found by compiling.*
 
 ## 4. `src/main.zig` — the loader
 
@@ -203,14 +247,21 @@ extern "kernel32" fn CreateThread(
 
 /// Zig's start code calls this from `_DllMainCRTStartup` when it is declared in the root file.
 /// The signature must match `std.start` exactly: note `LPVOID` is NOT optional, and `BOOL` is an
-/// enum in Zig 0.16 — you return `.TRUE` / `.FALSE`, not `windows.TRUE`.
+/// enum in Zig 0.16 — you return `windows.BOOL.TRUE` / `.FALSE`.
+///
+/// **Correction from M4 (S-6):** an earlier draft of this comment said "you return `.TRUE` /
+/// `.FALSE`, not `windows.TRUE`" — half right. `windows.BOOL` is `Bool(c_int)`, an enum where
+/// `FALSE = 0` is a real field but `TRUE` is a `pub const`, not a field, so the bare `.TRUE`
+/// literal does not resolve (`error: no field named 'TRUE' in enum 'os.windows.Bool(c_int)'`,
+/// found by compiling); `.FALSE` alone works because it is a field. Use the qualified
+/// `windows.BOOL.TRUE`, as below.
 pub fn DllMain(hinst: windows.HINSTANCE, reason: windows.DWORD, _: windows.LPVOID) callconv(.winapi) windows.BOOL {
     if (reason == DLL_PROCESS_ATTACH) {
         _ = DisableThreadLibraryCalls(@ptrCast(hinst));
         // Do as little as possible under the loader lock: spawn and return.
         _ = CreateThread(null, 0, bootstrap, null, 0, null);
     }
-    return .TRUE;
+    return windows.BOOL.TRUE;
 }
 
 fn bootstrap(_: ?*anyopaque) callconv(.winapi) windows.DWORD {
@@ -292,8 +343,14 @@ Two build targets, and the choice matters:
 | `x86_64-windows-msvc` | Native MSVC libc | Requires the MSVC toolchain + Windows SDK installed |
 
 > **Correction from measurement:** Zig 0.16 emits a `.pdb` for **both** targets — verified by
-> building a DLL at `-Doptimize=Debug` with each. The older received wisdom that `-gnu` gives you
-> only DWARF is out of date, so `gnu` stays the default.
+> building a DLL at the default (Debug) optimize mode with each. The older received wisdom that
+> `-gnu` gives you only DWARF is out of date, so `gnu` stays the default.
+>
+> **Correction from M4 (S-6):** `-Doptimize=Debug`/`-Doptimize=ReleaseSafe` never worked — Zig 0.16
+> doesn't register `-Doptimize` at all (`zig build -h` doesn't list it; `zig build -Doptimize=...`
+> is `error: invalid option`). A release mode is selected with the *general* `--release=safe` \|
+> `fast` \| `small` flag, not a per-project `-D` option; Debug is simply the default with no flag.
+> §10.2's quick-start commands and this section have been corrected to say `zig build --release=safe`.
 >
 > **[SPIKE S-3, narrowed]** What remains unverified is whether Visual Studio actually *resolves*
 > that PDB to Zig source lines and locals when attached to a game process. Check both targets. The
@@ -352,7 +409,9 @@ inject.exe --process SomeGame.exe MyMod.dll
 inject.exe --pid 12345 MyMod.dll
 ```
 
-1. `CreateToolhelp32Snapshot` / `Process32NextW` to find the PID by exe name.
+1. `CreateToolhelp32Snapshot` / `Process32NextW` to find the PID by exe name. **Collect every
+   match, don't take the first one** — a launcher, crash handler, or second instance sharing the
+   exe name is a real scenario, not a hypothetical; see the correction below.
 2. `OpenProcess(PROCESS_CREATE_THREAD | VM_OPERATION | VM_WRITE | VM_READ | QUERY_INFORMATION)`.
 3. `VirtualAllocEx` a buffer, `WriteProcessMemory` the **absolute** DLL path as UTF-16.
 4. `CreateRemoteThread` at `LoadLibraryW` (its address is identical across processes because
@@ -367,6 +426,45 @@ mismatch (a 32-bit target is a hard error — [ADR-0005](adr/0005-windows-x64-on
 Because `zig build inject` depends on the install step, the loop is: edit `mod.zig` →
 `zig build inject` → look at the log. That is the whole inner development loop, and it should be
 bound to a keystroke in `tasks.json`.
+
+> **Corrections from M4 (S-6 and the real implementation, `src/Il2Zig.Templates/lib/inject/main.zig`):**
+>
+> - **`std.process.argsAlloc` no longer exists in Zig 0.16.** It was replaced by a
+>   `std.process.Init` (or the lighter `Init.Minimal`) passed as `main`'s own parameter; argv comes
+>   from `init.minimal.args.toSlice(allocator)`. This is a genuine stdlib break (part of the
+>   `std.Io` interface rework), not a `std.Build` break, and it blocks *any* template file that
+>   parses CLI args — worth remembering on the next Zig bump.
+> - **The "absolute DLL path" requirement above is easy to get wrong on 0.16.** `std.fs.cwd()` no
+>   longer exists either (folded into `std.Io.Dir`, which needs an `Io` implementation threaded
+>   through — more machinery than a "no dependencies" tool should need). The implementation
+>   resolves an absolute path with a direct `GetFullPathNameW` call instead — no filesystem access
+>   required, and it matches the appendix cheat sheet's own advice ("declare the extern kernel32
+>   prototype yourself rather than hunting for it").
+> - **The architecture check is a real `IsWow64Process` call**, not just documentation — a 32-bit
+>   target process now fails fast with a named error (`TargetIs32Bit`) before any `OpenProcess`
+>   access rights are exercised further.
+> - Every failure path is a distinct named Zig error (`ProcessNotFound`, `AmbiguousProcessName`,
+>   `OpenProcessAccessDenied`, `TargetIs32Bit`, `LoadLibraryWReturnedNull`, …) with a
+>   `std.debug.print` naming the concrete cause — access-denied specifically suggests running as
+>   administrator, since that's the actual fix nine times out of ten.
+> - **`--process` refuses an ambiguous name rather than silently taking the first match** — a real
+>   bug, not a theoretical one: `findPidByName` originally returned `Process32FirstW`'s first hit,
+>   and this track's own e2e test fixture host was first named `testhost.exe`, which collides with
+>   VSTest's own per-assembly worker process (also literally `testhost.exe`). `dotnet test`'s
+>   `--process` match silently hit VSTest's process instead of the test's own spawned one — the
+>   injector reported success, and the real target never got the DLL. The actual fix is in the
+>   injector, not the test fixture (which was also renamed, but that alone doesn't protect a real
+>   game with a launcher or crash handler sharing its exe name): `findPidByName` now collects every
+>   matching PID; zero is `ProcessNotFound` as before, exactly one is used, and more than one is a
+>   hard error (`AmbiguousProcessName`) that lists every matching PID and says to use `--pid`.
+>
+> Verified end-to-end (not just "builds"): `tests/Il2Zig.Tests.Integration/InjectorEndToEndTests.cs`
+> compiles the real template, spawns a throwaway host process and test DLL this test itself owns,
+> injects by both `--pid` and `--process`, and confirms the DLL's worker thread actually ran (a
+> marker file appears) — plus the nonexistent-process, nonexistent-DLL-path, and (spawning two
+> hosts sharing one exe name) ambiguous-process-name failure messages, the last asserting both real
+> PIDs are named and that neither host was actually injected into. This is real injection into real
+> (if inert) Windows processes, not a mock.
 
 > **Re-injection.** Injecting the same DLL twice in one game session does not reload it —
 > `LoadLibraryW` just bumps the refcount. For iteration you either restart the game or design
