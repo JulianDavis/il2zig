@@ -137,6 +137,61 @@ public class MetadataReaderTests
         Assert.DoesNotContain(result.Diagnostics, d => d.Severity == Il2Zig.Core.Diagnostics.Severity.Error);
     }
 
+    /// <summary>Loads a <see cref="SchemaSet"/> from a single schema text, via a scratch directory
+    /// (<see cref="SchemaSet.LoadDirectory"/> is the only public constructor).</summary>
+    private static SchemaSet LoadSchemaText(string text)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "il2zig-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "v39.toml"), text);
+            var result = SchemaSet.LoadDirectory(dir);
+            Assert.False(result.Diagnostics.HasErrors, string.Join("\n", result.Diagnostics));
+            return result.Unwrap();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static string RealV39Text() => File.ReadAllText(Path.Combine(TestPaths.SchemasDirectory, "v39.toml"));
+
+    [Fact]
+    public void Read_SchemaThatRenamesAHeaderSection_StillReads_BecauseThePairingIsSchemaData()
+    {
+        // Non-negotiable #3: a Unity version that renames a section (as v31 "string" -> v39
+        // "strings" did) is a schema edit, not a code change. Rename "methods" in both places the
+        // schema mentions it — the header list and [struct.Il2CppMethodDefinition].table — and the
+        // same bytes must read identically, with no reader change.
+        var renamed = RealV39Text()
+            .Replace("\"events\", \"properties\", \"methods\",", "\"events\", \"properties\", \"methodDefinitions\",", StringComparison.Ordinal)
+            .Replace("table  = \"methods\"", "table  = \"methodDefinitions\"", StringComparison.Ordinal);
+        Assert.NotEqual(RealV39Text(), renamed);
+        var fx = BuildDoc11Example();
+
+        var result = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemaText(renamed));
+
+        Assert.False(result.Diagnostics.HasErrors, string.Join("\n", result.Diagnostics));
+        Assert.Equal(fx.TotalMethodCount, result.Unwrap().Methods.Length);
+    }
+
+    [Fact]
+    public void Read_SchemaStructWithoutTable_ReportsIL2008_DoesNotThrow()
+    {
+        var noTable = RealV39Text().Replace("table  = \"methods\"\r\n", "", StringComparison.Ordinal)
+            .Replace("table  = \"methods\"\n", "", StringComparison.Ordinal);
+        Assert.NotEqual(RealV39Text(), noTable);
+        var fx = BuildDoc11Example();
+
+        var result = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemaText(noTable));
+
+        Assert.False(result.Ok);
+        var diag = Assert.Single(result.Diagnostics, d => d.Code == DiagnosticCodes.MalformedSchema);
+        Assert.Contains("Il2CppMethodDefinition", diag.Message, StringComparison.Ordinal);
+    }
+
     private static int IndexOf(byte[] haystack, byte[] needle)
     {
         for (var i = 0; i <= haystack.Length - needle.Length; i++)

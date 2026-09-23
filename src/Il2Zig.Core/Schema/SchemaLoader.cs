@@ -37,6 +37,7 @@ public static class SchemaLoader
     private static readonly string[] TopLevelKeys = ["meta", "features", "header", "struct", "compact_indices"];
     private static readonly string[] MetaKeys = ["version", "unity", "derived_from", "source_note", "verified_by"];
     private static readonly string[] HeaderKeys = ["entry", "fields"];
+    private static readonly string[] StructKeys = ["fields", "layout", "table"];
     private static readonly string[] StructFieldKeys = ["name", "type"];
     private static readonly string[] CompactIndexEntryKeys = ["count", "infer_from"];
 
@@ -98,14 +99,16 @@ public static class SchemaLoader
         var meta = LoadMeta(bag, root, sourcePath);
         var features = LoadFeatures(root);
         var header = LoadHeader(bag, root, sourcePath);
-        var structs = LoadStructs(bag, root, sourcePath);
+        var structs = LoadStructs(bag, root, syntax, sourcePath);
 
         if (bag.HasErrors || meta is null || header is null)
         {
             return Result.Failure<VersionSchema>(bag);
         }
 
-        var compactIndices = LoadCompactIndices(bag, root, sourcePath, header, structs);
+        ValidateStructTables(bag, syntax, sourcePath, header, structs);
+
+        var compactIndices = LoadCompactIndices(bag, root, syntax, sourcePath, header, structs);
 
         if (bag.HasErrors)
         {
@@ -133,10 +136,12 @@ public static class SchemaLoader
     /// <c>[header].fields</c> section) is <c>IL2008</c>, matching every other schema-shape error in
     /// this loader. Each candidate names its own table explicitly — an earlier draft of this loader
     /// hardcoded the struct-to-table pairing in C# (the ADR's own TOML syntax named only the
-    /// struct); that was schema-version debt this shape removes.
+    /// struct); that was schema-version debt this shape removes. When the candidate's struct also
+    /// declares its own <c>[struct.*].table</c> (doc 04 §2.1), the two must agree (<c>IL2008</c>).
     /// </summary>
     private static ImmutableDictionary<SemanticKind, CompactIndexSpec> LoadCompactIndices(
-        DiagnosticBag bag, TomlTable root, string sourcePath, HeaderSchema header, ImmutableDictionary<string, StructDef> structs)
+        DiagnosticBag bag, TomlTable root, DocumentSyntax syntax, string sourcePath, HeaderSchema header,
+        ImmutableDictionary<string, StructDef> structs)
     {
         var builder = ImmutableDictionary.CreateBuilder<SemanticKind, CompactIndexSpec>();
         if (!root.TryGetValue("compact_indices", out var value))
@@ -255,6 +260,19 @@ public static class SchemaLoader
                     continue;
                 }
 
+                // The candidate names its table explicitly (ADR-0008's shape), and the struct may
+                // also declare one (doc 04 §2.1). Two sources for one fact must agree, or the
+                // stride this solves from is not the stride the struct is read with.
+                if (structs[structName].Table is { } declaredTable && declaredTable != tableName)
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[compact_indices].{kindName}.infer_from pairs struct "{structName}" with table "{tableName}", but [struct.{structName}].table = "{declaredTable}".""",
+                        context: KeyContext(syntax, sourcePath, "struct", structName, "table"),
+                        suggestion: "make the two agree — they name the same header section.");
+                    ok = false;
+                    continue;
+                }
+
                 candidates.Add(new InferFromCandidate(structName, tableName));
             }
 
@@ -356,7 +374,7 @@ public static class SchemaLoader
         return new HeaderSchema(shape.Value, fields);
     }
 
-    private static ImmutableDictionary<string, StructDef> LoadStructs(DiagnosticBag bag, TomlTable root, string sourcePath)
+    private static ImmutableDictionary<string, StructDef> LoadStructs(DiagnosticBag bag, TomlTable root, DocumentSyntax syntax, string sourcePath)
     {
         var builder = ImmutableDictionary.CreateBuilder<string, StructDef>();
         if (!root.TryGetValue("struct", out var value))
@@ -379,7 +397,7 @@ public static class SchemaLoader
                 continue;
             }
 
-            RejectUnknownKeys(bag, structDefTable, ["fields", "layout"], sourcePath, $"[struct.{structName}]");
+            RejectUnknownKeys(bag, structDefTable, StructKeys, sourcePath, $"[struct.{structName}]");
 
             var layout = StructLayout.Packed;
             if (structDefTable.TryGetValue("layout", out var layoutValue))
@@ -394,6 +412,28 @@ public static class SchemaLoader
                 else
                 {
                     layout = StructLayout.Native;
+                }
+            }
+
+            string? table = null;
+            if (structDefTable.TryGetValue("table", out var tableValue))
+            {
+                if (tableValue is not string tableStr)
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"[struct.{structName}].table must be a string naming a [header].fields section.",
+                        context: KeyContext(syntax, sourcePath, "struct", structName, "table"));
+                }
+                else if (layout == StructLayout.Native)
+                {
+                    bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                        $"""[struct.{structName}] has layout = "native" and table = "{tableStr}"; a binary-side struct is not read from a metadata header section.""",
+                        context: KeyContext(syntax, sourcePath, "struct", structName, "table"),
+                        suggestion: """remove "table" (binary-side structs are located by registration discovery, doc 05), or remove layout = "native" if this is really a metadata-side struct.""");
+                }
+                else
+                {
+                    table = tableStr;
                 }
             }
 
@@ -437,11 +477,58 @@ public static class SchemaLoader
                 fields.Add(new FieldDef(name, kind, semantic));
             }
 
-            builder[structName] = new StructDef(structName, fields.ToImmutable(), layout);
+            builder[structName] = new StructDef(structName, fields.ToImmutable(), layout, table);
         }
 
         return builder.ToImmutable();
     }
+
+    /// <summary>
+    /// Checks every <c>[struct.*].table</c> against the header (doc 04 §2.1): it must name a
+    /// <c>[header].fields</c> section, and no two structs may claim the same section (a section holds
+    /// records of exactly one struct). Both are <c>IL2008</c> with the <c>table</c> key's line, so a
+    /// typo'd or stale section name — the likeliest mistake when porting a schema to a Unity version
+    /// that renamed sections — points straight at the line to fix.
+    /// </summary>
+    private static void ValidateStructTables(
+        DiagnosticBag bag, DocumentSyntax syntax, string sourcePath, HeaderSchema header, ImmutableDictionary<string, StructDef> structs)
+    {
+        var claimedBy = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        // Ordered so a duplicate claim always reports the same (second-by-name) struct.
+        foreach (var def in structs.Values.OrderBy(s => s.Name, StringComparer.Ordinal))
+        {
+            if (def.Table is not { } table)
+            {
+                continue;
+            }
+
+            if (!header.Fields.Contains(table, StringComparer.Ordinal))
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[struct.{def.Name}].table = "{table}" does not name a section in [header].fields.""",
+                    context: KeyContext(syntax, sourcePath, "struct", def.Name, "table"),
+                    suggestion: $"known sections: {string.Join(", ", header.Fields)}.");
+                continue;
+            }
+
+            if (claimedBy.TryGetValue(table, out var other))
+            {
+                bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                    $"""[struct.{def.Name}].table = "{table}" is already the table of [struct.{other}]; a header section holds records of exactly one struct.""",
+                    context: KeyContext(syntax, sourcePath, "struct", def.Name, "table"));
+                continue;
+            }
+
+            claimedBy[table] = def.Name;
+        }
+    }
+
+    /// <summary>A diagnostic context of <c>path:line:column</c> for the key at
+    /// <paramref name="keyPath"/> when the source spells it somewhere
+    /// <see cref="TomlModelBuilder.FindKeyPosition"/> can find, else the bare source path.</summary>
+    private static string KeyContext(DocumentSyntax syntax, string sourcePath, params string[] keyPath) =>
+        TomlModelBuilder.FindKeyPosition(syntax, keyPath) is { } pos ? $"{sourcePath}:{pos.Line}:{pos.Column}" : sourcePath;
 
     private static bool TryGetTable(DiagnosticBag bag, TomlTable parent, string key, string sourcePath, bool required, out TomlTable? table)
     {

@@ -49,6 +49,48 @@ internal static class TomlModelBuilder
         return root;
     }
 
+    /// <summary>
+    /// Finds where a key is written in the source, for a diagnostic's <c>path:line:column</c> —
+    /// the <see cref="TomlTable"/> model this class builds carries no positions. <paramref name="path"/>
+    /// is the key's full dotted path (e.g. <c>["struct", "Il2CppTypeDefinition", "table"]</c>);
+    /// it is matched whether the source spells it as a <c>[struct.X]</c> table plus a <c>table</c>
+    /// key, a dotted key, or any split between the two. A key written inside an inline table is not
+    /// found (returns <see langword="null"/>), and callers fall back to the bare source path.
+    /// Tomlyn positions are 0-based in both line and column; the returned pair is 1-based/1-based,
+    /// matching <see cref="SchemaLoader"/>'s syntax-error context.
+    /// </summary>
+    public static (int Line, int Column)? FindKeyPosition(DocumentSyntax doc, IReadOnlyList<string> path)
+    {
+        foreach (var kv in doc.KeyValues)
+        {
+            if (kv.Key is not null && KeyPath(kv.Key).SequenceEqual(path, StringComparer.Ordinal))
+            {
+                return Position(kv);
+            }
+        }
+
+        foreach (var table in doc.Tables)
+        {
+            if (table is not TableSyntax t || t.Name is null)
+            {
+                continue;
+            }
+
+            var prefix = KeyPath(t.Name);
+            foreach (var kv in t.Items)
+            {
+                if (kv.Key is not null && prefix.Concat(KeyPath(kv.Key)).SequenceEqual(path, StringComparer.Ordinal))
+                {
+                    return Position(kv);
+                }
+            }
+        }
+
+        return null;
+
+        static (int, int) Position(KeyValueSyntax kv) => (kv.Span.Start.Line + 1, kv.Span.Start.Column + 1);
+    }
+
     private static List<string> KeyPath(KeySyntax key)
     {
         var parts = new List<string> { KeyText(key.Key!) };
