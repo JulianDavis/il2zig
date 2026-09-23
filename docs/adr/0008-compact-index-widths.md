@@ -56,7 +56,10 @@ resolves the widths once per file, before binding any struct.
 TypeDefinitionIndex   = { count = "typeDefinitions" }
 GenericContainerIndex = { count = "genericContainers" }
 ParameterIndex        = { count = "parameters" }
-TypeIndex             = { infer_from = "Il2CppInterfaceOffsetPair" }
+TypeIndex             = { infer_from = [
+  { struct = "Il2CppInterfaceOffsetPair", table = "interfaceOffsets" },
+  { struct = "Il2CppFieldRef",            table = "fieldRefs" },
+] }
 ```
 
 - **Fields name the bare semantic type** — `{ name = "typeStart", type = "TypeDefinitionIndex" }`.
@@ -68,12 +71,18 @@ TypeIndex             = { infer_from = "Il2CppInterfaceOffsetPair" }
   still applies, because the largest real index is one less than the count and all-ones stays free
   for the sentinel).
 - **`TypeIndex` is sized from the binary**, which the metadata reader does not have (stage 2 reads
-  the metadata alone, [doc 03](../03-architecture.md)). `infer_from` names a struct whose only
-  compact field is that index. Because the section's stride is `size / count` from the header,
-  there is exactly one width that makes the struct fit, and the reader solves for it.
-  `Il2CppInterfaceOffsetPair` is `{ TypeIndex, i32 }`, so the width is `stride - 4`. If that table
-  is empty, the reader tries the next struct in the list (`infer_from` also accepts a list, for
-  example `["Il2CppInterfaceOffsetPair", "Il2CppFieldRef"]`). A width that is not 1, 2 or 4 is
+  the metadata alone, [doc 03](../03-architecture.md)). `infer_from` names a list of struct/table
+  candidates to try in order — **each entry names both the struct and the header section that holds
+  its records** (`table`), because that pairing is not derivable from the struct name alone (compare
+  `Il2CppFieldRef` → `fieldRefs` against `Il2CppInterfaceOffsetPair` → `interfaceOffsets`: no shared
+  rule). An earlier draft of this ADR named only the struct and left the reader to guess the table by
+  a hardcoded lookup — that was underspecified, and hardcoding it violates the same
+  [non-negotiable #3](../README.md#non-negotiables) the rest of this ADR exists to uphold: a new
+  Unity version's new `infer_from` candidate must be a schema edit, not a code change. Because a
+  candidate's table's stride is `size / count` from the header, there is exactly one width that makes
+  the struct fit, and the reader solves for it. `Il2CppInterfaceOffsetPair` is `{ TypeIndex, i32 }`,
+  so the width is `stride - 4`. If a candidate's table is empty, the reader tries the next candidate
+  in the list. A width that is not 1, 2 or 4 — or a list with no non-empty table at all — is
   `IL2010`.
 - **Stage 3 confirms the inferred width.** Once the registration structs are found,
   `GetIndexSize(metadataRegistration.typesCount)` must equal the inferred `TypeIndex` width. A
