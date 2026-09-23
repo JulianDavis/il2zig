@@ -42,7 +42,7 @@ public class CompileGateTests
     /// actual formatting. This is what makes <see cref="WriteStubGen"/>'s stub content agree with
     /// `zig fmt --check` without fighting C#'s raw-string trailing-newline rule file by file.
     /// </summary>
-    private static void WriteZig(string path, string content) => File.WriteAllText(path, content + "\n");
+    private static void WriteZig(string path, string content) => File.WriteAllText(path, content.ReplaceLineEndings("\n") + "\n"); // raw literals inherit this file's checkout line endings
 
     /// <summary>
     /// A tiny, hand-written stand-in for what the M5 emitter will eventually produce: one type

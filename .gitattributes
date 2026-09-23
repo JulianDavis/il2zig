@@ -1,0 +1,5 @@
+# Zig sources and manifests are always LF. core.autocrlf=true would otherwise check them out CRLF,
+# and `zig fmt --check` (the compile gate, doc 11 §3) treats CRLF as unformatted. The runtime
+# library and templates are embedded into generated projects, so this reaches users too.
+*.zig text eol=lf
+*.zon text eol=lf

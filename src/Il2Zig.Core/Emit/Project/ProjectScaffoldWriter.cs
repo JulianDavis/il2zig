@@ -156,7 +156,10 @@ public static class ProjectScaffoldWriter
     {
         var fullPath = Path.Combine(outputDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        File.WriteAllText(fullPath, content);
+        // Generated output is always LF, whatever line endings the embedded sources were checked
+        // out with (core.autocrlf turns them CRLF on Windows): `zig fmt --check` treats CRLF as
+        // unformatted, and non-negotiable 1 means the output must pass the gate out of the box.
+        File.WriteAllText(fullPath, content.ReplaceLineEndings("\n"));
         written.Add(relativePath);
     }
 }
