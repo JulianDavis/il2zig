@@ -41,4 +41,13 @@ internal static class TestPaths
     /// </summary>
     public static string RealEthyrialMethodRvasPath =>
         Path.Combine(RepoRoot, "tests", "Il2Zig.Tests.Unit", "RealGame", "ethyrial-method-rvas.tsv");
+
+    /// <summary>
+    /// 140 metadata rows (types, methods, fields, parameters, images, assemblies) from Ethyrial's
+    /// real <c>global-metadata.dat</c>, produced independently by Il2CppInspectorRedux 2026.2
+    /// (commit 335c379) — doc 12's M1 gate (a second tool's opinion on the metadata half). Read
+    /// directly, like <see cref="RealEthyrialMethodRvasPath"/>.
+    /// </summary>
+    public static string RealEthyrialMetadataRowsPath =>
+        Path.Combine(RepoRoot, "tests", "Il2Zig.Tests.Unit", "RealGame", "ethyrial-metadata-rows.tsv");
 }

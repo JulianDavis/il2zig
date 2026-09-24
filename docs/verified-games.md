@@ -6,7 +6,7 @@ never here.
 
 | Game | Unity | Metadata | Discovery | Result |
 |---|---|---|---|---|
-| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | data scan, High | Metadata reads clean; binary parses; registration discovered in ~350-450 ms; 64/64 executable-section spot-check; 119,263/135,617 methods resolved to a code address; 100/100 sampled RVAs match an independent Il2CppInspectorRedux dump |
+| Ethyrial: Echoes of Yore | 6000.3.11f1 | **39** | data scan, High | Metadata reads clean and matches Il2CppInspectorRedux on every row of all six bound tables; binary parses; registration discovered in ~350-450 ms; 64/64 executable-section spot-check; 119,263/135,617 methods resolved to a code address; 100/100 sampled RVAs match an independent Il2CppInspectorRedux dump |
 
 ---
 
@@ -39,9 +39,13 @@ for how the header was decoded):
 | fields | 90,220 |
 | parameters | 142,611 |
 | properties | 25,945 |
-| strings | 145,389 |
+| strings | 145,389 ¹ |
 | images / assemblies | 162 / 162 |
 | vtableMethods | 227,334 |
+
+¹ The `count` the header declares for the `strings` section. Walking the blob yields 146,015
+NUL-terminated entries (613 of them empty); Il2CppInspectorRedux counts the latter. Strings are
+addressed by byte offset, so neither number is used for reading.
 
 This is almost exactly the scale the success criteria were written against — [doc 00
 S5](00-vision-scope.md#success-criteria) budgets for 150k methods / 25k types, and S-1's synthetic
@@ -219,19 +223,42 @@ against real image names instead (still data-driven, no version branching) — s
   `39.0-TypeDefinitionSize2_GenericContainerSize2_TypeSize4_ParameterSize4` — an exact match with
   every width M1 originally measured by hand, now derived from the rule instead of pinned per game.
 
+### M1: independent cross-check of the metadata
+
+**Done — 2026-09-24.** Tool: **Il2CppInspectorRedux 2026.2** (commit `335c379`), loading this
+`global-metadata.dat` through its own `Metadata` reader, with no input from il2zig. Both tools
+dumped every row of the six tables `MetadataReader` binds to TSV. Strings were decoded, every
+field was printed, and -1 sentinels were normalised. The two dumps were then diffed:
+
+| Table | Rows | Differences |
+|---|---|---|
+| typeDefinitions | 20,999 | 0 |
+| methods | 135,617 | 0 |
+| fields | 90,220 | 0 |
+| parameters | 142,611 | 0 |
+| images | 162 | 0 |
+| assemblies | 162 | 0 |
+
+Every field compared is listed in the column header of
+`tests/Il2Zig.Tests.Unit/RealGame/ethyrial-metadata-rows.tsv`. That covers all 26 typeDefinition
+fields including `bitfield` and `token`, all 12 methodDefinition fields, and the whole nested
+`Il2CppAssemblyNameDefinition` down to version and public-key token. The fixture keeps 140 sampled
+Redux rows, and `RealGameTests.Read_RealEthyrialMetadata_RowsMatchIl2CppInspectorReduxDump`
+asserts them. Redux also reports the same counts for the tables `MetadataReader` doesn't bind yet:
+properties 25,945, events 505, vtableMethods 227,334, interfaceOffsets 20,719, nestedTypes 7,403,
+interfaces 7,232, and genericContainers 4,402.
+
+This meets doc 12's M1 gate. It also settles the old "placed by position only" caveat on
+`Il2CppAssemblyNameDefinition`'s version and hash fields: Redux derives them from Unity's source,
+and the two agree on every assembly.
+
 ### Not yet established
 
-- `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded.
-- `Il2CppAssemblyNameDefinition`'s version/hash fields past `nameIndex` are placed by position
-  only; a synthetic assembly has no real signing key to cross-check them against.
-- **No cross-check against a second tool for the *metadata* half (M1) yet**, beyond ADR-0008's own
-  width cross-check above. M2's binary-side cross-check against Il2CppInspectorRedux is done (see
-  above) and its gate is met, but M1's own done-criterion (doc 12) — an independent second opinion
-  on the metadata table counts/layout, not just the registration/method-VA side — is still open.
+- `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded. The raw value is confirmed.
 
 > M1 already found one derivation that was self-consistent and wrong: the fixture forge and its
 > verifier agreed with each other about where `typeStart` lived, for as long as the only thing
 > either was checked against was the other. See the correction note on
 > `Il2CppImageDefinitionRecord`. That is exactly the class of error an independent cross-check
-> catches and self-consistency alone cannot — which is why M2's Redux cross-check above matters
+> catches and self-consistency alone cannot — which is why the Redux cross-checks above matter
 > more than "the numbers looked right."

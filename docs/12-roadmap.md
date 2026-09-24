@@ -74,9 +74,9 @@ spike write-ups exist with decisions recorded.
 Il2CppInspectorRedux — upstream Dumper stops around v31, so Redux is the reference here) on the
 same file.
 
-> The counts in [verified-games.md](verified-games.md) are *self-consistent*, not independently
-> confirmed. Reproducing them is necessary but not sufficient; the cross-check against a second
-> tool is the actual gate.
+> Reproducing self-consistent counts is necessary but not sufficient; the cross-check against a
+> second tool is the actual gate. **Met 2026-09-24:** every row of all six bound tables matches
+> Il2CppInspectorRedux ([verified-games.md](verified-games.md#m1-independent-cross-check-of-the-metadata)).
 
 ---
 

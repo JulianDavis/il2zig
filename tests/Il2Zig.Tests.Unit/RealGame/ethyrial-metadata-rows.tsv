@@ -1,0 +1,151 @@
+# Ethyrial: Echoes of Yore (Unity 6000.3.11f1, metadata v39), global-metadata.dat 17,513,736 bytes.
+# Rows sampled with awk srand(20260924) from a full-table dump produced independently by
+# Il2CppInspectorRedux 2026.2 (335c379) on the same file, 2026-09-24. The full dump agreed with
+# il2zig's MetadataReader on every row of all six tables (390,771 rows, 0 differences).
+# Strings are decoded; -1 index sentinels print as <-1>. Column layout per table:
+#   types       idx ns name byval declaring parent genericContainer flags fieldStart fieldCount methodStart methodCount eventStart eventCount propertyStart propertyCount nestedStart nestedCount interfacesStart interfacesCount vtableStart vtableCount interfaceOffsetsStart interfaceOffsetsCount bitfield token
+#   methods     idx name declaringType returnType returnParameterToken parameterStart genericContainer token flags iflags slot parameterCount
+#   fields      idx name typeIndex token
+#   params      idx name typeIndex token
+#   images      idx name assembly typeStart typeCount exportedTypeStart exportedTypeCount entryPoint token customAttributeStart customAttributeCount
+#   assemblies  idx image token moduleToken referencedStart referencedCount name culture publicKeyIndex hashAlg hashLen flags version publicKeyToken
+types	1993		FFIEvents	53962	30904	51735	-1	1048845	11304	4	-1	0	-1	0	-1	0	919	4	-1	0	21021	4	-1	0	3073	0x020007C7
+types	2240		IsLockedMethod	63886	59302	43552	-1	261	-1	0	15663	4	-1	0	-1	0	-1	0	-1	0	24538	16	1968	2	3072	0x020008C3
+types	2518		CustomGroundDetectionCast	53998	30992	44270	-1	1056770	12262	3	16861	1	-1	0	-1	0	-1	0	-1	0	27080	4	-1	0	3072	0x020009D8
+types	3123	System	TypeInitializationException	50772	-1	49294	-1	1057025	15404	1	21495	6	-1	0	3082	1	-1	0	-1	0	33297	15	2915	1	3072	0x0200014F
+types	4575		__StaticArrayInitTypeSize=40	53869	30702	51735	-1	275	-1	0	-1	0	-1	0	-1	0	-1	0	-1	0	50667	4	-1	0	4177	0x020006FC
+types	4726	UnityEngine.UIElements	ReusableMultiColumnListViewItem	47063	-1	47062	-1	1048576	-1	0	32706	4	-1	0	5095	1	-1	0	-1	0	52181	12	-1	0	3072	0x0200006A
+types	5668	UnityEngine.UIElements	StyleFloat	49070	-1	51735	-1	1057033	25266	2	40102	14	-1	0	7203	2	-1	0	1997	2	75998	9	7094	2	3089	0x02000418
+types	6684	UnityEngine.Rendering	RTHandleStaticHelpers	46139	-1	51735	-1	1048841	30080	1	47018	2	-1	0	-1	0	-1	0	-1	0	87020	4	-1	0	17	0x0200019A
+types	7564		PrecompiledLayout	63596	57623	51735	-1	1048842	34570	2	-1	0	-1	0	-1	0	-1	0	-1	0	95476	4	-1	0	3073	0x0200020A
+types	7769	System.Xml	XmlAsyncCheckWriter	52783	-1	53226	-1	1048576	35330	2	55818	32	-1	0	10276	1	-1	0	-1	0	97885	35	9024	1	3072	0x02000048
+types	8483	Unity.IntegerTime	RationalTime	46215	-1	51735	-1	1057033	38930	2	62746	2	-1	0	12082	1	3434	1	-1	0	109813	4	-1	0	3089	0x02000020
+types	8894	UnityEngine	ScriptableObject	47545	-1	44286	-1	1048585	-1	0	66762	9	-1	0	-1	0	-1	0	-1	0	113743	4	-1	0	3088	0x020001BC
+types	9188		BatchModeUpdate	59722	45361	51735	-1	1048842	-1	0	-1	0	-1	0	-1	0	-1	0	-1	0	115818	4	-1	0	17	0x020002E3
+types	9226	UnityEngine.Networking.PlayerConnection	PlayerConnection	45159	-1	47545	-1	1056769	40896	5	67830	19	-1	0	12910	2	3695	3	2814	1	115949	13	10207	1	3072	0x02000305
+types	9876	System.ComponentModel	CollectionChangeEventArgs	33762	-1	36754	-1	1048577	44194	2	71874	3	-1	0	13617	2	-1	0	-1	0	123278	6	-1	0	3072	0x02000171
+types	10129	System.Net	WebException	52263	-1	41059	-1	1056769	45050	3	73731	14	-1	0	14030	2	-1	0	3141	1	126365	15	11299	1	3072	0x0200026E
+types	10756		<>c	61206	48822	44270	-1	1057027	48608	2	77260	3	-1	0	-1	0	-1	0	-1	0	132315	4	-1	0	3080	0x0200015C
+types	11967		RequiredTargets	60363	46943	40851	-1	258	55275	5	-1	0	-1	0	-1	0	-1	0	-1	0	146818	23	13072	3	3091	0x020000AB
+types	12121		Reader	54899	33454	44270	-1	1057026	55987	7	86095	5	-1	0	-1	0	4624	1	3508	1	148230	5	13179	1	3072	0x02000144
+types	12621	TMPro	TMP_FontAsset	49337	-1	49319	-1	1056769	59307	69	88638	122	-1	0	16890	25	4903	1	-1	0	151873	4	-1	0	3080	0x02000034
+types	12907	System.Linq.Expressions	ExpressionVisitor	37037	-1	44270	-1	1048705	-1	0	91195	32	-1	0	-1	0	-1	0	-1	0	155070	26	-1	0	3072	0x0200008E
+types	13453	System.Threading	ReaderWriterLockSlim	46318	-1	44270	-1	1048577	62130	28	93678	49	-1	0	17925	9	5305	1	4025	1	160800	5	14156	1	3072	0x020002AF
+types	13478	Newtonsoft.Json	JsonArrayAttribute	41347	-1	41365	-1	1048833	-1	0	-1	0	-1	0	-1	0	-1	0	-1	0	161064	7	-1	0	3072	0x02000014
+types	14422	UnityEngine.TextCore.Text	TextGeneratorUtilities	49830	-1	44270	-1	1048960	66467	4	100576	49	-1	0	-1	0	-1	0	-1	0	170674	4	-1	0	3080	0x02000059
+types	15143	ZLinq.Linq	FromEmpty`1	37665	-1	51735	3156	1048833	-1	0	105070	5	-1	0	-1	0	-1	0	4913	2	177828	9	15819	2	3073	0x0200005A
+types	17019	UnityEngine.Animations.Rigging	ChainIKConstraintData	33221	-1	51735	-1	1057033	77615	13	116360	22	-1	0	22549	11	-1	0	5843	2	197932	15	17566	2	3073	0x02000048
+types	19127		Enumerator	57339	40410	51735	4074	1048842	83987	4	126280	7	-1	0	24424	2	-1	0	6658	3	213099	9	19289	3	3073	0x02000021
+types	19725		<>c__DisplayClass33_0	54037	31021	44270	-1	1048835	86656	2	130318	2	-1	0	-1	0	7095	1	-1	0	217883	4	-1	0	3072	0x02000021
+types	20315	Microsoft.CodeAnalysis	EmbeddedAttribute	36396	-1	31857	-1	1048832	-1	0	133507	1	-1	0	-1	0	-1	0	-1	0	222335	7	-1	0	3072	0x02000002
+types	20486		PlayableSystemDelegate	59582	45142	43552	-1	258	-1	0	134104	2	-1	0	-1	0	-1	0	-1	0	223594	14	20363	2	3072	0x02000006
+methods	12877	OnDestroy	1810	52132	0x08000000	-1	-1	0x0600324E	198	0	16	0
+methods	14467	Start	1940	52132	0x08000000	-1	-1	0x06003884	129	0	65535	0
+methods	16264	<DOLocalPath>b__1	2386	52132	0x08000000	13643	-1	0x06003F89	131	0	65535	1
+methods	20170	get_Now	2994	35183	0x08000000	-1	-1	0x06000661	2198	0	65535	0
+methods	29548	Construct	4275	52132	0x08000000	-1	-1	0x06002B03	129	0	65535	0
+methods	30528	TryInsert	4392	32652	0x08000000	30484	-1	0x06002ED7	129	0	65535	3
+methods	36611	LoadResource	5321	44286	0x08000000	35707	-1	0x06001257	147	0	65535	3
+methods	43172	set_MinHeight	6143	52132	0x08000000	41065	-1	0x06002BF8	2182	0	65535	1
+methods	48852	GetSortIndex	6950	40851	0x08000000	-1	-1	0x06001303	454	0	17	0
+methods	50179	FetchMapIndices	7123	57562	0x08000000	50644	-1	0x06000318	134	0	65535	1
+methods	54788	.ctor	7623	52132	0x08000000	54684	-1	0x06001519	6278	0	65535	1
+methods	57442	get_Standalone	7857	48952	0x08000000	-1	-1	0x06000893	2179	0	65535	0
+methods	59343	get_NextIteration	8080	32495	0x08000000	-1	-1	0x06001000	2182	0	65535	0
+methods	59587	get_ListValueType	8108	50687	0x08000000	-1	-1	0x060010F4	2755	0	26	0
+methods	63784	get_origin	8643	51806	0x08000000	-1	-1	0x06000471	2182	256	65535	0
+methods	65421	GetDepthBuffer	8753	46592	0x08000000	-1	-1	0x06000AD6	129	0	65535	0
+methods	69470	Internal_BuiltinRuntimeReflectionSystem_New	9488	32810	0x08000000	-1	-1	0x06001AA7	145	0	65535	0
+methods	77291	TryGetResource	10764	32652	0x08000000	82142	-1	0x060007E9	131	0	65535	3
+methods	78282	.cctor	10952	52132	0x08000000	-1	-1	0x06000BC8	6289	0	65535	0
+methods	81513	SetCapacity	11210	52132	0x08000000	87263	-1	0x06000C26	198	0	13	1
+methods	83359	.ctor	11645	52132	0x08000000	-1	-1	0x06000686	6278	0	65535	0
+methods	86883	SolverConstraint	12270	52132	0x08000000	92842	-1	0x060000FD	147	0	65535	11
+methods	87046	CreateGridMapRun	12316	13480	0x08000000	93037	-1	0x060001A0	150	0	65535	7
+methods	93144	MoveRule	13370	52132	0x08000000	99409	2565	0x06000B9E	150	0	65535	3
+methods	97803	.ctor	13987	52132	0x08000000	-1	-1	0x06000685	6278	0	65535	0
+methods	109917	.ctor	15929	52132	0x08000000	-1	-1	0x060002C5	6278	0	65535	0
+methods	123528	PhysicsShape_IsValid_Injected	18594	32652	0x08000000	130054	-1	0x060000C9	145	4096	65535	1
+methods	127390	FindClass_Injected	19285	40916	0x08000000	133704	-1	0x060000DF	145	4096	65535	1
+methods	131202	get_responseCode_Injected	19856	40887	0x08000000	138180	-1	0x0600008F	145	4096	65535	1
+methods	132306	SetFloat	20089	32652	0x08000000	139305	-1	0x06000072	134	0	65535	2
+fields	8566	LinkClickedEvent	42081	0x04002177
+fields	9624	AllowZoom	32658	0x04002599
+fields	10820	waitTime	48215	0x04002A45
+fields	13418	value__	40874	0x0400346B
+fields	19656	<TypedValue>k__BackingField	34762	0x0400151A
+fields	20308	s_monthSpaces	29350	0x040017A6
+fields	24355	BorderWidth	51896	0x04000A2D
+fields	28720	CPU	44946	0x0400028E
+fields	32499	Backspace	41592	0x04000392
+fields	33382	reportId	32867	0x04000705
+fields	36448	SignificantWhitespace	52909	0x040005B1
+fields	38214	Int	53183	0x04000C97
+fields	39478	kMaxDrawMeshInstanceCount	40867	0x04000248
+fields	39640	value__	40874	0x040002EA
+fields	42432	R16G16_UNorm	38291	0x04000DD2
+fields	43521	s_definedCategories	9994	0x040003A7
+fields	46215	TranslateHandle	39705	0x04000E2D
+fields	51418	ReceivedData	59020	0x0400006D
+fields	52077	LFGBulletinUpdate	43507	0x04000300
+fields	54227	maxFloorsToCheck	40857	0x04000B66
+fields	55455	Channel12	44567	0x04000347
+fields	57799	tempVectorBufferA	21081	0x040005A9
+fields	57907	tempRotationBufferB	21092	0x04000615
+fields	61964	_count	40852	0x04000487
+fields	65064	<>4__this	37874	0x040002A1
+fields	73123	averageScoreText	49714	0x040000F3
+fields	82178	m_SpringUpperForce	48210	0x0400004E
+fields	84746	Undefined	31159	0x04000047
+fields	87283	_sprite	48599	0x0400001D
+fields	88017	m_XAdvance	48210	0x04000086
+params	13541	endValue	51806	0x08003625
+params	15213	_name	48952	0x08003CAD
+params	17103	arg4	6592	0x080006F3
+params	21210	value	48952	0x08001700
+params	31071	handle	47313	0x08003D88
+params	32102	offset	48228	0x08000003
+params	38499	startValue	50552	0x080018FF
+params	45398	value	44270	0x08000E2B
+params	51371	controlPath	27678	0x0800051B
+params	52767	types	30105	0x08000A8F
+params	57613	node	52885	0x08000965
+params	60405	derivedParticle	53067	0x0800144D
+params	62403	attdef	47454	0x08001C1B
+params	62660	val1	44270	0x08001D1C
+params	67073	srcElement	40851	0x08000FE6
+params	68795	noScriptingArray	32675	0x080016A0
+params	73053	keyword	27330	0x08002748
+params	81277	sourceWidth	48209	0x080003DC
+params	82319	destination	46122	0x080007ED
+params	85716	pt	53067	0x080007CF
+params	87658	uid	40851	0x0800006E
+params	91364	t	48209	0x080004C1
+params	91535	state	27005	0x0800056C
+params	97947	p1	44270	0x0800073E
+params	102846	manager	52881	0x08000B5D
+params	115586	initialize	32652	0x080002CB
+params	129899	ret	26966	0x08000094
+params	133959	m	53334	0x0800004E
+params	137968	value	26076	0x08000077
+params	139129	nameID	40851	0x080000ED
+images	15	Newtonsoft.Json.dll	15	13459	308	-1	0	-1	0x00000001	28537	1916
+images	19	UnityEngine.UI.dll	19	14451	209	-1	0	-1	0x00000001	33964	530
+images	43	Unity.Purchasing.dll	43	18242	264	-1	0	-1	0x00000001	45064	440
+images	59	sc.stylizedwater2.runtime.dll	59	19487	21	-1	0	-1	0x00000001	48114	54
+images	65	AdministrationTools.dll	65	19693	48	-1	0	-1	0x00000001	48730	129
+images	68	System.Xml.Linq.dll	68	19801	39	-1	0	-1	0x00000001	49142	34
+images	82	LeanCommon.dll	82	20233	26	-1	0	-1	0x00000001	49980	73
+images	93	UnityEngine.DirectorModule.dll	93	20482	9	-1	0	-1	0x00000001	50528	15
+images	97	UnityEngine.AIModule.dll	97	20549	8	-1	0	-1	0x00000001	50820	11
+images	131	Unity.RenderPipeline.Universal.ShaderLibrary.dll	131	20857	18	-1	0	-1	0x00000001	51315	23
+assemblies	15	15	0x20000001	0x00000001	183	8	Newtonsoft.Json		1863126	32772	0	1	13.0.0.0	30AD4FE6B2A6AEED
+assemblies	19	19	0x20000001	0x00000001	225	14	UnityEngine.UI		1993382	32772	0	0	1.0.0.0	0000000000000000
+assemblies	43	43	0x20000001	0x00000001	449	11	Unity.Purchasing		2432749	32772	0	0	0.0.0.0	0000000000000000
+assemblies	59	59	0x20000001	0x00000001	556	8	sc.stylizedwater2.runtime		2564073	32772	0	0	0.0.0.0	0000000000000000
+assemblies	65	65	0x20000001	0x00000001	594	12	AdministrationTools		2590212	32772	0	0	0.0.0.0	0000000000000000
+assemblies	68	68	0x20000001	0x00000001	612	4	System.Xml.Linq		2599406	32772	0	1	4.0.0.0	31BF3856AD364E35
+assemblies	82	82	0x20000001	0x00000001	674	5	LeanCommon		2652516	32772	0	0	0.0.0.0	0000000000000000
+assemblies	93	93	0x20000001	0x00000001	726	4	UnityEngine.DirectorModule		2672878	32772	0	0	0.0.0.0	0000000000000000
+assemblies	97	97	0x20000001	0x00000001	740	3	UnityEngine.AIModule		2676751	32772	0	0	0.0.0.0	0000000000000000
+assemblies	131	131	0x20000001	0x00000001	904	4	Unity.RenderPipeline.Universal.ShaderLibrary		2700096	32772	0	0	0.0.0.0	0000000000000000

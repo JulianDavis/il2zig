@@ -46,4 +46,65 @@ public class RealGameTests
         Assert.Equal(2, file.GetIndexWidthBytes(SemanticKind.GenericContainerIndex));
         Assert.Equal(4, file.GetIndexWidthBytes(SemanticKind.ParameterIndex));
     }
+
+    /// <summary>
+    /// Doc 12's M1 gate: a second tool agrees with the reader on the metadata itself, not just
+    /// its counts. The full-table comparison (every row of all six tables, 0 differences) is
+    /// recorded in docs/verified-games.md; this keeps a sampled 140 rows of it as a regression
+    /// check. Each row is rendered here in the dump's column layout and compared as a string.
+    /// </summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_RowsMatchIl2CppInspectorReduxDump()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        var expected = File.ReadAllLines(TestPaths.RealEthyrialMetadataRowsPath)
+            .Where(line => line.Length > 0 && !line.StartsWith('#'))
+            .ToList();
+        Assert.Equal(140, expected.Count);
+
+        foreach (var line in expected)
+        {
+            var table = line[..line.IndexOf('\t')];
+            var index = int.Parse(line.Split('\t')[1]);
+            Assert.Equal(line, $"{table}\t{RenderRow(file, table, index)}");
+        }
+    }
+
+    private static string RenderRow(MetadataFile md, string table, int i)
+    {
+        string S(int index) => index < 0 ? "<-1>" : md.GetString(index);
+
+        switch (table)
+        {
+            case "types":
+                var t = md.TypeDefinitions[i];
+                return $"{i}\t{S(t.NamespaceIndex)}\t{S(t.NameIndex)}\t{t.ByvalTypeIndex}\t{t.DeclaringTypeIndex}\t{t.ParentIndex}\t{t.GenericContainerIndex}\t{t.Flags}"
+                    + $"\t{t.FieldStart}\t{t.FieldCount}\t{t.MethodStart}\t{t.MethodCount}\t{t.EventStart}\t{t.EventCount}\t{t.PropertyStart}\t{t.PropertyCount}"
+                    + $"\t{t.NestedTypesStart}\t{t.NestedTypeCount}\t{t.InterfacesStart}\t{t.InterfacesCount}\t{t.VtableStart}\t{t.VtableCount}\t{t.InterfaceOffsetsStart}\t{t.InterfaceOffsetsCount}"
+                    + $"\t{t.Bitfield}\t0x{t.Token:X8}";
+            case "methods":
+                var m = md.Methods[i];
+                return $"{i}\t{S(m.NameIndex)}\t{m.DeclaringType}\t{m.ReturnType}\t0x{m.ReturnParameterToken:X8}\t{m.ParameterStart}\t{m.GenericContainerIndex}\t0x{m.Token:X8}\t{m.Flags}\t{m.Iflags}\t{m.Slot}\t{m.ParameterCount}";
+            case "fields":
+                var f = md.Fields[i];
+                return $"{i}\t{S(f.NameIndex)}\t{f.TypeIndex}\t0x{f.Token:X8}";
+            case "params":
+                var p = md.Parameters[i];
+                return $"{i}\t{S(p.NameIndex)}\t{p.TypeIndex}\t0x{p.Token:X8}";
+            case "images":
+                var im = md.Images[i];
+                return $"{i}\t{S(im.NameIndex)}\t{im.AssemblyIndex}\t{im.TypeStart}\t{im.TypeCount}\t{im.ExportedTypeStart}\t{im.ExportedTypeCount}\t{im.EntryPointIndex}\t0x{im.Token:X8}\t{im.CustomAttributeStart}\t{im.CustomAttributeCount}";
+            case "assemblies":
+                var a = md.Assemblies[i];
+                var n = a.Name;
+                return $"{i}\t{a.ImageIndex}\t0x{a.Token:X8}\t0x{a.ModuleToken:X8}\t{a.ReferencedAssemblyStart}\t{a.ReferencedAssemblyCount}\t{S(n.NameIndex)}\t{S(n.CultureIndex)}\t{n.PublicKeyIndex}\t{n.HashAlg}\t{n.HashLen}\t{n.Flags}\t{n.Major}.{n.Minor}.{n.Build}.{n.Revision}\t{Convert.ToHexString(BitConverter.GetBytes(n.PublicKeyToken))}";
+            default:
+                throw new InvalidOperationException($"unknown table '{table}' in the Redux dump");
+        }
+    }
 }
