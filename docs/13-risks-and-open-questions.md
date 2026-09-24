@@ -26,6 +26,12 @@ correct the offsets are.
   The residual risk is entirely on the **ZLS** side, which is still unmeasured — and since
   [G2](00-vision-scope.md#goals) makes slow completion a P1 bug, that is the part of R1 that was
   always the real danger. Measure it before the emitter ships.
+- **Status after S-1's ZLS measurement (2026-09-24):** R1 has **not materialised** at Ethyrial's
+  scale. Member completion is under 1 ms. The whole-barrel `app.` list costs about 16 µs per type.
+  That gives ~127 ms p95 at a default-preset barrel (~8k types) and 449–475 ms p95 unfiltered (21k
+  types with realistic names), both under the 500 ms budget. What's left of R1 is "a much bigger
+  game with `--preset all`", and the existing first fallback (filters) covers it. R1 stays on the
+  list because the margin in the unfiltered case is thin.
 
 ### R2 — Silently wrong field offsets
 
@@ -118,8 +124,8 @@ Decide these before the milestone in the right-hand column.
 | Q1 | Should `Fields` flatten inherited fields, or nest `base: Parent.Fields`? | Flatten (matches runtime layout; one struct per type) | M4 |
 | Q2 | Should generated wrappers be `inline fn` or `fn`? | `inline` — no frame, RVA folds into the call. Revisit if it bloats code size or hurts debuggability | M4 |
 | Q3 | Emit `?*T` (nullable) or `*T` for reference-typed fields? | `?*T` — managed references really are nullable, and forcing the unwrap catches real bugs | M4 |
-| Q4 | Default `--preset`? | `game` (Assembly-CSharp\* + UnityEngine.CoreModule). Depends on S-1 | M4 |
-| Q5 | Does the 25k-line `app.zig` barrel itself need splitting? | No — parsing it is cheap. Revisit only if S-1 shows ZLS struggles | M4 |
+| Q4 | Default `--preset`? What does `game` select? | `game` stays the default, but it can't be defined as `Assembly-CSharp*`. Ethyrial has no such image; its code is in `Game.dll`, `RPGLibrary.dll`, etc. (asmdefs). Leaning: every non-framework image + `UnityEngine.CoreModule` (8,045 types on Ethyrial, ~127 ms ZLS p95). See [S-1's M3 finding](spikes/S-1-sharding.md#finding-for-m3-the-game-preset-misses-this-games-code) | M3 (I-8) |
+| Q5 | Does the 25k-line `app.zig` barrel itself need splitting? | No. S-1 measured ZLS: splitting the barrel can't help, because the whole-barrel list is the cost, and shard count makes no difference | Resolved (S-1, 2026-09-24) |
 | Q6 | Should `il2zig` ship pre-built schemas, or require `schema import` locally? | Ship them; `import` is the fallback for new versions | M6 |
 | Q7 | Attribute decoding — worth it? | Only for doc comments. Cut if it fights back | M5 |
 | Q8 | Proxy-DLL loading — build it? | No, unless the injector proves insufficient | M8 |
@@ -135,7 +141,7 @@ what it is tends to be the first thing forgotten.
 
 | ID | Question | Doc | Status |
 |---|---|---|---|
-| S-1 | Zig/ZLS scalability at 150k declarations | [spike](spikes/S-1-sharding.md) | ◐ **build side resolved** — laziness holds, 12–14 s cold vs a 120 s budget. **ZLS unmeasured; still gates the emitter.** |
+| S-1 | Zig/ZLS scalability at 150k declarations | [spike](spikes/S-1-sharding.md) | ☑ resolved — build: laziness holds, 12–14 s cold vs a 120 s budget. ZLS (2026-09-24): member completion < 1 ms; `app.` p95 ~127 ms at a default-preset barrel, 449–475 ms unfiltered, vs a 500 ms budget |
 | S-2 | Value-type field offset convention | [06 §4](06-symbol-model.md#4-field-offset-adjustment) | ☐ open — before M4 |
 | S-3 | MSVC target → VS-debuggable PDBs | [spike](spikes/S-3-pdb-debugging.md) | ◐ PDB emission confirmed for `-gnu`; VS resolution needs a human. Deferred — blocks nothing |
 | S-4 | `il2cpp_class_get_static_field_data` availability | [07 §11](07-zig-emitter.md#11-spikes) | ☐ open — M5 |

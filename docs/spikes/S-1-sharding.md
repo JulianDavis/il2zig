@@ -1,9 +1,16 @@
 # S-1 — Is a 150k-decl Zig tree usable?
 
-**Status:** partially resolved · **conclusion corrected on review — see §Review below**
-**Date:** 2026-09-20   **Zig:** 0.16.0
+**Status:** ☑ **resolved** · build side 2026-09-20 (conclusion corrected on review, see §Review) ·
+ZLS side 2026-09-24 (see §ZLS completion latency — measured)
+**Date:** 2026-09-20, 2026-09-24   **Zig:** 0.16.0   **ZLS:** 0.16.0
 
-> **Reviewer's note (read this first).** The measurements in this write-up are sound and
+> **ZLS result (2026-09-24, read this first).** Completion passes the S6 budget (p95 < 500 ms).
+> Member completion (`app.Foo.`, `obj.`) takes under 1 ms p95. The whole-barrel `app.` list scales
+> linearly with barrel size. At 25,000 types with realistic name lengths it is 449–475 ms p95, just
+> under budget. At the ~8,000 types a default preset gives Ethyrial it is 126–128 ms p95. Sharding
+> granularity makes no difference to ZLS either. Details and caveats in the last section.
+
+> **Reviewer's note (build side).** The measurements in this write-up are sound and
 > reproduce. **The mechanism conclusion is not.** The laziness tests below used a *bare undeclared
 > identifier* as the planted error, which fails at AstGen time for every file in the import graph
 > and therefore cannot distinguish lazy from eager analysis. Re-tested with a Sema-level error,
@@ -307,7 +314,7 @@ budgets:
 |---|---|---|---|
 | [S5](../00-vision-scope.md#success-criteria) `zig build` | < 120 s | 12.4–14.1 s cold | **pass, ~9× headroom** |
 | Doc 07 §10 incremental | < 10 s | 3.7–4.2 s | **pass** |
-| [S6](../00-vision-scope.md#success-criteria) ZLS completion p95 | < 500 ms | not measured | **open** |
+| [S6](../00-vision-scope.md#success-criteria) ZLS completion p95 | < 500 ms | ~127 ms at a default-preset barrel; 449–475 ms unfiltered (measured 2026-09-24, see below) | **pass** |
 
 ## What is still genuinely open
 
@@ -323,8 +330,111 @@ ZLS 0.16.0-dev is installed (see the path in
 harness. **This should be done before the emitter ships**, and it is the one piece of S-1 that
 still gates anything.
 
+*Done 2026-09-24. See the next section.*
+
 ## Note on `--max-decls-per-file`
 
 The doc 07 §2.1 (200) vs. doc 10 §2 (400) contradiction is real and correctly flagged. This spike
 shows performance does not discriminate between them, so resolve it on diff-locality and
 file-count grounds — unchanged from the write-up's own recommendation 2.
+
+---
+
+# ZLS completion latency — measured
+
+**2026-09-24 · ZLS 0.16.0 (release) · Zig 0.16.0**
+
+## Harness
+
+`spikes/s1-sharding/zls-bench/` is a standalone .NET console app, not part of `il2zig.sln`. It
+drives `zls.exe` over stdio LSP the way an editor does:
+
+1. `initialize` with the spike project as the workspace root, then `initialized`. The only ZLS
+   config is `zig_exe_path` (the pinned Zig) and `enable_build_on_save = false`.
+2. `didOpen` on `src/main.zig`, with one probe line inserted inside `main()`.
+3. **Cold:** request completion at `app.` repeatedly (100 ms apart) until the answer contains the
+   whole barrel. The early answers are empty while ZLS runs the build runner to learn that `app` is
+   a module.
+4. **Warm:** for each of three probe sites, 30 × (full-text `didChange` of `main.zig`, then one
+   `textDocument/completion`). That makes ZLS re-analyse the edited document each time, the way it
+   does while someone types.
+
+The probe sites are `app.` (the whole barrel), `app.<Type>.` (static members) and `b.` (instance
+members of a local whose type is a barrel type).
+
+Latency is measured on the client, from the request being written to the response being parsed.
+That includes serialising and parsing the JSON response, so it is slightly pessimistic, which is
+the right direction for a budget check. Repro:
+
+```
+cd spikes/s1-sharding/zls-bench
+dotnet run -c Release -- <zls.exe> <zig.exe> ../b-125x200 30
+```
+
+## Results
+
+**Synthetic names** (`Type_00001`, 10 characters), 25,000 types, the three variants from above:
+
+| Variant | `app.` p50 / p95 / max | `app.Type_12500.` p95 | `b.` p95 | `app.` response | ZLS peak RSS |
+|---|---|---|---|---|---|
+| (a) 1 × 25,000 | 345 / 390 / 410 ms | 0.3 ms | 0.3 ms | 5.2 MB | 431 MB |
+| (b) 125 × 200 | 363 / 425 / 428 ms | 0.3 ms | 0.4 ms | 5.2 MB | 432 MB |
+| (c) 1250 × 20 | 352 / 381 / 382 ms | 0.3 ms | 0.4 ms | 5.2 MB | 467 MB |
+
+**Realistic names.** Ethyrial's mangled `Namespace_Type` names average **30.6 characters** (max
+114). Every item repeats its name four times (label, sortText, filterText, newText), so name length
+drives response size. These runs are the (b) layout with every type renamed to
+`Some_Namespace_Path_Type_NNNNN` (30 characters). Two runs each:
+
+| Barrel size | `app.` p50 / p95 / max | member p95 | `app.` response | ZLS peak RSS |
+|---|---|---|---|---|
+| 25,000 types | 375 / 449 / 607 ms · 388 / 475 / 478 ms | 0.3–0.4 ms | 7.0 MB | 441 MB |
+| 8,000 types | 108 / 126 / 126 ms · 105 / 128 / 160 ms | 0.3–0.4 ms | 2.2 MB | 143 MB |
+
+**Cold open:** the first time ZLS ever sees a project it takes 9–15 s to produce the full `app.`
+list. That is almost all ZLS compiling and running the build runner. Once that is cached, reopening
+any variant takes **0.7–1.9 s**. This cost is paid once per project, not per keystroke.
+
+## What it means
+
+- **S6 passes.** S6 is defined "with default filters". Under any plausible default preset,
+  Ethyrial's barrel holds 4,400–8,000 types (see the preset finding below), which gives **~127 ms
+  p95, about 4× headroom**. Even the unfiltered worst case (all 21k types, realistic names) stays
+  under 500 ms p95. It has little margin, though, and one sample reached 607 ms.
+- **Only the whole-barrel `app.` list is expensive**, and it costs roughly **16 µs per type**.
+  Member completion stays under a millisecond at every scale, because ZLS resolves one type's
+  members lazily. The editor filters the `app.` list on the client as you keep typing (`app.Pla…`),
+  so only the keystroke right after `app.` pays the cost.
+- **Sharding is not a ZLS lever either.** (a), (b) and (c) are within noise of each other, which
+  matches the build side. Resolve `--max-decls-per-file` on diff-locality grounds, as above.
+- **The levers that do work, if a bigger game needs them:** a smaller barrel (filters) and shorter
+  names. R1's fallback order stands, and nothing needs redesigning.
+- **ZLS's own memory scales with barrel size** too: ~440 MB at 25k types, ~140 MB at 8k.
+
+## Finding for M3: the `game` preset misses this game's code
+
+Doc 06 §6 defines `--preset game` as `Assembly-CSharp*` + `Assembly-CSharp-firstpass*` +
+`UnityEngine.CoreModule`. **Ethyrial has no `Assembly-CSharp.dll`.** Its game code is split across
+assembly-definition assemblies: `Game.dll` (2,789 types, the largest image in the build),
+`RPGLibrary.dll` (568), `AdministrationTools.dll`, `RPGAdministration.dll`, `PowerBooks.dll` and
+others. So as written, the default preset would emit `UnityEngine.CoreModule` and none of the
+game's own code.
+
+Unity projects that use assembly definitions are common, so this isn't a quirk of one game. The
+preset needs a rule that doesn't depend on the name `Assembly-CSharp`. One option is "every image
+that isn't a known framework assembly" (`System*`, `Unity*`, `UnityEngine*`, `mscorlib`, `Mono*`,
+`netstandard`, `Microsoft*`, …) + `UnityEngine.CoreModule`. On Ethyrial that is **8,045 types**,
+which is the 8k barrel measured above. This is I-8's decision to make in M3, and
+[Q4](../13-risks-and-open-questions.md#2-open-questions) now carries it.
+
+## Caveats
+
+- The types are synthetic: 2 fields and 6 methods each. That doesn't matter for the `app.` list,
+  whose items are names only; the barrel lines carry no doc comments in doc 07 §2's shape either.
+  Real types have more members, so `app.Foo.` lists will be longer than 9 items, but that stays
+  per type and small.
+- Measured on one machine, with no other editor load. ZLS was driven directly, not through VS
+  Code. The editor adds its own rendering and filtering on top, which this does not measure.
+- The unfiltered 25k case is close enough to budget that a game much bigger than Ethyrial, run
+  with `--preset all`, would exceed it. That is a filtering problem, and R1's first fallback
+  already covers it.
