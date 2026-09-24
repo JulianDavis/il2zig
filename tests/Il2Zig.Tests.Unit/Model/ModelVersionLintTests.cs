@@ -36,8 +36,13 @@ public sealed partial class ModelVersionLintTests
 
                     // The provenance record is the one sanctioned carrier, and the tool's own
                     // version (not the metadata's) is legitimately named ToolVersion.
+                    // SymbolsFormatVersion (added M3, Emit/Json/) is symbols.json's own on-disk
+                    // format version — a serialisation-format concern, not a metadata version, and
+                    // narrowly named so it can't be confused with one; extended here rather than
+                    // widening the regex.
                     if (code.Contains("MetadataVersion", StringComparison.Ordinal)
-                        || code.Contains("ToolVersion", StringComparison.Ordinal))
+                        || code.Contains("ToolVersion", StringComparison.Ordinal)
+                        || code.Contains("SymbolsFormatVersion", StringComparison.Ordinal))
                     {
                         continue;
                     }

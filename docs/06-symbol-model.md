@@ -377,11 +377,15 @@ project is the difference between a 20-second and a 4-minute build.
 ```toml
 # il2zig.toml
 [select]
-images  = ["Assembly-CSharp*", "Assembly-CSharp-firstpass*", "UnityEngine.CoreModule"]
+preset  = "game"            # game (default) | all | minimal — see below
 include = ["Game.*", "UnityEngine.Vector*", "UnityEngine.GameObject", "UnityEngine.Transform"]
-exclude = ["*.<>c*", "*__DisplayClass*"]
+exclude = ["*<>c*", "*__DisplayClass*"]
 depth   = "signatures"      # none | signatures | transitive
 ```
+
+`--images` overrides the preset's image selection with an explicit glob list (`["Assembly-CSharp*",
+"UnityEngine.CoreModule"]` if your project happens to be a single-file `Assembly-CSharp.dll` build —
+most aren't, see below); leave it unset to use the preset.
 
 `depth` controls **what happens to types referenced by included symbols but not themselves
 included**:
@@ -392,8 +396,121 @@ included**:
 | `signatures` *(default)* | Such types are emitted as **name + layout only** (no methods). You can read their fields; you can't call them. Cheap and usually enough. |
 | `transitive` | Pull in the full closure. Correct, slow, huge. |
 
-Presets: `--preset game` (the default above), `--preset all`, `--preset minimal`
-(only `Assembly-CSharp`, `depth = none`).
+### 6.1 Presets, and Q4's decision
+
+**Decided M3, 2026-09-24** (doc 13 Q4). `Assembly-CSharp*` cannot be the rule: it names a Unity
+default that a project using assembly definitions (asmdefs) never produces. Ethyrial has no
+`Assembly-CSharp.dll` at all — its own code lives in `Game.dll` (2,789 types), `RPGLibrary.dll`
+(568), `AdministrationTools.dll`, and a long tail of small game-specific and vendored-but-bundled
+assemblies (S-1's M3 finding). Asmdef-split projects are common, not a quirk of one game, so the
+rule has to be independent of any particular assembly name.
+
+- **`--preset game`** *(default)* — every image that is **not** a recognised framework image
+  (§6.2), **plus `UnityEngine.CoreModule`** explicitly (every game references `GameObject` /
+  `Transform` / `MonoBehaviour` from it, and without it a generated mod can't even declare a
+  `MonoBehaviour` subclass signature — `CoreModule` itself otherwise matches the `UnityEngine.*`
+  framework glob). `depth = "signatures"`. Default excludes (`*<>c*`, `*__DisplayClass*`; not
+  `*.<>c*` — a compiler-generated closure is always nested, and doc 06's `FullName` joins a
+  nested type with `+`, not `.`, so a leading `*.` pattern would exclude nothing real — fixed
+  after coordinator review, M3).
+- **`--preset minimal`** — the same non-framework images, **without** the `CoreModule` carve-out.
+  `depth = "none"`. Same default excludes.
+- **`--preset all`** — every image. `depth = "transitive"`. No excludes — the complete,
+  unfiltered dump.
+
+`--images <glob,...>` overrides a preset's image selection with an explicit list, for the (now
+known to be uncommon) case where a project really is a single `Assembly-CSharp.dll` build, or for
+picking out a specific subset of images by hand.
+
+### 6.2 Framework-image classification
+
+The glob list that decides whether an image is "framework" (BCL/Unity-runtime, never game code)
+for `game`/`minimal`'s "every non-framework image" rule (implemented in
+`Model/Select/SelectOptions.cs`, `FrameworkImages`), matched against the image name with its
+extension stripped:
+
+`mscorlib`, `netstandard`, `System`, `System.*`, `Mono.*`, `Microsoft.*`, `Unity.*`, `UnityEngine`,
+`UnityEngine.*`.
+
+Justification per entry: `mscorlib`/`netstandard` are the BCL image names IL2CPP ships verbatim;
+`System`/`System.*` is the rest of the BCL; `Mono.*` is Mono runtime support IL2CPP's base class
+library bundles; `Microsoft.*` covers BCL-adjacent Microsoft assemblies (`Microsoft.CSharp`,
+dependency-injection/logging packages some games reference) that are never a game's own code;
+`Unity.*` is Unity's package-manager naming convention for engine/runtime packages
+(`Unity.TextMeshPro`, `Unity.Burst`, `Unity.Mathematics`, …) — framework in the same sense as
+`UnityEngine.*`, just spelled differently; `UnityEngine`/`UnityEngine.*` is the engine runtime and
+its per-module assemblies.
+
+**Measured on Ethyrial** (v39, 162 images, 20,999 types total):
+
+| Preset | Images | Types |
+|---|---:|---:|
+| `all` | 162 | 20,999 |
+| `game` | 57 | 8,334 |
+| `minimal` | 56 | 7,277 |
+
+I-8's stated acceptance criterion was "`minimal` on a real game yields < 5k types". **That does
+not hold on Ethyrial: `minimal` yields 7,277.** The framework-image classification above is not
+bent to hit the target — the shortfall is real and its cause is visible in the per-image table
+(doc 12/this report): Ethyrial bundles a large amount of third-party, non-Unity, non-BCL
+middleware directly as top-level images rather than folding it into `Game.dll` — `Sentry.dll` and
+nine `Sentry.System.*`/`Sentry.Microsoft.*` shims (Sentry's own vendored BCL polyfills, ~1,100
+types together), `MagicaClothV2.dll` (361), `Newtonsoft.Json.dll` (308), `UniTask.dll` (291),
+`UnityGLTFScripts.dll`/`GLTFSerialization.dll`/`UnityGLTF.*` (~440), `OSA.*` (three images, ~465),
+`ZLinq.dll` (225), `DOTween.dll`/`DOTweenPro.dll` (215). None of these are `System.*`, `Mono.*`,
+`Unity.*` or `UnityEngine.*` by name, so none match the framework glob, and none of them are code
+this particular game's author wrote — they are exactly the kind of dependency a `minimal` preset
+exists to let you exclude by hand with `--images`, but the automatic rule can't distinguish "a
+third-party library the game vendors" from "a game-specific asmdef" by name alone. Revisit if this
+turns out to generalise beyond one game — see doc 13 Q4's follow-up note.
+
+**Decision (doc 13 Q4, recorded by the tech lead, 2026-09-24): keep the definition as measured.**
+The "< 5k types" acceptance target was written assuming an `Assembly-CSharp`-only game; Ethyrial's
+extra ~2,300 types are genuinely non-framework, vendored third-party middleware, not a
+classification bug. S-1 measured ~127 ms ZLS p95 at the 8k-type `game` preset, comfortably under
+budget, so there is no performance case for a curated middleware glob list — only a maintenance
+cost with no payoff. I-8's acceptance (§8) is revised to: **`minimal` selects no framework image
+and strictly fewer types than `game`** (Ethyrial: 7,277 vs 8,334), not a fixed absolute number.
+
+### 6.3 By-value fields override `depth` — layout closure
+
+**Non-negotiable #1** (generated project must compile clean, zero edits) and **R2** ("wrong is
+worse than missing", [doc 13](13-risks-and-open-questions.md#r2--silently-wrong-field-offsets))
+both bind here, and neither the `none`/`signatures`/`transitive` table above nor §6.1's presets are
+enough on their own to satisfy them: a field whose type is a `struct` or `enum` is embedded **by
+value** inside its declaring type's own memory — it is not a reference or a pointer, so the
+declaring type's layout is not just incomplete without the field type's layout, it is *impossible*
+to compute. Two concrete failures follow if this is left to depth/preset filtering alone:
+
+- **`depth = "signatures"`:** the one-hop rule above only scans a `Full` type's direct references.
+  A `LayoutOnly` type's *own* by-value struct fields are never scanned, so a chain
+  `Game.A` (Full) → field `B b` (struct, pulled in as `LayoutOnly`) → field `C c` (struct) leaves
+  `C` at `None`, and `B` — despite being `LayoutOnly` — can't actually be laid out.
+- **`depth = "none"`:** a `Full` type with a by-value struct field from an excluded image leaves
+  that struct at `None` by design (that's what `none` means for referenced types) — but this time
+  the type doing the referencing is `Full`, and it can't be emitted correctly either.
+
+**The rule, applied after the depth-based pass above, at every depth including `none`, and
+overriding `none`'s "leave referenced types at `None`" behaviour specifically for this case:**
+starting from every type whose `Emit` is already `Full` or `LayoutOnly`, walk its **instance**
+fields whose type is by-value —
+
+- a `TypeRef.Definition` whose target's `Kind` is `Struct` or `Enum`, or
+- a `TypeRef.GenericInstance` whose *open* type is a `Struct` (the open definition is marked; the
+  type **arguments are not walked further** — a generic instance's layout is approximate regardless,
+  doc 06 §1.1, so there is nothing exact left to propagate through them) —
+
+and mark each such target **at least `LayoutOnly`** (never downgrade an existing `Full`), repeating
+transitively over the newly-marked types' own instance fields until a fixed point. `Pointer`,
+`ByRef`, `SzArray`/`MdArray` and any reference-typed (`Class`/`Interface`/`Delegate`) field type
+break the chain — they hold an address, not the bytes, so they need no layout and must not pull
+their target in. Static, thread-static and literal fields also break it: they're accessed through
+storage, never embedded in the containing instance.
+
+This can only ever *add* `LayoutOnly` marks a depth/preset choice would otherwise have withheld —
+it never removes one a user asked for, and it never promotes anything to `Full` (a by-value
+struct's own methods are still governed by the ordinary depth rules). It is implemented as
+`FilterPass.ApplyByValueLayoutClosure` (`Model/Select/FilterPass.cs`).
 
 Whatever is excluded, **the IR still contains it** — filtering marks symbols with
 `Emit = false` rather than deleting them, so `symbols.json` stays complete for researchers and
@@ -429,6 +546,6 @@ to 12 bytes for the colliding pair.
 | I-5 `RequiresRealMethodInfo` | S | I-4 | Shared-code detection finds the known shared groups in a fixture |
 | I-6 Naming: sanitisation + escaping | M | — | Nasty-name corpus (100 hand-picked obfuscated names) round-trips through `zig fmt` |
 | I-7 Naming: overloads + collisions | M | I-6 | Deterministic across two runs; drift test shows no spurious renames |
-| I-8 Filtering + presets + `depth` | M | I-2 | `minimal` preset on a real game yields < 5k types |
+| I-8 Filtering + presets + `depth` | M | I-2 | `minimal` selects no framework image and strictly fewer types than `game`; Ethyrial: 7,277 vs 8,334 (revised M3, §6.1's decision — the original "< 5k types" target assumed an `Assembly-CSharp`-only game) |
 | I-9 Stable ids | S | I-6 | Ids identical across two builds of the sample game where signatures are unchanged |
 | I-10 Model differ (for drift reports) | M | I-9 | Added/removed/moved/changed classified correctly on a crafted pair |
