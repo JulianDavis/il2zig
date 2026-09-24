@@ -33,6 +33,96 @@ public class RealGameTypeDecoderTests
         return (metadata, image, resolved);
     }
 
+    /// <summary>A2.0 item 1 (coordinator review): every primitive-shorthand tag's ECMA type, per
+    /// ECMA-335 §II.23.1.16 (matches every mainstream IL2CPP/Mono tool's own mapping table).
+    /// <c>Object</c> and <c>TypedByRef</c> are included even though ECMA calls their signature
+    /// elements <c>OBJECT</c>/<c>TYPEDBYREF</c> rather than giving them a distinct primitive-type
+    /// short name — both still resolve to a real, well-known BCL type.</summary>
+    private static readonly Dictionary<Il2CppTypeEnum, (string Namespace, string Name)> PrimitiveEcmaTypes = new()
+    {
+        [Il2CppTypeEnum.Void] = ("System", "Void"),
+        [Il2CppTypeEnum.Boolean] = ("System", "Boolean"),
+        [Il2CppTypeEnum.Char] = ("System", "Char"),
+        [Il2CppTypeEnum.I1] = ("System", "SByte"),
+        [Il2CppTypeEnum.U1] = ("System", "Byte"),
+        [Il2CppTypeEnum.I2] = ("System", "Int16"),
+        [Il2CppTypeEnum.U2] = ("System", "UInt16"),
+        [Il2CppTypeEnum.I4] = ("System", "Int32"),
+        [Il2CppTypeEnum.U4] = ("System", "UInt32"),
+        [Il2CppTypeEnum.I8] = ("System", "Int64"),
+        [Il2CppTypeEnum.U8] = ("System", "UInt64"),
+        [Il2CppTypeEnum.R4] = ("System", "Single"),
+        [Il2CppTypeEnum.R8] = ("System", "Double"),
+        [Il2CppTypeEnum.String] = ("System", "String"),
+        [Il2CppTypeEnum.Object] = ("System", "Object"),
+        [Il2CppTypeEnum.I] = ("System", "IntPtr"),
+        [Il2CppTypeEnum.U] = ("System", "UIntPtr"),
+        [Il2CppTypeEnum.TypedByRef] = ("System", "TypedReference"),
+    };
+
+    /// <summary>
+    /// A2.0 item 1 (coordinator review of f223d8d): the earlier commit's "primitive klass" finding
+    /// rested on 6 spot-checked kinds. That is not enough — if the payload's
+    /// <c>TypeDefinitionIndex</c> slot were ever <c>0</c> or garbage, it would silently resolve to
+    /// typedef 0 (<c>&lt;Module&gt;</c>), exactly the "plausible garbage" doc 03 §4.3 forbids. This
+    /// checks EVERY <c>types[]</c> entry carrying one of the 18 primitive-shorthand tags: the
+    /// resolved typedef's namespace and name must equal the ECMA type for that tag. Zero mismatches
+    /// expected.
+    /// </summary>
+    [SkippableFact]
+    public void DecodeAll_RealEthyrialTypes_EveryPrimitiveKlassPayloadResolvesToItsEcmaType()
+    {
+        SkipIfRealGameMissing();
+        var (metadata, image, resolved) = LoadReal();
+        try
+        {
+            var result = Il2CppTypeDecoder.DecodeAll(image, resolved.TypesVa, resolved.TypesCount, resolved.Schema);
+            Assert.Empty(result.Failures);
+
+            var checkedCount = 0;
+            var mismatches = new List<string>();
+            foreach (var t in result.Types)
+            {
+                if (!PrimitiveEcmaTypes.TryGetValue(t.Kind, out var expected))
+                {
+                    continue;
+                }
+
+                checkedCount++;
+                if (t.Payload is not Il2CppTypePayload.Klass klass)
+                {
+                    mismatches.Add($"types[va=0x{t.Va:X}] kind={t.Kind}: no Klass payload at all");
+                    continue;
+                }
+
+                if (klass.TypeDefinitionIndex < 0 || klass.TypeDefinitionIndex >= metadata.TypeDefinitions.Length)
+                {
+                    mismatches.Add($"types[va=0x{t.Va:X}] kind={t.Kind}: klassIndex {klass.TypeDefinitionIndex} out of range");
+                    continue;
+                }
+
+                var typeDef = metadata.TypeDefinitions[klass.TypeDefinitionIndex];
+                var actualNs = metadata.GetString(typeDef.NamespaceIndex);
+                var actualName = metadata.GetString(typeDef.NameIndex);
+                if (actualNs != expected.Namespace || actualName != expected.Name)
+                {
+                    mismatches.Add($"types[va=0x{t.Va:X}] kind={t.Kind}: klassIndex {klass.TypeDefinitionIndex} = "
+                        + $"'{actualNs}.{actualName}', expected '{expected.Namespace}.{expected.Name}'");
+                }
+            }
+
+            Assert.True(checkedCount > 100, $"expected > 100 primitive-shorthand types[] entries, checked {checkedCount}");
+            Assert.True(mismatches.Count == 0,
+                $"{mismatches.Count}/{checkedCount} primitive klass payload mismatches:\n" + string.Join('\n', mismatches.Take(20)));
+
+            Console.WriteLine($"Checked {checkedCount} primitive-shorthand types[] entries against their ECMA type, 0 mismatches.");
+        }
+        finally
+        {
+            image.Dispose();
+        }
+    }
+
     [SkippableFact]
     public void DecodeAll_RealEthyrialTypes_ZeroFailures_AndCountMatchesRedux()
     {
