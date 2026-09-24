@@ -23,3 +23,9 @@ indent_size = 4
 # CA1710 wants IReadOnlyCollection implementers to be named *Collection. "DiagnosticBag" is the
 # name this codebase and its docs use (doc 03 §4.1); "DiagnosticCollection" is worse at no gain.
 dotnet_diagnostic.CA1710.severity = none
+# CA1711/CA1716/CA1720 guard a public API against callers in other .NET languages (VB's `ByRef`,
+# a type named `String`). Il2Zig.Core has no such callers, and the IR's names are the design's own
+# vocabulary (doc 06 §1.4: TypeRef.ByRef, TypeRef.Pointer, PrimitiveKind.Char, TypeFlags).
+dotnet_diagnostic.CA1711.severity = none
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1720.severity = none

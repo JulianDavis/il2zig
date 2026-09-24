@@ -35,6 +35,29 @@ sealed record Provenance(
 header in every generated `.zig` file. When someone files a bug with a generated file attached,
 you can reproduce it exactly.
 
+> **The records in [`src/Il2Zig.Core/Model/`](../src/Il2Zig.Core/Model/) are authoritative** (M3,
+> 2026-09-24). The sketches in this section were written before them. Where the two differ, the
+> records win, for these reasons:
+>
+> - **Naming output has a home.** `TypeSymbol.FlatName`, `MethodSymbol.EmitName` and
+>   `FieldSymbol.EmitName` are `null` until the naming pass fills them in. The sketches had nowhere
+>   to put `Add__Int32` or `Fields_`.
+> - **Filtering output has a home.** `TypeSymbol.Emit` is `None | LayoutOnly | Full`. That covers
+>   §6's "`Emit = false`" and `depth = "signatures"`'s layout-only types. Filtering never rewrites a
+>   `TypeRef`. A `Definition` that points at a `None` type stays a `Definition`, and the emitter
+>   degrades it. `TypeRef.Opaque` is reserved for types the model could not resolve.
+> - **`BaseType` and `Interfaces` are `TypeRef`s**, not `TypeId`s, because
+>   `class Foo : List<int>` has a generic instance as its base.
+> - **`MethodKind` is the method's role** (`Ordinary`, `Constructor`, `StaticConstructor`,
+>   `Getter`, `Setter`, `EventAccessor`, `Operator`). Static, virtual and abstract are orthogonal to
+>   role, since a getter can be any of them. They stay in `Attributes`. Icall stays in
+>   `ImplAttributes`.
+> - **Constants are typed** (`ConstantValue`), not `object?`, so `symbols.json` round-trips.
+> - **`FieldStorage.Const` and `Literal` are one value, `Literal`.** ECMA-335 has no distinction.
+>   `Offset` is `int?` and is null for literal and thread-static fields.
+> - **`ParamModifier.Params` is not representable yet.** It needs custom-attribute decoding (M5).
+> - **`TypeKind.Array` is gone.** Arrays are `TypeRef`s, never type definitions.
+
 ### 1.1 Types
 
 ```csharp
