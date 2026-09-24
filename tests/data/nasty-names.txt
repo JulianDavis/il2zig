@@ -1,0 +1,204 @@
+# Doc 11 §5's hostile-name corpus: one identifier per line, collected from real obfuscated /
+# compiler-generated names plus every Zig 0.16 keyword, primitive name and il2zig reserved member
+# name. Every naming test in tests/Il2Zig.Tests.Unit/Model/Naming/ runs the whole corpus through
+# ZigIdentifiers.Format, and ZigFmtRoundTripTests emits a .zig file declaring every escaped name
+# here and runs the pinned `zig fmt --check` (and a parse/ast-check) on it (doc 11 §5's "must
+# survive zig fmt --check and the compile gate").
+#
+# Lines starting with '#' are comments and blank lines are ignored by the loader.
+
+# --- doc 11 §5's own list, verbatim -----------------------------------------------------------
+<Module>
+<>c__DisplayClass12_0
+<TakeDamage>b__3
+List`1
+.ctor
+op_Implicit
+fn
+comptime
+anyopaque
+Fields
+M
+日本語クラス
+A B
+"quoted"
+back\slash
+
+# --- more real compiler-generated / IL2CPP names --------------------------------------------
+<>c
+<>c__DisplayClass0_0
+<>c__DisplayClass8_1
+<Update>d__12
+<GetEnumerator>d__5
+<MoveNext>b__0
+MoveNext
+<>1__state
+<>2__current
+<>u__1
+<>9__1_0
+<>t__builder
+<>o__0.0
+CS$<>8__locals1
+$current
+value__
+.cctor
+op_Equality
+op_Inequality
+op_Addition
+op_Subtraction
+op_Explicit
+<PrivateImplementationDetails>
+<>f__AnonymousType0`2
+<>f__AnonymousType1`3
+Dictionary`2
+List`1[]
+Action`1
+Func`2
+Nullable`1
+<Start>b__14_0
+<.ctor>b__2_1
+<>__DisplayClass
+__DisplayClass12_0
+get_Item
+set_Item
+add_ValueChanged
+remove_ValueChanged
+op_LessThan
+op_GreaterThan
+
+# --- names starting with a digit -------------------------------------------------------------
+3DModel
+0x1
+123abc
+9Lives
+1
+42
+
+# --- non-ASCII ---------------------------------------------------------------------------------
+Ключ
+Ключ_Значение
+Ünïcödé
+café
+名前
+🎮Player
+Ｆｕｌｌｗｉｄｔｈ
+
+# --- quotes, backslashes, spaces ----------------------------------------------------------------
+plain with spaces
+"already quoted"
+trailing\
+\leading
+mixed\"quote
+a"b\c
+tab	separated
+
+# --- empty-ish / edge shapes ---------------------------------------------------------------------
+_
+__
+___
+_ctor
+_cctor
+
+# --- il2zig reserved member names (doc 06 §3.5, doc 07 §4.2) -------------------------------------
+Fields
+Statics
+Boxed
+M
+Self
+klass
+monitor
+fields
+klassOf
+statics
+image_name
+cs_namespace
+cs_name
+cs_full_name
+token
+instance_size
+__il2zig
+
+# --- every Zig 0.16 keyword (lib/std/zig/tokenizer.zig Token.keywords) ---------------------------
+addrspace
+align
+allowzero
+and
+anyframe
+anytype
+asm
+break
+callconv
+catch
+comptime
+const
+continue
+defer
+else
+enum
+errdefer
+error
+export
+extern
+fn
+for
+if
+inline
+noalias
+noinline
+nosuspend
+opaque
+or
+orelse
+packed
+pub
+resume
+return
+linksection
+struct
+suspend
+switch
+test
+threadlocal
+try
+union
+unreachable
+var
+volatile
+while
+
+# --- every Zig 0.16 primitive name (lib/std/zig/primitives.zig names) plus sized-integer examples --
+anyerror
+anyframe
+anyopaque
+bool
+c_int
+c_long
+c_longdouble
+c_longlong
+c_char
+c_short
+c_uint
+c_ulong
+c_ulonglong
+c_ushort
+comptime_float
+comptime_int
+f128
+f16
+f32
+f64
+f80
+false
+isize
+noreturn
+null
+true
+type
+undefined
+usize
+void
+u8
+i32
+u1
+i128
+u17
