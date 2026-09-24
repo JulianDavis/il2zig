@@ -256,15 +256,27 @@ public static class SanityChecks
         }
     }
 
-    /// <summary><c>IL2025</c>: a <c>MethodIndex</c> field (property get/set, event add/remove/raise)
-    /// is <c>-1</c> (no accessor) or a valid index into <c>methods</c>.</summary>
-    public static void CheckMethodIndexSentinelOrBound(DiagnosticBag bag, string table, int recordIndex, string field, int value, int methodsCount)
+    /// <summary>
+    /// <c>IL2025</c>: a <c>MethodIndex</c> field (property get/set, event add/remove/raise) is
+    /// <c>-1</c> (no accessor) or a valid index into its DECLARING TYPE's own method range —
+    /// <paramref name="declaringTypeMethodCount"/>, never the global <c>methods</c> table's count.
+    /// Confirmed against <c>GlobalMetadata.cpp</c>'s <c>GetPropertyInfo</c>/<c>GetEventInfo</c>,
+    /// both of which resolve these fields as <c>klass-&gt;methods[propertyDefinition-&gt;get]</c> —
+    /// a per-class array indexed from 0, not <c>methods[...]</c>. Bounding against the global
+    /// method count instead would accept almost any small mis-laid value (as long as it happened to
+    /// be < SOME type's method count somewhere in the file), so it must be checked per declaring
+    /// type — see <see cref="Metadata.MetadataReader"/>'s <c>ValidateNewTables</c>, which is what
+    /// actually resolves "declaring type" per property/event before calling this.
+    /// </summary>
+    public static void CheckMethodIndexSentinelOrBound(DiagnosticBag bag, string table, int recordIndex, string field, int value, int declaringTypeMethodCount)
     {
-        if (value != -1 && (value < 0 || value >= methodsCount))
+        if (value != -1 && (value < 0 || value >= declaringTypeMethodCount))
         {
             bag.Add(Severity.Error, DiagnosticCodes.MethodIndexOutOfRange,
-                $"{table}[{recordIndex}].{field} = {value} is neither -1 (no accessor) nor a valid index into methods (Count={methodsCount})",
-                suggestion: "the schema's field layout for this table is probably wrong — check offsets against MetadataDeserialization.cpp.");
+                $"{table}[{recordIndex}].{field} = {value} is neither -1 (no accessor) nor a valid index "
+                    + $"relative to its declaring type's own methodStart (that type's MethodCount={declaringTypeMethodCount})",
+                suggestion: "get/set/add/remove/raise are relative to the declaring type's methodStart (klass->methods[...] in "
+                    + "GlobalMetadata.cpp), not an absolute index into the methods table — check propertyStart/eventStart pairing.");
         }
     }
 

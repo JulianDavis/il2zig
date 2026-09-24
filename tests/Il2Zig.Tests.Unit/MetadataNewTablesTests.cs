@@ -58,9 +58,14 @@ public class MetadataNewTablesTests
         var fx = BuildFixture();
         var file = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemas()).Unwrap();
 
-        var prop = Assert.Single(file.Properties, p => file.GetString(p.NameIndex) == "Health");
-        var getter = file.Methods[prop.Get];
-        var setter = file.Methods[prop.Set];
+        // get/set are RELATIVE to the declaring type's own methodStart (GlobalMetadata.cpp:1218's
+        // GetPropertyInfo: klass->methods[propertyDefinition->get]), not absolute indices into
+        // `methods` — resolve via the declaring type, exactly as a real consumer must.
+        var declaringType = file.TypeDefinitions.Single(t => file.GetString(t.NameIndex) == "PlayerController");
+        var prop = file.Properties[declaringType.PropertyStart];
+        Assert.Equal("Health", file.GetString(prop.NameIndex));
+        var getter = file.Methods[declaringType.MethodStart + prop.Get];
+        var setter = file.Methods[declaringType.MethodStart + prop.Set];
         Assert.Equal("get_Health", file.GetString(getter.NameIndex));
         Assert.Equal("set_Health", file.GetString(setter.NameIndex));
     }
@@ -71,10 +76,12 @@ public class MetadataNewTablesTests
         var fx = BuildFixture();
         var file = MetadataReader.Read(fx.GlobalMetadataBytes.ToArray(), LoadSchemas()).Unwrap();
 
-        var evt = Assert.Single(file.Events, e => file.GetString(e.NameIndex) == "Died");
-        Assert.Equal("add_Died", file.GetString(file.Methods[evt.Add].NameIndex));
-        Assert.Equal("remove_Died", file.GetString(file.Methods[evt.Remove].NameIndex));
-        Assert.Equal("raise_Died", file.GetString(file.Methods[evt.Raise].NameIndex));
+        var declaringType = file.TypeDefinitions.Single(t => file.GetString(t.NameIndex) == "PlayerController");
+        var evt = file.Events[declaringType.EventStart];
+        Assert.Equal("Died", file.GetString(evt.NameIndex));
+        Assert.Equal("add_Died", file.GetString(file.Methods[declaringType.MethodStart + evt.Add].NameIndex));
+        Assert.Equal("remove_Died", file.GetString(file.Methods[declaringType.MethodStart + evt.Remove].NameIndex));
+        Assert.Equal("raise_Died", file.GetString(file.Methods[declaringType.MethodStart + evt.Raise].NameIndex));
         Assert.True(evt.TypeIndex >= 0); // resolves to the DiedHandler external stub's TypeIndex.
     }
 
@@ -146,13 +153,57 @@ public class MetadataNewTablesTests
         var before = MetadataReader.Read(bytes, schemas).Unwrap();
         var propRow = before.Properties.Single(p => before.GetString(p.NameIndex) == "Health");
 
-        // Corrupt the "get" MethodIndex field to a value far outside methods.Count. Properties are
-        // fixed 20 bytes: nameIndex(0)/get(4)/set(8)/attrs(12)/token(16); find this record's byte
-        // offset in the properties section and overwrite +0x04.
+        // Corrupt the "get" MethodIndex field to a value far outside even the global methods.Count,
+        // let alone the declaring type's own (much smaller) MethodCount. Properties are fixed 20
+        // bytes: nameIndex(0)/get(4)/set(8)/attrs(12)/token(16); find this record's byte offset in
+        // the properties section and overwrite +0x04.
         var propertiesEntry = FindHeaderEntry(bytes, "properties");
         var recordIndex = before.Properties.IndexOf(propRow);
         var offset = propertiesEntry.Offset + (recordIndex * 20) + 4;
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset, 4), 999_999);
+
+        var result = MetadataReader.Read(bytes, schemas);
+        Assert.Contains(result.Diagnostics, d => d.Code == DiagnosticCodes.MethodIndexOutOfRange);
+    }
+
+    /// <summary>
+    /// The check IL2025 replaces (bounding against the global <c>methods.Count</c>) would have
+    /// missed this: a value that is a valid absolute index into SOME other type's methods, but not
+    /// a valid index relative to ITS OWN declaring type's (much smaller) <c>MethodCount</c>. This is
+    /// exactly the class of bug the coordinator's review caught in 9155213 — reproduced here as a
+    /// fixture so it can never silently regress.
+    /// </summary>
+    [Fact]
+    public void Read_PropertyGetValidGloballyButInvalidRelativeToOwnType_ReportsIL2025()
+    {
+        // TypeA has 3 methods (global indices 0,1,2). TypeB has exactly 1 method (global index 3)
+        // and a property whose real, correct "get" value is 0 (relative to TypeB's own
+        // methodStart=3). global methods.Count is 4, so an absolute-bound check would accept "3" —
+        // in range for the whole table — while the correct per-type check must reject it (TypeB's
+        // own MethodCount is 1, so only 0 or -1 is valid).
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "TypeA", t => t
+                    .Method("M0", Prim.Void, rva: 0x3000)
+                    .Method("M1", Prim.Void, rva: 0x3010)
+                    .Method("M2", Prim.Void, rva: 0x3020))
+                .Type("Game", "TypeB", t => t
+                    .Method("get_Value", Prim.Int32, rva: 0x3030)
+                    .Property("Value", getMethodName: "get_Value")))
+            .Build();
+
+        var bytes = fx.GlobalMetadataBytes.ToArray();
+        var schemas = LoadSchemas();
+        var before = MetadataReader.Read(bytes, schemas).Unwrap(); // throws if the fixture itself has errors — sanity: correct as built.
+        var typeB = before.TypeDefinitions.Single(t => before.GetString(t.NameIndex) == "TypeB");
+        Assert.Equal(1, typeB.MethodCount);
+        var propRow = before.Properties[typeB.PropertyStart];
+        Assert.Equal(0, propRow.Get); // relative, not the absolute global index (3).
+
+        var propertiesEntry = FindHeaderEntry(bytes, "properties");
+        var recordIndex = typeB.PropertyStart;
+        var offset = propertiesEntry.Offset + (recordIndex * 20) + 4;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset, 4), 3); // valid globally, not relative to TypeB.
 
         var result = MetadataReader.Read(bytes, schemas);
         Assert.Contains(result.Diagnostics, d => d.Code == DiagnosticCodes.MethodIndexOutOfRange);

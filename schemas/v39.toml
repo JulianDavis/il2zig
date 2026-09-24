@@ -306,6 +306,12 @@ fields = [
 # kinds, so this struct is fixed-width regardless of any [compact_indices] entry. Field order from
 # GlobalMetadataFileInternals.h's Il2CppPropertyDefinition. Expected count on Ethyrial: 25,945
 # (docs/verified-games.md).
+#
+# get/set are RELATIVE to the declaring type's own methodStart, not absolute indices into methods
+# — confirmed at GlobalMetadata.cpp:1218's GetPropertyInfo, which resolves them as
+# `klass->methods[propertyDefinition->get]` (a per-class 0-based array). The declaring type is
+# whichever Il2CppTypeDefinition's [propertyStart, propertyStart+property_count) range contains a
+# given properties[] index.
 [struct.Il2CppPropertyDefinition]
 table  = "properties"
 fields = [
@@ -323,7 +329,9 @@ fields = [
 # not, and that is exactly the kind of thing this task warned about getting wrong. Confirmed by
 # GlobalMetadata.cpp's GetEventDefinitionFromIndex computing `serializedSize = events.size /
 # events.count` at runtime (a variable-stride read), unlike properties' fixed sizeof cast. Field
-# order from DeserializeEventDefinition. Expected count on Ethyrial: 505.
+# order from DeserializeEventDefinition. Expected count on Ethyrial: 505. add/remove/raise are
+# relative to the declaring type's own methodStart, exactly like Il2CppPropertyDefinition's get/set
+# (GlobalMetadata.cpp:1237's GetEventInfo) — see that struct's remarks above.
 [struct.Il2CppEventDefinition]
 table  = "events"
 fields = [

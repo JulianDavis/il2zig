@@ -81,11 +81,19 @@ public readonly record struct Il2CppImageDefinition(
 /// <summary>One <c>properties</c> row (20 bytes on disk, v39, always fixed-width — see
 /// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppPropertyDefinition]</c> remarks for why this struct,
 /// unlike <see cref="Il2CppEventDefinition"/>, never varies with ADR-0008's compact widths).
-/// <see cref="Get"/>/<see cref="Set"/> are <c>-1</c> when the property has no getter/setter.</summary>
+/// <see cref="Get"/>/<see cref="Set"/> are <c>-1</c> when the property has no getter/setter, and
+/// otherwise are indices RELATIVE to the declaring <c>Il2CppTypeDefinition</c>'s own
+/// <c>methodStart</c> (<c>GlobalMetadata.cpp</c>'s <c>GetPropertyInfo</c> resolves them as
+/// <c>klass-&gt;methods[propertyDefinition-&gt;get]</c>, a per-class 0-based array) — never an
+/// absolute index into the global <c>methods</c> table. The declaring type is the one whose
+/// <c>[propertyStart, propertyStart+property_count)</c> range contains this record's own index.</summary>
 public readonly record struct Il2CppPropertyDefinition(int NameIndex, int Get, int Set, uint Attrs, uint Token);
 
 /// <summary>One <c>events</c> row (20 bytes + the file's compact <c>TypeIndex</c> width, v39). See
-/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppEventDefinition]</c> remarks.</summary>
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppEventDefinition]</c> remarks.
+/// <see cref="Add"/>/<see cref="Remove"/>/<see cref="Raise"/> are relative to the declaring type's
+/// own <c>methodStart</c>, exactly like <see cref="Il2CppPropertyDefinition.Get"/>/<see cref="Il2CppPropertyDefinition.Set"/>
+/// — see that type's remarks.</summary>
 public readonly record struct Il2CppEventDefinition(
     int NameIndex, int TypeIndex, int Add, int Remove, int Raise, uint Token);
 

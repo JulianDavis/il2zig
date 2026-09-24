@@ -71,20 +71,103 @@ public class RealGameTests
         Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.EventCount), file.Events.Length);
         Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.NestedTypeCount), file.NestedTypes.Length);
         Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.InterfacesCount), file.Interfaces.Length);
+    }
 
-        // Spot check (coordinator's brief): pick a known type and confirm its property/getter/
-        // setter decode to sensible, ECMA-consistent method names — not just in-bounds indices.
-        // Vector3 (mscorlib-adjacent UnityEngine.CoreModule struct) always ships with a settable
-        // "x"/"y"/"z"-backed API in every Unity build; use any type that has >= 1 property with
-        // both a getter and a setter as the sample instead of hardcoding a name that could rename
-        // across a game update.
-        var sampleType = file.TypeDefinitions.First(t => t.PropertyCount > 0);
-        var sampleProp = file.Properties[sampleType.PropertyStart];
-        Assert.StartsWith("get_", file.GetString(file.Methods[sampleProp.Get].NameIndex), StringComparison.Ordinal);
-        if (sampleProp.Set != -1)
+    /// <summary>
+    /// M3 slice A1(a)'s exhaustive oracle (coordinator review, replacing a single hand-picked spot
+    /// check after 9155213): for EVERY property/event on EVERY type in the real file, its
+    /// get/set/add/remove/raise — resolved relative to the declaring type's own <c>methodStart</c>,
+    /// per <c>GlobalMetadata.cpp</c>'s <c>GetPropertyInfo</c>/<c>GetEventInfo</c> — must name a
+    /// method whose own name is exactly the accessor prefix + the property/event's simple name.
+    /// This is the strongest cheap evidence available that both the struct layout AND the
+    /// relative-index semantics are right at once: a wrong layout would misalign get/set/nameIndex
+    /// against garbage bytes and this would fail near-universally, not for a handful of edge cases.
+    /// </summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_EveryPropertyAndEventAccessorNamesMatchItsOwnMethod()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        // Explicit interface implementations name both the property/event and its accessors with a
+        // "Namespace.IFoo." prefix (e.g. property "Game.IDamageable.Health", getter
+        // "Game.IDamageable.get_Health") — compare only the segment after the last '.' on both
+        // sides, which is stable whether or not a prefix is present.
+        static string Suffix(string s)
         {
-            Assert.StartsWith("set_", file.GetString(file.Methods[sampleProp.Set].NameIndex), StringComparison.Ordinal);
+            var dot = s.LastIndexOf('.');
+            return dot < 0 ? s : s[(dot + 1)..];
         }
+
+        var propertyMismatches = new List<string>();
+        var eventMismatches = new List<string>();
+        var propertiesChecked = 0;
+        var eventsChecked = 0;
+
+        foreach (var t in file.TypeDefinitions)
+        {
+            for (var i = 0; i < t.PropertyCount; i++)
+            {
+                var p = file.Properties[t.PropertyStart + i];
+                var propName = Suffix(file.GetString(p.NameIndex));
+
+                if (p.Get != -1)
+                {
+                    propertiesChecked++;
+                    var getterName = file.GetString(file.Methods[t.MethodStart + p.Get].NameIndex);
+                    if (Suffix(getterName) != "get_" + propName)
+                    {
+                        propertyMismatches.Add($"{file.GetString(t.NameIndex)}.{propName}.get -> '{getterName}'");
+                    }
+                }
+
+                if (p.Set != -1)
+                {
+                    propertiesChecked++;
+                    var setterName = file.GetString(file.Methods[t.MethodStart + p.Set].NameIndex);
+                    if (Suffix(setterName) != "set_" + propName)
+                    {
+                        propertyMismatches.Add($"{file.GetString(t.NameIndex)}.{propName}.set -> '{setterName}'");
+                    }
+                }
+            }
+
+            for (var i = 0; i < t.EventCount; i++)
+            {
+                var e = file.Events[t.EventStart + i];
+                var eventName = Suffix(file.GetString(e.NameIndex));
+
+                void CheckAccessor(int relativeMethodIndex, string prefix)
+                {
+                    if (relativeMethodIndex == -1)
+                    {
+                        return;
+                    }
+
+                    eventsChecked++;
+                    var accessorName = file.GetString(file.Methods[t.MethodStart + relativeMethodIndex].NameIndex);
+                    if (Suffix(accessorName) != prefix + eventName)
+                    {
+                        eventMismatches.Add($"{file.GetString(t.NameIndex)}.{eventName}.{prefix.TrimEnd('_')} -> '{accessorName}'");
+                    }
+                }
+
+                CheckAccessor(e.Add, "add_");
+                CheckAccessor(e.Remove, "remove_");
+                CheckAccessor(e.Raise, "raise_");
+            }
+        }
+
+        Assert.True(propertiesChecked > 25_000, $"expected to check > 25,000 property accessors, checked {propertiesChecked}");
+        Assert.True(eventsChecked > 500, $"expected to check > 500 event accessors, checked {eventsChecked}");
+        Assert.True(propertyMismatches.Count == 0,
+            $"{propertyMismatches.Count}/{propertiesChecked} property accessor name mismatches (relative-index resolution is wrong):\n"
+                + string.Join('\n', propertyMismatches.Take(20)));
+        Assert.True(eventMismatches.Count == 0,
+            $"{eventMismatches.Count}/{eventsChecked} event accessor name mismatches:\n" + string.Join('\n', eventMismatches.Take(20)));
     }
 
     /// <summary>

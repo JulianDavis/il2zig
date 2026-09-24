@@ -278,8 +278,14 @@ internal static class FixtureResolver
             }
 
             // M3 slice A1(a): properties/events reference this type's OWN methods, resolved by name
-            // now that methodIndexByName is complete.
-            int ResolveMethodRef(string? name) => name is null ? MetadataConstants.InvalidIndex : methodIndexByName[name];
+            // now that methodIndexByName is complete. Coordinator review correction: real IL2CPP
+            // stores get/set/add/remove/raise RELATIVE to the declaring type's own methodStart
+            // (GlobalMetadata.cpp's GetPropertyInfo/GetEventInfo resolve them as
+            // klass->methods[propertyDefinition->get], a per-class 0-based array — confirmed at
+            // GlobalMetadata.cpp:1218/1237) — never an absolute index into the global methods
+            // table. methodIndexByName stores the absolute writerMethods index, so subtract
+            // methodStart here to produce the relative value real IL2CPP actually writes.
+            int ResolveMethodRef(string? name) => name is null ? MetadataConstants.InvalidIndex : methodIndexByName[name] - methodStart;
 
             var propertyStart = writerProperties.Count;
             foreach (var prop in spec.Properties)

@@ -156,7 +156,7 @@ public static class MetadataReader
         var tables = new TableNames(
             typeDefT.Entry.Name, methodT.Entry.Name, fieldT.Entry.Name, paramT.Entry.Name, imageT.Entry.Name, assemblyT.Entry.Name);
         ValidateRecords(bag, tables, typeDefs, methods, fields, parameters, images, assemblies, stringsEntry.Size, stringBlob);
-        ValidateNewTables(bag, properties, events, nestedTypes, typeDefCount.Value, methodCount.Value, stringsEntry.Size);
+        ValidateNewTables(bag, typeDefs, properties, events, nestedTypes, typeDefCount.Value, stringsEntry.Size);
 
         if (bag.HasErrors)
         {
@@ -174,21 +174,32 @@ public static class MetadataReader
     /// gets only the weak sentinel-or-non-negative <c>TypeIndex</c> check (like every other TypeIndex
     /// field in M1 — no binary-side <c>types</c> array to bound against yet), applied inline where
     /// it's read rather than here.</summary>
+    /// <remarks>
+    /// Coordinator review correction (after 9155213): a property's <c>get</c>/<c>set</c> and an
+    /// event's <c>add</c>/<c>remove</c>/<c>raise</c> are indices into the DECLARING TYPE's own
+    /// method range, not the global <c>methods</c> table — confirmed directly against
+    /// GlobalMetadata.cpp's <c>GetPropertyInfo</c>/<c>GetEventInfo</c>, both of which resolve them
+    /// as <c>klass->methods[propertyDefinition->get]</c> (a per-class array, 0-based), never
+    /// <c>methods[...]</c>. So the bound check below is driven per <c>Il2CppTypeDefinition</c>,
+    /// walking each type's own <c>[propertyStart, propertyStart+property_count)</c>/
+    /// <c>[eventStart, eventStart+event_count)</c> range and checking each accessor against THAT
+    /// type's <c>MethodCount</c> — never the global method count, which would accept a wildly wrong
+    /// value from a mis-laid field as long as it was small enough to be some OTHER type's method
+    /// index.
+    /// </remarks>
     private static void ValidateNewTables(
         DiagnosticBag bag,
+        ImmutableArray<Il2CppTypeDefinition> typeDefs,
         ImmutableArray<Il2CppPropertyDefinition> properties,
         ImmutableArray<Il2CppEventDefinition> events,
         ImmutableArray<int> nestedTypes,
         int typeDefinitionsCount,
-        int methodsCount,
         int stringBlobLength)
     {
         for (var i = 0; i < properties.Length; i++)
         {
             var p = properties[i];
             SanityChecks.CheckStringIndex(bag, "properties", i, "nameIndex", p.NameIndex, stringBlobLength);
-            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", i, "get", p.Get, methodsCount);
-            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", i, "set", p.Set, methodsCount);
             SanityChecks.CheckToken(bag, "properties", i, p.Token);
         }
 
@@ -197,10 +208,39 @@ public static class MetadataReader
             var e = events[i];
             SanityChecks.CheckStringIndex(bag, "events", i, "nameIndex", e.NameIndex, stringBlobLength);
             SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "events", i, "typeIndex", e.TypeIndex);
-            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", i, "add", e.Add, methodsCount);
-            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", i, "remove", e.Remove, methodsCount);
-            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", i, "raise", e.Raise, methodsCount);
             SanityChecks.CheckToken(bag, "events", i, e.Token);
+        }
+
+        // Per-type: get/set/add/remove/raise are relative to THIS type's own MethodCount.
+        for (var ti = 0; ti < typeDefs.Length; ti++)
+        {
+            var t = typeDefs[ti];
+            for (var j = 0; j < t.PropertyCount; j++)
+            {
+                var propertyIndex = t.PropertyStart + j;
+                if (propertyIndex < 0 || propertyIndex >= properties.Length)
+                {
+                    continue; // already reported by the property/event count cross-sum check.
+                }
+
+                var p = properties[propertyIndex];
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", propertyIndex, "get", p.Get, t.MethodCount);
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", propertyIndex, "set", p.Set, t.MethodCount);
+            }
+
+            for (var j = 0; j < t.EventCount; j++)
+            {
+                var eventIndex = t.EventStart + j;
+                if (eventIndex < 0 || eventIndex >= events.Length)
+                {
+                    continue;
+                }
+
+                var e = events[eventIndex];
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", eventIndex, "add", e.Add, t.MethodCount);
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", eventIndex, "remove", e.Remove, t.MethodCount);
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", eventIndex, "raise", e.Raise, t.MethodCount);
+            }
         }
 
         for (var i = 0; i < nestedTypes.Length; i++)
