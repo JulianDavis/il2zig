@@ -201,6 +201,23 @@ public sealed class TypeBuilder
         return this;
     }
 
+    /// <summary>
+    /// M3 slice A1(c) test lever: an ordinary instance field that ALSO gets a
+    /// <c>fieldDefaultValues</c> row, with <paramref name="defaultValueBytes"/> appended verbatim to
+    /// the fixture's <c>fieldAndParameterDefaultValueData</c> blob — enough to exercise the new
+    /// table's binding/cross-sum/bound checks on real, non-empty data. This slice does not decode
+    /// the bytes (that's item 8), so any byte content is accepted; a caller wanting a realistic
+    /// compressed-int-encoded constant should encode it the way libil2cpp's <c>BlobReader</c> does.
+    /// </summary>
+    public TypeBuilder ConstField(string name, TypeRef type, byte[] defaultValueBytes)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(defaultValueBytes);
+        _spec.Fields.Add(new FieldSpec(name, type, Offset: 0, IsStatic: true, DefaultValueBytes: defaultValueBytes));
+        return this;
+    }
+
     /// <summary>Declares an instance method. <paramref name="rva"/> is binary-side data (doc
     /// 04 §4's v24.2 note — method code is found via <c>codeGenModules</c>, not stored in
     /// <c>global-metadata.dat</c>) — carried in the returned <see cref="Fixture"/> only.</summary>
@@ -298,6 +315,17 @@ public sealed class MethodBuilder
         _spec.Params.Add(new ParamSpec(name, type));
         return this;
     }
+
+    /// <summary>M3 slice A1(c) test lever: a parameter with a <c>parameterDefaultValues</c> row —
+    /// see <see cref="TypeBuilder.ConstField"/>'s remarks (same blob, same "raw bytes only" scope).</summary>
+    public MethodBuilder ParamWithDefault(string name, TypeRef type, byte[] defaultValueBytes)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(defaultValueBytes);
+        _spec.Params.Add(new ParamSpec(name, type, defaultValueBytes));
+        return this;
+    }
 }
 
 // --- Collection-time specs -------------------------------------------------------------------
@@ -330,7 +358,7 @@ internal sealed record PropertySpec(string Name, string? GetMethodName, string? 
 
 internal sealed record EventSpec(string Name, TypeRef Type, string AddMethodName, string RemoveMethodName, string RaiseMethodName);
 
-internal sealed record FieldSpec(string Name, TypeRef Type, int Offset, bool IsStatic = false);
+internal sealed record FieldSpec(string Name, TypeRef Type, int Offset, bool IsStatic = false, byte[]? DefaultValueBytes = null);
 
 internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool isStatic)
 {
@@ -341,7 +369,7 @@ internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool 
     public List<ParamSpec> Params { get; } = [];
 }
 
-internal sealed record ParamSpec(string Name, TypeRef Type);
+internal sealed record ParamSpec(string Name, TypeRef Type, byte[]? DefaultValueBytes = null);
 
 /// <summary>Thrown by <see cref="FixtureBuilder.Build"/> when the fixture it just produced fails
 /// <see cref="FixtureVerifier"/> — see the remarks there.</summary>

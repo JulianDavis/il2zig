@@ -137,6 +137,7 @@ public static class SchemaLoader
         }
 
         string? strings = null;
+        string? defaultValueData = null;
         foreach (var (role, value) in blobsTable)
         {
             var context = KeyContext(syntax, sourcePath, "blobs", role);
@@ -177,9 +178,13 @@ public static class SchemaLoader
             {
                 strings = section;
             }
+            else if (role == "defaultValueData")
+            {
+                defaultValueData = section;
+            }
         }
 
-        return new BlobSections(strings);
+        return new BlobSections(strings, defaultValueData);
     }
 
     /// <summary>

@@ -221,6 +221,18 @@ internal static class FixtureResolver
         var writerNestedTypeIndices = new List<int>();
         var writerInterfaceIndices = new List<int>();
 
+        // M3 slice A1(c): fieldDefaultValues/parameterDefaultValues + the raw blob they index into.
+        var writerFieldDefaultValues = new List<WriterFieldDefaultValue>();
+        var writerParameterDefaultValues = new List<WriterParameterDefaultValue>();
+        var defaultValueDataBlob = new List<byte>();
+
+        int AppendDefaultValueData(byte[] data)
+        {
+            var offset = defaultValueDataBlob.Count;
+            defaultValueDataBlob.AddRange(data);
+            return offset;
+        }
+
         var publicFields = new List<FixtureField>();
         var publicMethods = new List<FixtureMethod>();
         var publicTypes = new List<FixtureType>();
@@ -252,6 +264,12 @@ internal static class FixtureResolver
                 var token = MetadataConstants.MakeToken(MetadataConstants.FieldTableId, fieldIndex + 1);
                 writerFields.Add(new WriterField(fieldIndex, field.Name, typeDefIndex, typeIndex, token));
                 publicFields.Add(new FixtureField(fieldIndex, field.Name, typeDefIndex, field.Offset, field.IsStatic));
+
+                if (field.DefaultValueBytes is { } fieldDefaultBytes)
+                {
+                    var dataIndex = AppendDefaultValueData(fieldDefaultBytes);
+                    writerFieldDefaultValues.Add(new WriterFieldDefaultValue(fieldIndex, typeIndex, dataIndex));
+                }
             }
 
             var methodStart = writerMethods.Count;
@@ -267,6 +285,12 @@ internal static class FixtureResolver
                     var paramTypeIndex = ResolveTypeRef(param.Type);
                     var paramToken = MetadataConstants.MakeToken(MetadataConstants.ParamTableId, paramIndex + 1);
                     writerParams.Add(new WriterParam(paramIndex, param.Name, paramTypeIndex, paramToken));
+
+                    if (param.DefaultValueBytes is { } paramDefaultBytes)
+                    {
+                        var dataIndex = AppendDefaultValueData(paramDefaultBytes);
+                        writerParameterDefaultValues.Add(new WriterParameterDefaultValue(paramIndex, paramTypeIndex, dataIndex));
+                    }
                 }
 
                 var methodToken = MetadataConstants.MakeToken(MetadataConstants.MethodDefTableId, methodIndex + 1);
@@ -392,7 +416,7 @@ internal static class FixtureResolver
             writerImages, writerAssemblies, writerTypes, writerMethods, writerFields, writerParams,
             registry.Count, genericContainerCount, typeIndexWidthOverride,
             writerProperties, writerEvents, writerNestedTypeIndices, writerInterfaceIndices,
-            genericParameterNames);
+            genericParameterNames, writerFieldDefaultValues, writerParameterDefaultValues, [.. defaultValueDataBlob]);
 
         // T-2: plant matching binary-side data for everything the metadata half just published
         // (publicImages/publicTypes/publicMethods/publicFields/registry) — see TypeRefEntry's and
@@ -430,6 +454,12 @@ internal sealed record WriterProperty(string Name, int GetMethodIndex, int SetMe
 
 internal sealed record WriterEvent(
     string Name, int TypeIndex, int AddMethodIndex, int RemoveMethodIndex, int RaiseMethodIndex, uint Token);
+
+/// <summary>M3 slice A1(c). <c>DataIndex</c> is an offset into the fixture's own
+/// <c>fieldAndParameterDefaultValueData</c> blob, assigned in first-use order.</summary>
+internal sealed record WriterFieldDefaultValue(int FieldIndex, int TypeIndex, int DataIndex);
+
+internal sealed record WriterParameterDefaultValue(int ParameterIndex, int TypeIndex, int DataIndex);
 
 internal sealed record WriterMethod(
     int MethodIndex, string Name, int DeclaringTypeDefIndex, int ReturnTypeIndex,

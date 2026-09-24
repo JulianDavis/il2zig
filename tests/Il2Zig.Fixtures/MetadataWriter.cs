@@ -47,13 +47,19 @@ internal static class MetadataWriter
         IReadOnlyList<WriterEvent>? events = null,
         IReadOnlyList<int>? nestedTypeIndices = null,
         IReadOnlyList<int>? interfaceIndices = null,
-        IReadOnlyList<string>? genericParameterNames = null)
+        IReadOnlyList<string>? genericParameterNames = null,
+        IReadOnlyList<WriterFieldDefaultValue>? fieldDefaultValues = null,
+        IReadOnlyList<WriterParameterDefaultValue>? parameterDefaultValues = null,
+        byte[]? defaultValueDataBlob = null)
     {
         properties ??= [];
         events ??= [];
         nestedTypeIndices ??= [];
         interfaceIndices ??= [];
         genericParameterNames ??= [];
+        fieldDefaultValues ??= [];
+        parameterDefaultValues ??= [];
+        defaultValueDataBlob ??= [];
 
         // ADR-0008: resolve every compact index kind's width from the same counts a real reader
         // will see, using this forge's own independently-retyped GetIndexSize (never the reader's).
@@ -121,9 +127,9 @@ internal static class MetadataWriter
             ["events"] = (WriteEvents(events, strings, typeIndexWidth), events.Count),
             ["properties"] = (WriteProperties(properties, strings), properties.Count),
             ["methods"] = (WriteMethods(methods, strings, typeDefinitionIndexWidth, typeIndexWidth, parameterIndexWidth, genericContainerIndexWidth), methods.Count),
-            ["parameterDefaultValues"] = ([], 0),
-            ["fieldDefaultValues"] = ([], 0),
-            ["fieldAndParameterDefaultValueData"] = ([], 0),
+            ["parameterDefaultValues"] = (WriteParameterDefaultValues(parameterDefaultValues, parameterIndexWidth, typeIndexWidth), parameterDefaultValues.Count),
+            ["fieldDefaultValues"] = (WriteFieldDefaultValues(fieldDefaultValues, typeIndexWidth), fieldDefaultValues.Count),
+            ["fieldAndParameterDefaultValueData"] = (defaultValueDataBlob, defaultValueDataBlob.Length),
             ["fieldMarshaledSizes"] = ([], 0),
             ["parameters"] = (WriteParameters(parameters, strings, typeIndexWidth), parameters.Count),
             ["fields"] = (WriteFields(fields, strings, typeIndexWidth), fields.Count),
@@ -525,6 +531,42 @@ internal static class MetadataWriter
         for (var i = 0; i < interfaceIndices.Count; i++)
         {
             WriteCompactIndex(buffer.AsSpan(i * typeIndexWidth, typeIndexWidth), typeIndexWidth, interfaceIndices[i]);
+        }
+
+        return buffer;
+    }
+
+    // Il2CppFieldDefaultValueRecord — fieldIndex/dataIndex fixed, typeIndex compact.
+    private static byte[] WriteFieldDefaultValues(IReadOnlyList<WriterFieldDefaultValue> values, int typeIndexWidth)
+    {
+        var recordSize = 4 + typeIndexWidth + 4;
+        var buffer = new byte[values.Count * recordSize];
+        for (var i = 0; i < values.Count; i++)
+        {
+            var v = values[i];
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], v.FieldIndex); pos += 4;
+            WriteCompactIndex(rec[pos..], typeIndexWidth, v.TypeIndex); pos += typeIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], v.DataIndex); pos += 4;
+        }
+
+        return buffer;
+    }
+
+    // Il2CppParameterDefaultValueRecord — parameterIndex AND typeIndex both compact, dataIndex fixed.
+    private static byte[] WriteParameterDefaultValues(IReadOnlyList<WriterParameterDefaultValue> values, int parameterIndexWidth, int typeIndexWidth)
+    {
+        var recordSize = parameterIndexWidth + typeIndexWidth + 4;
+        var buffer = new byte[values.Count * recordSize];
+        for (var i = 0; i < values.Count; i++)
+        {
+            var v = values[i];
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            WriteCompactIndex(rec[pos..], parameterIndexWidth, v.ParameterIndex); pos += parameterIndexWidth;
+            WriteCompactIndex(rec[pos..], typeIndexWidth, v.TypeIndex); pos += typeIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], v.DataIndex); pos += 4;
         }
 
         return buffer;

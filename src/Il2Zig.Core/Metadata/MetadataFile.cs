@@ -28,7 +28,10 @@ public sealed class MetadataFile
         ImmutableArray<int> nestedTypes = default,
         ImmutableArray<int> interfaces = default,
         ImmutableArray<Il2CppGenericContainer> genericContainers = default,
-        ImmutableArray<Il2CppGenericParameter> genericParameters = default)
+        ImmutableArray<Il2CppGenericParameter> genericParameters = default,
+        ImmutableArray<Il2CppFieldDefaultValue> fieldDefaultValues = default,
+        ImmutableArray<Il2CppParameterDefaultValue> parameterDefaultValues = default,
+        byte[]? defaultValueData = null)
     {
         Version = version;
         Schema = schema;
@@ -46,6 +49,9 @@ public sealed class MetadataFile
         Interfaces = interfaces.IsDefault ? ImmutableArray<int>.Empty : interfaces;
         GenericContainers = genericContainers.IsDefault ? ImmutableArray<Il2CppGenericContainer>.Empty : genericContainers;
         GenericParameters = genericParameters.IsDefault ? ImmutableArray<Il2CppGenericParameter>.Empty : genericParameters;
+        FieldDefaultValues = fieldDefaultValues.IsDefault ? ImmutableArray<Il2CppFieldDefaultValue>.Empty : fieldDefaultValues;
+        ParameterDefaultValues = parameterDefaultValues.IsDefault ? ImmutableArray<Il2CppParameterDefaultValue>.Empty : parameterDefaultValues;
+        DefaultValueData = defaultValueData ?? [];
     }
 
     public MetadataVersion Version { get; }
@@ -106,6 +112,22 @@ public sealed class MetadataFile
     /// <summary>Every <c>genericParameters</c> row (M3 slice A1(b)) — indexed by
     /// <c>GenericParameterIndex</c> (<c>container.genericParameterStart + offset</c>).</summary>
     public ImmutableArray<Il2CppGenericParameter> GenericParameters { get; }
+
+    /// <summary>Every <c>fieldDefaultValues</c> row (M3 slice A1(c)) — one per field that has a
+    /// compile-time default/const value. <c>DataIndex</c> is a raw offset into
+    /// <see cref="DefaultValueData"/>; decoding it into a typed value is item 8, not this reader.</summary>
+    public ImmutableArray<Il2CppFieldDefaultValue> FieldDefaultValues { get; }
+
+    /// <summary>Every <c>parameterDefaultValues</c> row (M3 slice A1(c)) — one per optional
+    /// parameter's default value. Same <c>DataIndex</c>/<see cref="DefaultValueData"/> relationship
+    /// as <see cref="FieldDefaultValues"/>.</summary>
+    public ImmutableArray<Il2CppParameterDefaultValue> ParameterDefaultValues { get; }
+
+    /// <summary>The raw <c>fieldAndParameterDefaultValueData</c> blob (M3 slice A1(c)) —
+    /// <see cref="FieldDefaultValues"/>/<see cref="ParameterDefaultValues"/>' <c>DataIndex</c>
+    /// values are byte offsets into this array. Exposed as raw bytes only; decoding per libil2cpp's
+    /// <c>BlobReader</c> compressed-integer encoding into a typed constant is item 8's job.</summary>
+    public byte[] DefaultValueData { get; }
 
     /// <summary>Reads a NUL-terminated UTF-8 string from the string blob at
     /// <paramref name="index"/> (doc 04 §3.1). Cached by offset — see <see cref="StringBlob"/>.</summary>

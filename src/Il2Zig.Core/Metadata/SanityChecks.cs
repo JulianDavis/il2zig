@@ -326,4 +326,45 @@ public static class SanityChecks
                 suggestion: "every generic parameter belongs to a container — a negative or out-of-range owner means the schema's compact GenericContainerIndex width is wrong.");
         }
     }
+
+    // --- M3 slice A1(c): fieldDefaultValues, parameterDefaultValues, and the raw blob. ---
+
+    /// <summary><c>IL2028</c>: a <c>fieldDefaultValues[*].fieldIndex</c> is a valid index into
+    /// <c>fields</c> — no -1 sentinel (every row exists because that field has a default value).</summary>
+    public static void CheckFieldDefaultValueFieldIndexBound(DiagnosticBag bag, int recordIndex, int value, int fieldsCount)
+    {
+        if (value < 0 || value >= fieldsCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.FieldDefaultValueFieldIndexOutOfRange,
+                $"fieldDefaultValues[{recordIndex}].fieldIndex = {value} is out of range for fields (Count={fieldsCount})",
+                suggestion: "fieldIndex is never -1 — a negative or out-of-range value means the schema's field layout for this table is wrong.");
+        }
+    }
+
+    /// <summary><c>IL2029</c>: a <c>parameterDefaultValues[*].parameterIndex</c> is a valid index
+    /// into <c>parameters</c> — no -1 sentinel, same reasoning as <see cref="CheckFieldDefaultValueFieldIndexBound"/>.</summary>
+    public static void CheckParameterDefaultValueParameterIndexBound(DiagnosticBag bag, int recordIndex, int value, int parametersCount)
+    {
+        if (value < 0 || value >= parametersCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.ParameterDefaultValueParameterIndexOutOfRange,
+                $"parameterDefaultValues[{recordIndex}].parameterIndex = {value} is out of range for parameters (Count={parametersCount})",
+                suggestion: "parameterIndex is never -1 — a negative or out-of-range value means the schema's compact ParameterIndex width is wrong.");
+        }
+    }
+
+    /// <summary><c>IL2030</c>: a <c>*DefaultValues[*].dataIndex</c> is <c>-1</c>
+    /// (<c>kDefaultValueIndexNull</c> — "no default value data", a real, legitimate value, unlike
+    /// <c>nestedTypes</c>' array which has no sentinel at all) or a valid offset into the raw
+    /// <c>fieldAndParameterDefaultValueData</c> blob.</summary>
+    public static void CheckDefaultValueDataIndexBound(DiagnosticBag bag, string table, int recordIndex, int value, int blobLength)
+    {
+        if (value != -1 && (value < 0 || value >= blobLength))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.DefaultValueDataIndexOutOfRange,
+                $"{table}[{recordIndex}].dataIndex = {value} is neither -1 (kDefaultValueIndexNull) nor a valid offset "
+                    + $"into fieldAndParameterDefaultValueData (length={blobLength})",
+                suggestion: "the schema's field layout for this table is probably wrong — check offsets against MetadataDeserialization.cpp.");
+        }
+    }
 }

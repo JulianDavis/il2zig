@@ -75,6 +75,11 @@ fields = [
 [blobs]
 strings = "strings"
 
+# M3 slice A1(c): the raw bytes Il2CppFieldDefaultValue/Il2CppParameterDefaultValue's dataIndex
+# points into. This milestone exposes it as raw bytes only (MetadataFile.DefaultValueData) —
+# decoding a dataIndex into a typed constant per libil2cpp's BlobReader encoding is item 8.
+defaultValueData = "fieldAndParameterDefaultValueData"
+
 # ---------------------------------------------------------------------------------------------
 # ADR-0008: which semantic index kinds are sized per file rather than fixed at i32, and how.
 # Mirrors GlobalMetadata.cpp's s_SerializedIndexSizes exactly (the only four kinds it sizes):
@@ -413,6 +418,41 @@ fields = [
   { name = "constraintsCount",  type = "i16" },
   { name = "num",               type = "u16" },
   { name = "flags",             type = "u16" },
+]
+
+# ---------------------------------------------------------------------------------------------
+# M3 slice A1(c): fieldDefaultValues, parameterDefaultValues, and the raw
+# fieldAndParameterDefaultValueData blob they both index into. This slice binds the ROWS only —
+# decoding the blob bytes into a typed ConstantValue is item 8 (a separate track), not here.
+# ---------------------------------------------------------------------------------------------
+
+# fieldIndex(4) + compact TypeIndex width + dataIndex(4) — DeserializeFieldDefaultValue reads
+# fieldIndex with the fixed Read<FieldIndex> (FieldIndex is never one of ADR-0008's four compact
+# kinds) and ONLY typeIndex with ReadIndex<TypeIndex>(sizes.typeIndex); dataIndex
+# (DefaultValueDataIndex, int32_t) is fixed and may legitimately be -1 (kDefaultValueIndexNull,
+# GlobalMetadata.cpp:1024/1085 — "no default value data", used for e.g. `void Foo(string s = null)`
+# on the parameter side; the same sentinel and struct shape apply to fields). Variable stride,
+# confirmed by GlobalMetadata.cpp computing `serializedSize = fieldDefaultValues.size /
+# fieldDefaultValues.count` at runtime (GetFieldDefaultValueEntry), unlike a fixed sizeof cast.
+[struct.Il2CppFieldDefaultValue]
+table  = "fieldDefaultValues"
+fields = [
+  { name = "fieldIndex", type = "FieldIndex" },
+  { name = "typeIndex",  type = "TypeIndex" },
+  { name = "dataIndex",  type = "i32" },
+]
+
+# compact ParameterIndex width + compact TypeIndex width + dataIndex(4) — DeserializeParameterDefaultValue
+# reads parameterIndex with ReadIndex<ParameterIndex>(sizes.parameterIndex) (compact — the OTHER
+# occurrence of this semantic kind besides Il2CppMethodDefinition.parameterStart) AND typeIndex with
+# ReadIndex<TypeIndex>(sizes.typeIndex) — both compact, unlike Il2CppFieldDefaultValue's fieldIndex.
+# dataIndex is fixed, same -1 sentinel as above.
+[struct.Il2CppParameterDefaultValue]
+table  = "parameterDefaultValues"
+fields = [
+  { name = "parameterIndex", type = "ParameterIndex" },
+  { name = "typeIndex",      type = "TypeIndex" },
+  { name = "dataIndex",      type = "i32" },
 ]
 
 # ---------------------------------------------------------------------------------------------

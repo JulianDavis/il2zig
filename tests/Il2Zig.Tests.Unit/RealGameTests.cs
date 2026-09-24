@@ -98,6 +98,37 @@ public class RealGameTests
         }
     }
 
+    /// <summary>M3 slice A1(c)'s acceptance check: fieldDefaultValues/parameterDefaultValues bind
+    /// and every row's fieldIndex/parameterIndex/dataIndex is in bounds on the real file (checked
+    /// exhaustively by <see cref="MetadataReader.Read"/> itself — reaching <c>Ok</c> already proves
+    /// it, since IL2028/IL2029/IL2030 are hard errors; this test additionally confirms the tables
+    /// are non-empty and every dataIndex resolves into the real blob).</summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_DefaultValueTablesBindAndResolve()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        Assert.True(file.FieldDefaultValues.Length > 0, "expected at least one field default value on a real game");
+        Assert.True(file.ParameterDefaultValues.Length > 0, "expected at least one parameter default value on a real game");
+        Assert.True(file.DefaultValueData.Length > 0);
+
+        foreach (var v in file.FieldDefaultValues)
+        {
+            Assert.True(v.FieldIndex >= 0 && v.FieldIndex < file.Fields.Length);
+            Assert.True(v.DataIndex == -1 || (v.DataIndex >= 0 && v.DataIndex < file.DefaultValueData.Length));
+        }
+
+        foreach (var v in file.ParameterDefaultValues)
+        {
+            Assert.True(v.ParameterIndex >= 0 && v.ParameterIndex < file.Parameters.Length);
+            Assert.True(v.DataIndex == -1 || (v.DataIndex >= 0 && v.DataIndex < file.DefaultValueData.Length));
+        }
+    }
+
     /// <summary>
     /// M3 slice A1(a)'s exhaustive oracle (coordinator review, replacing a single hand-picked spot
     /// check after 9155213): for EVERY property/event on EVERY type in the real file, its

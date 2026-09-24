@@ -110,6 +110,19 @@ public readonly record struct Il2CppGenericContainer(int OwnerIndex, int TypeArg
 public readonly record struct Il2CppGenericParameter(
     int OwnerIndex, int NameIndex, short ConstraintsStart, short ConstraintsCount, ushort Num, ushort Flags);
 
+/// <summary>One <c>fieldDefaultValues</c> row (the file's compact <c>TypeIndex</c> width + 8 bytes,
+/// v39). See <c>schemas/v39.toml</c>'s <c>[struct.Il2CppFieldDefaultValue]</c> remarks.
+/// <see cref="DataIndex"/> may legitimately be <c>-1</c> ("no default value data" —
+/// <c>kDefaultValueIndexNull</c>), decoded from the raw bytes in
+/// <see cref="MetadataFile.DefaultValueData"/> — item 8, not this reader.</summary>
+public readonly record struct Il2CppFieldDefaultValue(int FieldIndex, int TypeIndex, int DataIndex);
+
+/// <summary>One <c>parameterDefaultValues</c> row (the file's compact <c>ParameterIndex</c> +
+/// <c>TypeIndex</c> widths + 4 bytes, v39). See
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppParameterDefaultValue]</c> remarks. <see cref="DataIndex"/>
+/// has the same <c>-1</c> sentinel as <see cref="Il2CppFieldDefaultValue.DataIndex"/>.</summary>
+public readonly record struct Il2CppParameterDefaultValue(int ParameterIndex, int TypeIndex, int DataIndex);
+
 /// <summary>The nested <c>Il2CppAssemblyNameDefinition</c> (48 bytes on disk).</summary>
 public readonly record struct Il2CppAssemblyName(
     int NameIndex,
