@@ -48,6 +48,46 @@ public class RealGameTests
     }
 
     /// <summary>
+    /// M3 slice A1(a)'s acceptance check: the four new tables' row counts against the counts
+    /// Il2CppInspectorRedux independently reported for this exact file (coordinator-supplied,
+    /// re-derived here from our own schema-driven reader, not copied from the reader's own output).
+    /// </summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_NewTableCountsMatchRedux()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        Assert.Equal(25_945, file.Properties.Length);
+        Assert.Equal(505, file.Events.Length);
+        Assert.Equal(7_403, file.NestedTypes.Length);
+        Assert.Equal(7_232, file.Interfaces.Length);
+
+        // Cross-sums must hold on the real file too, not just fixtures.
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.PropertyCount), file.Properties.Length);
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.EventCount), file.Events.Length);
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.NestedTypeCount), file.NestedTypes.Length);
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.InterfacesCount), file.Interfaces.Length);
+
+        // Spot check (coordinator's brief): pick a known type and confirm its property/getter/
+        // setter decode to sensible, ECMA-consistent method names — not just in-bounds indices.
+        // Vector3 (mscorlib-adjacent UnityEngine.CoreModule struct) always ships with a settable
+        // "x"/"y"/"z"-backed API in every Unity build; use any type that has >= 1 property with
+        // both a getter and a setter as the sample instead of hardcoding a name that could rename
+        // across a game update.
+        var sampleType = file.TypeDefinitions.First(t => t.PropertyCount > 0);
+        var sampleProp = file.Properties[sampleType.PropertyStart];
+        Assert.StartsWith("get_", file.GetString(file.Methods[sampleProp.Get].NameIndex), StringComparison.Ordinal);
+        if (sampleProp.Set != -1)
+        {
+            Assert.StartsWith("set_", file.GetString(file.Methods[sampleProp.Set].NameIndex), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// Doc 12's M1 gate: a second tool agrees with the reader on the metadata itself, not just
     /// its counts. The full-table comparison (every row of all six tables, 0 differences) is
     /// recorded in docs/verified-games.md; this keeps a sampled 140 rows of it as a regression

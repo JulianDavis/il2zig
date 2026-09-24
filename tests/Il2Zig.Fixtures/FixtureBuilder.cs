@@ -203,6 +203,68 @@ public sealed class TypeBuilder
         _spec.Methods.Add(spec);
         return this;
     }
+
+    /// <summary>
+    /// M3 slice A1(a). Declares a property (an <c>Il2CppPropertyDefinition</c> row). One of
+    /// <paramref name="getMethodName"/>/<paramref name="setMethodName"/> may be <see langword="null"/>
+    /// (a property with only a getter or only a setter), but at least one must name a method already
+    /// declared on this same type via <see cref="Method"/>/<see cref="StaticMethod"/> — resolved to
+    /// that method's <c>MethodIndex</c> once every method on the type has been laid out.
+    /// </summary>
+    public TypeBuilder Property(string name, string? getMethodName = null, string? setMethodName = null)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (getMethodName is null && setMethodName is null)
+        {
+            throw new ArgumentException("A property needs at least one of getMethodName/setMethodName.", nameof(getMethodName));
+        }
+
+        _spec.Properties.Add(new PropertySpec(name, getMethodName, setMethodName));
+        return this;
+    }
+
+    /// <summary>
+    /// M3 slice A1(a). Declares an event (an <c>Il2CppEventDefinition</c> row). All three accessor
+    /// names must name methods already declared on this same type.
+    /// </summary>
+    public TypeBuilder Event(string name, TypeRef type, string addMethodName, string removeMethodName, string raiseMethodName)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(addMethodName);
+        ArgumentNullException.ThrowIfNull(removeMethodName);
+        ArgumentNullException.ThrowIfNull(raiseMethodName);
+        _spec.Events.Add(new EventSpec(name, type, addMethodName, removeMethodName, raiseMethodName));
+        return this;
+    }
+
+    /// <summary>
+    /// M3 slice A1(a). Declares a nested type: a whole new type, resolved and laid out exactly like
+    /// a top-level <see cref="ImageBuilder.Type"/>, except its <c>declaringTypeIndex</c> is set to
+    /// this type's own <c>TypeIndex</c> and its <c>TypeDefinitionIndex</c> is appended to this
+    /// type's <c>nestedTypes</c> row range. Nesting can be arbitrarily deep.
+    /// </summary>
+    public TypeBuilder NestedType(string @namespace, string name, Action<TypeBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(configure);
+        var spec = new TypeSpec(@namespace, name);
+        configure(new TypeBuilder(spec));
+        _spec.NestedTypes.Add(spec);
+        return this;
+    }
+
+    /// <summary>M3 slice A1(a). Declares one implemented interface. Resolves like
+    /// <see cref="Extends"/> (declared-or-external), appended to this type's <c>interfaces</c> row
+    /// range in call order.</summary>
+    public TypeBuilder Implements(string @namespace, string name)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        ArgumentNullException.ThrowIfNull(name);
+        _spec.Interfaces.Add(new NamedTypeRef(@namespace, name));
+        return this;
+    }
 }
 
 /// <summary>Declares one method's parameters, in order.</summary>
@@ -239,7 +301,17 @@ internal sealed class TypeSpec(string @namespace, string name)
     public TypeRef? Parent { get; set; }
     public List<FieldSpec> Fields { get; } = [];
     public List<MethodSpec> Methods { get; } = [];
+
+    // M3 slice A1(a).
+    public List<PropertySpec> Properties { get; } = [];
+    public List<EventSpec> Events { get; } = [];
+    public List<TypeSpec> NestedTypes { get; } = [];
+    public List<NamedTypeRef> Interfaces { get; } = [];
 }
+
+internal sealed record PropertySpec(string Name, string? GetMethodName, string? SetMethodName);
+
+internal sealed record EventSpec(string Name, TypeRef Type, string AddMethodName, string RemoveMethodName, string RaiseMethodName);
 
 internal sealed record FieldSpec(string Name, TypeRef Type, int Offset, bool IsStatic = false);
 

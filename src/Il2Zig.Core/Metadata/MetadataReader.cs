@@ -88,13 +88,21 @@ public static class MetadataReader
         var image = BindTable(bag, schema, byName, "Il2CppImageDefinition", compactWidths);
         var assembly = BindTable(bag, schema, byName, "Il2CppAssemblyDefinition", compactWidths);
 
+        // M3 slice A1(a): the four "simple" new tables.
+        var property = BindTable(bag, schema, byName, "Il2CppPropertyDefinition", compactWidths);
+        var evt = BindTable(bag, schema, byName, "Il2CppEventDefinition", compactWidths);
+        var nestedType = BindTable(bag, schema, byName, "Il2CppNestedTypeIndex", compactWidths);
+        var iface = BindTable(bag, schema, byName, "Il2CppInterfaceIndex", compactWidths);
+
         // The string blob's section is schema data too ([blobs].strings, doc 04 §2.1): v31 calls it
         // "string", v39 "strings".
         var stringBlobEntry = FindStringBlob(bag, schema, byName);
 
         if (typeDef is not { } typeDefT || method is not { } methodT || field is not { } fieldT
             || param is not { } paramT || image is not { } imageT || assembly is not { } assemblyT
-            || stringBlobEntry is not { } stringsEntry)
+            || stringBlobEntry is not { } stringsEntry
+            || property is not { } propertyT || evt is not { } eventT
+            || nestedType is not { } nestedTypeT || iface is not { } ifaceT)
         {
             return Result.Failure<MetadataFile>(bag);
         }
@@ -106,9 +114,14 @@ public static class MetadataReader
         var paramCount = SanityChecks.CheckTableStride(bag, paramT.Entry, paramT.Reader.Size, schema.Header.Entry);
         var imageCount = SanityChecks.CheckTableStride(bag, imageT.Entry, imageT.Reader.Size, schema.Header.Entry);
         var assemblyCount = SanityChecks.CheckTableStride(bag, assemblyT.Entry, assemblyT.Reader.Size, schema.Header.Entry);
+        var propertyCount = SanityChecks.CheckTableStride(bag, propertyT.Entry, propertyT.Reader.Size, schema.Header.Entry);
+        var eventCount = SanityChecks.CheckTableStride(bag, eventT.Entry, eventT.Reader.Size, schema.Header.Entry);
+        var nestedTypeCount = SanityChecks.CheckTableStride(bag, nestedTypeT.Entry, nestedTypeT.Reader.Size, schema.Header.Entry);
+        var interfaceCount = SanityChecks.CheckTableStride(bag, ifaceT.Entry, ifaceT.Reader.Size, schema.Header.Entry);
 
         if (typeDefCount is null || methodCount is null || fieldCount is null
-            || paramCount is null || imageCount is null || assemblyCount is null)
+            || paramCount is null || imageCount is null || assemblyCount is null
+            || propertyCount is null || eventCount is null || nestedTypeCount is null || interfaceCount is null)
         {
             // A struct-size mismatch makes every offset below unsafe to trust (doc 04 §3 step 6).
             return Result.Failure<MetadataFile>(bag);
@@ -120,6 +133,10 @@ public static class MetadataReader
         var parameters = ReadParameters(bytes, paramT.Entry, paramT.Reader, paramCount.Value);
         var images = ReadImages(bytes, imageT.Entry, imageT.Reader, imageCount.Value);
         var assemblies = ReadAssemblies(bytes, assemblyT.Entry, assemblyT.Reader, assemblyCount.Value);
+        var properties = ReadProperties(bytes, propertyT.Entry, propertyT.Reader, propertyCount.Value);
+        var events = ReadEvents(bytes, eventT.Entry, eventT.Reader, eventCount.Value);
+        var nestedTypes = ReadIndexArray(bytes, nestedTypeT.Entry, nestedTypeT.Reader, nestedTypeCount.Value);
+        var interfaces = ReadIndexArray(bytes, ifaceT.Entry, ifaceT.Reader, interfaceCount.Value);
 
         var stringBlobBytes = bytes.Slice(stringsEntry.Offset, stringsEntry.Size);
         var capacityHint = (typeDefCount.Value * 2) + methodCount.Value + fieldCount.Value + paramCount.Value
@@ -132,9 +149,14 @@ public static class MetadataReader
         SanityChecks.CheckParameterCountCrossSum(bag, methods, paramCount.Value);
         SanityChecks.CheckTypeCountCrossSum(bag, images, typeDefCount.Value);
         SanityChecks.CheckImageAssemblyCount(bag, imageCount.Value, assemblyCount.Value);
+        SanityChecks.CheckPropertyCountCrossSum(bag, typeDefs, propertyCount.Value);
+        SanityChecks.CheckEventCountCrossSum(bag, typeDefs, eventCount.Value);
+        SanityChecks.CheckNestedTypeCountCrossSum(bag, typeDefs, nestedTypeCount.Value);
+        SanityChecks.CheckInterfacesCountCrossSum(bag, typeDefs, interfaceCount.Value);
         var tables = new TableNames(
             typeDefT.Entry.Name, methodT.Entry.Name, fieldT.Entry.Name, paramT.Entry.Name, imageT.Entry.Name, assemblyT.Entry.Name);
         ValidateRecords(bag, tables, typeDefs, methods, fields, parameters, images, assemblies, stringsEntry.Size, stringBlob);
+        ValidateNewTables(bag, properties, events, nestedTypes, typeDefCount.Value, methodCount.Value, stringsEntry.Size);
 
         if (bag.HasErrors)
         {
@@ -143,8 +165,48 @@ public static class MetadataReader
 
         var file = new MetadataFile(
             new MetadataVersion(versionNumber, null), schema, stringBlob,
-            typeDefs, methods, fields, parameters, images, assemblies, compactWidths);
+            typeDefs, methods, fields, parameters, images, assemblies, compactWidths,
+            properties, events, nestedTypes, interfaces);
         return Result.Success(file, bag);
+    }
+
+    /// <summary>M3 slice A1(a)'s per-record checks for properties/events/nestedTypes. <c>interfaces</c>
+    /// gets only the weak sentinel-or-non-negative <c>TypeIndex</c> check (like every other TypeIndex
+    /// field in M1 — no binary-side <c>types</c> array to bound against yet), applied inline where
+    /// it's read rather than here.</summary>
+    private static void ValidateNewTables(
+        DiagnosticBag bag,
+        ImmutableArray<Il2CppPropertyDefinition> properties,
+        ImmutableArray<Il2CppEventDefinition> events,
+        ImmutableArray<int> nestedTypes,
+        int typeDefinitionsCount,
+        int methodsCount,
+        int stringBlobLength)
+    {
+        for (var i = 0; i < properties.Length; i++)
+        {
+            var p = properties[i];
+            SanityChecks.CheckStringIndex(bag, "properties", i, "nameIndex", p.NameIndex, stringBlobLength);
+            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", i, "get", p.Get, methodsCount);
+            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", i, "set", p.Set, methodsCount);
+            SanityChecks.CheckToken(bag, "properties", i, p.Token);
+        }
+
+        for (var i = 0; i < events.Length; i++)
+        {
+            var e = events[i];
+            SanityChecks.CheckStringIndex(bag, "events", i, "nameIndex", e.NameIndex, stringBlobLength);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "events", i, "typeIndex", e.TypeIndex);
+            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", i, "add", e.Add, methodsCount);
+            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", i, "remove", e.Remove, methodsCount);
+            SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", i, "raise", e.Raise, methodsCount);
+            SanityChecks.CheckToken(bag, "events", i, e.Token);
+        }
+
+        for (var i = 0; i < nestedTypes.Length; i++)
+        {
+            SanityChecks.CheckNestedTypeIndexBound(bag, i, nestedTypes[i], typeDefinitionsCount);
+        }
     }
 
     /// <summary>A bound struct plus the header section its records live in.</summary>
@@ -504,6 +566,71 @@ public static class MetadataReader
                 ReferencedAssemblyStart: (int)reader.ReadSigned(rec, iRefStart),
                 ReferencedAssemblyCount: (int)reader.ReadSigned(rec, iRefCount),
                 Name: name));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppPropertyDefinition> ReadProperties(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iName = reader.IndexOf("nameIndex"), iGet = reader.IndexOf("get"), iSet = reader.IndexOf("set"),
+            iAttrs = reader.IndexOf("attrs"), iToken = reader.IndexOf("token");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppPropertyDefinition>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppPropertyDefinition(
+                NameIndex: (int)reader.ReadSigned(rec, iName),
+                Get: (int)reader.ReadSigned(rec, iGet),
+                Set: (int)reader.ReadSigned(rec, iSet),
+                Attrs: (uint)reader.ReadUnsigned(rec, iAttrs),
+                Token: (uint)reader.ReadUnsigned(rec, iToken)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppEventDefinition> ReadEvents(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iName = reader.IndexOf("nameIndex"), iType = reader.IndexOf("typeIndex"), iAdd = reader.IndexOf("add"),
+            iRemove = reader.IndexOf("remove"), iRaise = reader.IndexOf("raise"), iToken = reader.IndexOf("token");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppEventDefinition>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppEventDefinition(
+                NameIndex: (int)reader.ReadSigned(rec, iName),
+                TypeIndex: reader.ReadIndex(rec, iType),
+                Add: (int)reader.ReadSigned(rec, iAdd),
+                Remove: (int)reader.ReadSigned(rec, iRemove),
+                Raise: (int)reader.ReadSigned(rec, iRaise),
+                Token: (uint)reader.ReadUnsigned(rec, iToken)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    /// <summary>Reads a raw single-column index table (<c>nestedTypes</c>, <c>interfaces</c>) — a
+    /// synthetic one-field <c>[struct.*]</c> binding (schema remarks explain why) rather than a real
+    /// Unity struct. Reads the one field unsigned via <see cref="StructReader.ReadIndex"/>, which is
+    /// correct for both cases: a fixed-i32 field decodes exactly like a plain signed read (no width
+    /// is ever narrow enough to hit the sentinel-decoding branches), and a compact <c>TypeIndex</c>
+    /// field gets ADR-0008's -1-sentinel handling.</summary>
+    private static ImmutableArray<int> ReadIndexArray(ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        var iValue = reader.IndexOf("value");
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<int>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(reader.ReadIndex(rec, iValue));
         }
 
         return result.MoveToImmutable();

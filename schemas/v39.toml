@@ -290,6 +290,83 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------------------------
+# M3 slice A1(a): nestedTypes, interfaces, properties, events. Layout source for every struct below
+# is MetadataDeserialization.cpp's own DeserializeXxx function (Unity 6000.3.11f1), cross-checked
+# against GlobalMetadataFileInternals.h's field order/names. Two of the four are NOT structs at all
+# on disk — nestedTypes/interfaces are raw arrays of a single index type — so each gets a synthetic
+# one-field wrapper struct purely so StructReader has something to bind; the field name "value" is
+# this schema's own invention, not a name Unity uses anywhere.
+# ---------------------------------------------------------------------------------------------
+
+# 20 bytes, ALWAYS FIXED — confirmed by GlobalMetadata.cpp's GetPropertyDefinitionFromIndex, which
+# casts `properties.offset` directly to `const Il2CppPropertyDefinition*` and indexes by
+# `sizeof(Il2CppPropertyDefinition)` — no DeserializeXxx function exists for this struct, and no
+# ReadIndex call touches it anywhere in MetadataDeserialization.cpp. Every field is a plain 4-byte
+# value; none of get/set (MethodIndex) or nameIndex (StringIndex) is one of ADR-0008's four compact
+# kinds, so this struct is fixed-width regardless of any [compact_indices] entry. Field order from
+# GlobalMetadataFileInternals.h's Il2CppPropertyDefinition. Expected count on Ethyrial: 25,945
+# (docs/verified-games.md).
+[struct.Il2CppPropertyDefinition]
+table  = "properties"
+fields = [
+  { name = "nameIndex", type = "StringIndex" },
+  { name = "get",       type = "MethodIndex" },
+  { name = "set",       type = "MethodIndex" },
+  { name = "attrs",     type = "u32" },
+  { name = "token",     type = "Token" },
+]
+
+# 20 bytes + compact TypeIndex width — DeserializeEventDefinition reads nameIndex/add/remove/raise/
+# token with the fixed Read<T> and ONLY typeIndex with ReadIndex<TypeIndex>(sizes.typeIndex), so
+# this struct's stride varies with the file's resolved TypeIndex width (4 bytes on Ethyrial, giving
+# 24 bytes total) while Il2CppPropertyDefinition's never does — the two tables look alike but are
+# not, and that is exactly the kind of thing this task warned about getting wrong. Confirmed by
+# GlobalMetadata.cpp's GetEventDefinitionFromIndex computing `serializedSize = events.size /
+# events.count` at runtime (a variable-stride read), unlike properties' fixed sizeof cast. Field
+# order from DeserializeEventDefinition. Expected count on Ethyrial: 505.
+[struct.Il2CppEventDefinition]
+table  = "events"
+fields = [
+  { name = "nameIndex", type = "StringIndex" },
+  { name = "typeIndex", type = "TypeIndex" },
+  { name = "add",       type = "MethodIndex" },
+  { name = "remove",    type = "MethodIndex" },
+  { name = "raise",     type = "MethodIndex" },
+  { name = "token",     type = "Token" },
+]
+
+# 4 bytes, ALWAYS FIXED i32 — a synthetic one-field wrapper around the raw `nestedTypes` array.
+# GlobalMetadata.cpp's GetNestedTypeFromOffset/GetNestedTypes cast `nestedTypes.offset` directly to
+# `const TypeDefinitionIndex*` and index it with `sizeof(TypeDefinitionIndex)` (== 4, a plain
+# int32_t typedef in il2cpp-metadata.h) — NOT via ReadIndex, so this is fixed-width even though
+# TypeDefinitionIndex is one of ADR-0008's four compact kinds everywhere else it's read through
+# ReadIndex (Il2CppTypeDefinition.declaringTypeIndex is a TypeIndex not this, and
+# Il2CppImageDefinition.typeStart IS compact — that one goes through DeserializeImageDefinition's
+# ReadIndex<TypeDefinitionIndex> call; this array bypasses the Deserialize machinery entirely). The
+# field is deliberately declared "i32", not the semantic alias "TypeDefinitionIndex", so the reader
+# never narrows it via [compact_indices] — narrowing this field would be exactly the kind of bug
+# this slice was asked to catch, not commit. Values need no -1/sentinel handling: every entry is a
+# real, valid TypeDefinitionIndex. Expected count on Ethyrial: 7,403.
+[struct.Il2CppNestedTypeIndex]
+table  = "nestedTypes"
+fields = [
+  { name = "value", type = "i32" },
+]
+
+# Compact TypeIndex width (4 bytes on Ethyrial) — a synthetic one-field wrapper around the raw
+# `interfaces` array. Unlike nestedTypes, GlobalMetadata.cpp's GetInterfaceFromOffset DOES read this
+# array through the compact machinery: `DeserializeIndex<TypeIndex>(interfaceIndices + index *
+# typeIndexSize, typeIndexSize)` with `typeIndexSize = s_SerializedIndexSizes.typeIndex` — so this
+# one IS ADR-0008-compact, and the field is declared "TypeIndex" (the semantic alias) deliberately,
+# the mirror image of nestedTypes' "always fixed" case directly above. Expected count on Ethyrial:
+# 7,232.
+[struct.Il2CppInterfaceIndex]
+table  = "interfaces"
+fields = [
+  { name = "value", type = "TypeIndex" },
+]
+
+# ---------------------------------------------------------------------------------------------
 # Binary-side structures (doc 04 §4): real C structs MSVC compiles into GameAssembly.dll, not
 # metadata Unity serializes — so `layout = "native"` (doc 04 §2.1) applies: MSVC x64 natural
 # alignment (each field aligned to its own width; struct size rounded up to the widest member's

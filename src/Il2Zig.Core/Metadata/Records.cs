@@ -78,6 +78,17 @@ public readonly record struct Il2CppImageDefinition(
     int CustomAttributeStart,
     uint CustomAttributeCount);
 
+/// <summary>One <c>properties</c> row (20 bytes on disk, v39, always fixed-width — see
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppPropertyDefinition]</c> remarks for why this struct,
+/// unlike <see cref="Il2CppEventDefinition"/>, never varies with ADR-0008's compact widths).
+/// <see cref="Get"/>/<see cref="Set"/> are <c>-1</c> when the property has no getter/setter.</summary>
+public readonly record struct Il2CppPropertyDefinition(int NameIndex, int Get, int Set, uint Attrs, uint Token);
+
+/// <summary>One <c>events</c> row (20 bytes + the file's compact <c>TypeIndex</c> width, v39). See
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppEventDefinition]</c> remarks.</summary>
+public readonly record struct Il2CppEventDefinition(
+    int NameIndex, int TypeIndex, int Add, int Remove, int Raise, uint Token);
+
 /// <summary>The nested <c>Il2CppAssemblyNameDefinition</c> (48 bytes on disk).</summary>
 public readonly record struct Il2CppAssemblyName(
     int NameIndex,

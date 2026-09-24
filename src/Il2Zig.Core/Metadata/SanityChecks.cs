@@ -185,4 +185,99 @@ public static class SanityChecks
                 suggestion: "a token's rid is 1-based; rid 0 with a real table id is corrupt data or a misread field offset.");
         }
     }
+
+    // --- M3 slice A1(a): nestedTypes, interfaces, properties, events. ---
+
+    /// <summary><c>IL2021</c>: Σ <c>typeDef.property_count</c> == <c>properties.Count</c>.</summary>
+    public static void CheckPropertyCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppTypeDefinition> types, int propertiesCount)
+    {
+        long sum = 0;
+        foreach (var t in types)
+        {
+            sum += t.PropertyCount;
+        }
+
+        if (sum != propertiesCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.PropertyCountCrossSumMismatch,
+                $"Σ typeDefinitions[*].property_count ({sum}) != properties.Count ({propertiesCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppPropertyDefinition's field layout.");
+        }
+    }
+
+    /// <summary><c>IL2022</c>: Σ <c>typeDef.event_count</c> == <c>events.Count</c>.</summary>
+    public static void CheckEventCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppTypeDefinition> types, int eventsCount)
+    {
+        long sum = 0;
+        foreach (var t in types)
+        {
+            sum += t.EventCount;
+        }
+
+        if (sum != eventsCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.EventCountCrossSumMismatch,
+                $"Σ typeDefinitions[*].event_count ({sum}) != events.Count ({eventsCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppEventDefinition's field layout.");
+        }
+    }
+
+    /// <summary><c>IL2023</c>: Σ <c>typeDef.nested_type_count</c> == <c>nestedTypes.Count</c>.</summary>
+    public static void CheckNestedTypeCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppTypeDefinition> types, int nestedTypesCount)
+    {
+        long sum = 0;
+        foreach (var t in types)
+        {
+            sum += t.NestedTypeCount;
+        }
+
+        if (sum != nestedTypesCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.NestedTypeCountCrossSumMismatch,
+                $"Σ typeDefinitions[*].nested_type_count ({sum}) != nestedTypes.Count ({nestedTypesCount})",
+                suggestion: "a wrong schema almost always fails this; re-check the nestedTypes array's element width — it is always a fixed i32, never ADR-0008 compact.");
+        }
+    }
+
+    /// <summary><c>IL2024</c>: Σ <c>typeDef.interfaces_count</c> == <c>interfaces.Count</c>.</summary>
+    public static void CheckInterfacesCountCrossSum(DiagnosticBag bag, ImmutableArray<Il2CppTypeDefinition> types, int interfacesCount)
+    {
+        long sum = 0;
+        foreach (var t in types)
+        {
+            sum += t.InterfacesCount;
+        }
+
+        if (sum != interfacesCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.InterfacesCountCrossSumMismatch,
+                $"Σ typeDefinitions[*].interfaces_count ({sum}) != interfaces.Count ({interfacesCount})",
+                suggestion: "a wrong schema almost always fails this; re-check the interfaces array's compact TypeIndex width.");
+        }
+    }
+
+    /// <summary><c>IL2025</c>: a <c>MethodIndex</c> field (property get/set, event add/remove/raise)
+    /// is <c>-1</c> (no accessor) or a valid index into <c>methods</c>.</summary>
+    public static void CheckMethodIndexSentinelOrBound(DiagnosticBag bag, string table, int recordIndex, string field, int value, int methodsCount)
+    {
+        if (value != -1 && (value < 0 || value >= methodsCount))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MethodIndexOutOfRange,
+                $"{table}[{recordIndex}].{field} = {value} is neither -1 (no accessor) nor a valid index into methods (Count={methodsCount})",
+                suggestion: "the schema's field layout for this table is probably wrong — check offsets against MetadataDeserialization.cpp.");
+        }
+    }
+
+    /// <summary><c>IL2026</c>: a <c>nestedTypes[*].value</c> entry is a valid, non-negative index
+    /// into <c>typeDefinitions</c> — unlike a <c>TypeIndex</c>, there is no -1 sentinel here; every
+    /// slot in the array names a real nested type.</summary>
+    public static void CheckNestedTypeIndexBound(DiagnosticBag bag, int recordIndex, int value, int typeDefinitionsCount)
+    {
+        if (value < 0 || value >= typeDefinitionsCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.NestedTypeIndexOutOfRange,
+                $"nestedTypes[{recordIndex}].value = {value} is out of range for typeDefinitions (Count={typeDefinitionsCount})",
+                suggestion: "nestedTypes has no -1 sentinel (doc 04 §6) — a negative or out-of-range entry means the schema's field width for this array is wrong.");
+        }
+    }
 }
