@@ -25,10 +25,23 @@ every decision here is downstream of. Changing a design decision wants an
 
 ## Status
 
-Pre-M0. See [`docs/12-roadmap.md`](docs/12-roadmap.md) for the milestones and
-[`docs/spikes/`](docs/spikes/) for what has actually been measured.
+M0–M2 are done. M4 is partly done. The next milestone is **M3 (symbol model)**. See
+[`docs/12-roadmap.md`](docs/12-roadmap.md) for the milestones,
+[`docs/verified-games.md`](docs/verified-games.md) for what has been checked against a real game,
+and [`docs/spikes/`](docs/spikes/) for what has been measured.
 
-`il2zig` itself does nothing yet — every command reports `IL2000 not implemented`.
+| Milestone | State |
+|---|---|
+| M0 — foundations, fixture forge, spikes | Done |
+| M1 — metadata reader (v39) | Done. Every row of the six bound tables matches Il2CppInspectorRedux on Ethyrial |
+| M2 — binary discovery and method RVAs | Done. All 119,263 method code addresses match Il2CppInspectorRedux |
+| M3 — symbol model | Not started |
+| M4 — first working DLL | Runtime library, templates, injector and compile gate are done. The emitter and `generate` are not |
+
+What runs today is `il2zig inspect --metadata <global-metadata.dat>` and `il2zig inspect --game
+<dir>` (or `--binary`). Together they report inputs, schema, resolved index widths, table counts,
+registration discovery and method resolution. `generate` and the other commands still report
+`IL2000 not implemented`.
 
 ## Layout
 
