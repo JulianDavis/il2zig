@@ -461,6 +461,54 @@ exists to let you exclude by hand with `--images`, but the automatic rule can't 
 third-party library the game vendors" from "a game-specific asmdef" by name alone. Revisit if this
 turns out to generalise beyond one game — see doc 13 Q4's follow-up note.
 
+**Decision (doc 13 Q4, recorded by the tech lead, 2026-09-24): keep the definition as measured.**
+The "< 5k types" acceptance target was written assuming an `Assembly-CSharp`-only game; Ethyrial's
+extra ~2,300 types are genuinely non-framework, vendored third-party middleware, not a
+classification bug. S-1 measured ~127 ms ZLS p95 at the 8k-type `game` preset, comfortably under
+budget, so there is no performance case for a curated middleware glob list — only a maintenance
+cost with no payoff. I-8's acceptance (§8) is revised to: **`minimal` selects no framework image
+and strictly fewer types than `game`** (Ethyrial: 7,277 vs 8,334), not a fixed absolute number.
+
+### 6.3 By-value fields override `depth` — layout closure
+
+**Non-negotiable #1** (generated project must compile clean, zero edits) and **R2** ("wrong is
+worse than missing", [doc 13](13-risks-and-open-questions.md#r2--silently-wrong-field-offsets))
+both bind here, and neither the `none`/`signatures`/`transitive` table above nor §6.1's presets are
+enough on their own to satisfy them: a field whose type is a `struct` or `enum` is embedded **by
+value** inside its declaring type's own memory — it is not a reference or a pointer, so the
+declaring type's layout is not just incomplete without the field type's layout, it is *impossible*
+to compute. Two concrete failures follow if this is left to depth/preset filtering alone:
+
+- **`depth = "signatures"`:** the one-hop rule above only scans a `Full` type's direct references.
+  A `LayoutOnly` type's *own* by-value struct fields are never scanned, so a chain
+  `Game.A` (Full) → field `B b` (struct, pulled in as `LayoutOnly`) → field `C c` (struct) leaves
+  `C` at `None`, and `B` — despite being `LayoutOnly` — can't actually be laid out.
+- **`depth = "none"`:** a `Full` type with a by-value struct field from an excluded image leaves
+  that struct at `None` by design (that's what `none` means for referenced types) — but this time
+  the type doing the referencing is `Full`, and it can't be emitted correctly either.
+
+**The rule, applied after the depth-based pass above, at every depth including `none`, and
+overriding `none`'s "leave referenced types at `None`" behaviour specifically for this case:**
+starting from every type whose `Emit` is already `Full` or `LayoutOnly`, walk its **instance**
+fields whose type is by-value —
+
+- a `TypeRef.Definition` whose target's `Kind` is `Struct` or `Enum`, or
+- a `TypeRef.GenericInstance` whose *open* type is a `Struct` (the open definition is marked; the
+  type **arguments are not walked further** — a generic instance's layout is approximate regardless,
+  doc 06 §1.1, so there is nothing exact left to propagate through them) —
+
+and mark each such target **at least `LayoutOnly`** (never downgrade an existing `Full`), repeating
+transitively over the newly-marked types' own instance fields until a fixed point. `Pointer`,
+`ByRef`, `SzArray`/`MdArray` and any reference-typed (`Class`/`Interface`/`Delegate`) field type
+break the chain — they hold an address, not the bytes, so they need no layout and must not pull
+their target in. Static, thread-static and literal fields also break it: they're accessed through
+storage, never embedded in the containing instance.
+
+This can only ever *add* `LayoutOnly` marks a depth/preset choice would otherwise have withheld —
+it never removes one a user asked for, and it never promotes anything to `Full` (a by-value
+struct's own methods are still governed by the ordinary depth rules). It is implemented as
+`FilterPass.ApplyByValueLayoutClosure` (`Model/Select/FilterPass.cs`).
+
 Whatever is excluded, **the IR still contains it** — filtering marks symbols with
 `Emit = false` rather than deleting them, so `symbols.json` stays complete for researchers and
 the drift report can diff the whole app regardless of filter changes.
@@ -495,6 +543,6 @@ to 12 bytes for the colliding pair.
 | I-5 `RequiresRealMethodInfo` | S | I-4 | Shared-code detection finds the known shared groups in a fixture |
 | I-6 Naming: sanitisation + escaping | M | — | Nasty-name corpus (100 hand-picked obfuscated names) round-trips through `zig fmt` |
 | I-7 Naming: overloads + collisions | M | I-6 | Deterministic across two runs; drift test shows no spurious renames |
-| I-8 Filtering + presets + `depth` | M | I-2 | `minimal` preset on a real game yields < 5k types |
+| I-8 Filtering + presets + `depth` | M | I-2 | `minimal` selects no framework image and strictly fewer types than `game`; Ethyrial: 7,277 vs 8,334 (revised M3, §6.1's decision — the original "< 5k types" target assumed an `Assembly-CSharp`-only game) |
 | I-9 Stable ids | S | I-6 | Ids identical across two builds of the sample game where signatures are unchanged |
 | I-10 Model differ (for drift reports) | M | I-9 | Added/removed/moved/changed classified correctly on a crafted pair |

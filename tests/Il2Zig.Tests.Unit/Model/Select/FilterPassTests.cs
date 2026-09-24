@@ -146,6 +146,133 @@ public class FilterPassTests
         Assert.Equal(Emission.None, result.Types.Single().Emit);
     }
 
+    // ---- doc 06 §6.3: by-value layout closure (struct/enum fields are embedded, not referenced) ---
+
+    [Fact]
+    public void ByValueClosure_Signatures_ChainThroughLayoutOnlyStruct_ReachesSecondHop()
+    {
+        // Game.A (Full, selected) has a field `B b` (struct -> LayoutOnly under depth=signatures'
+        // ordinary one-hop rule). B has a field `C c` (struct). Without the closure, C stays None
+        // and B (LayoutOnly) can't be laid out -- the closure must walk B's fields too, even though
+        // B itself was only reached via the by-value rule, not the original selection.
+        var image = MB.Image("Game.dll");
+        var typeC = MB.Type("Game.dll", "Game", "C", kind: TypeKind.Struct);
+        var fieldBc = MB.Field(default, "c", new TypeRef.Definition(typeC.Id));
+        var typeB = MB.Type("Game.dll", "Game", "B", kind: TypeKind.Struct, fields: [fieldBc.Id]);
+        fieldBc = fieldBc with { DeclaringType = typeB.Id };
+        var fieldAb = MB.Field(default, "b", new TypeRef.Definition(typeB.Id));
+        var typeA = MB.Type("Game.dll", "Game", "A", fields: [fieldAb.Id]);
+        fieldAb = fieldAb with { DeclaringType = typeA.Id };
+
+        var allTypes = new[] { typeA, typeB, typeC };
+        var model = new SymbolModel(
+            MB.Provenance(), [image with { Types = [.. allTypes.Select(t => t.Id)] }],
+            [.. allTypes], [], [fieldAb, fieldBc], [], []);
+
+        var options = new SelectOptions(SelectPreset.Custom, ["Game"], ["Game.A"], [], SelectDepth.Signatures);
+        var result = FilterPass.Run(model, options);
+
+        Assert.Equal(Emission.Full, result.Types.Single(t => t.Id == typeA.Id).Emit);
+        Assert.Equal(Emission.LayoutOnly, result.Types.Single(t => t.Id == typeB.Id).Emit);
+        Assert.Equal(Emission.LayoutOnly, result.Types.Single(t => t.Id == typeC.Id).Emit);
+    }
+
+    [Fact]
+    public void ByValueClosure_DepthNone_CrossImageStructField_StillGetsLayoutOnly()
+    {
+        // depth=none would normally leave a referenced-but-excluded type at None; a by-value struct
+        // field from a wholly excluded image must still be pulled in, or the Full type can't be
+        // laid out at all -- this is the "overrides depth=none" case.
+        var gameImage = MB.Image("Game.dll");
+        var otherImage = MB.Image("Other.dll");
+        var structType = MB.Type("Other.dll", "Other", "Vec3", kind: TypeKind.Struct);
+        var field = MB.Field(default, "position", new TypeRef.Definition(structType.Id));
+        var included = MB.Type("Game.dll", "Game", "Included", fields: [field.Id]);
+        field = field with { DeclaringType = included.Id };
+
+        var model = new SymbolModel(
+            MB.Provenance(),
+            [gameImage with { Types = [included.Id] }, otherImage with { Types = [structType.Id] }],
+            [included, structType], [], [field], [], []);
+
+        var options = new SelectOptions(SelectPreset.Custom, ["Game"], ["*"], [], SelectDepth.None);
+        var result = FilterPass.Run(model, options);
+
+        Assert.Equal(Emission.Full, result.Types.Single(t => t.Id == included.Id).Emit);
+        Assert.Equal(Emission.LayoutOnly, result.Types.Single(t => t.Id == structType.Id).Emit);
+    }
+
+    [Fact]
+    public void ByValueClosure_CycleThroughPointer_Terminates()
+    {
+        // A pointer field breaks the by-value chain, so it must not be walked -- and even if it
+        // were, a cycle through it (A -> *B, B -> *A) must not hang the closure.
+        var image = MB.Image("Game.dll");
+        var typeAId = StableIds.Type("Game.dll", "Game.A");
+        var typeBId = StableIds.Type("Game.dll", "Game.B");
+
+        var fieldAtoB = MB.Field(default, "b", new TypeRef.Pointer(new TypeRef.Definition(typeBId)));
+        var fieldBtoA = MB.Field(default, "a", new TypeRef.Pointer(new TypeRef.Definition(typeAId)));
+        var typeA = MB.Type("Game.dll", "Game", "A", kind: TypeKind.Struct, fields: [fieldAtoB.Id]);
+        var typeB = MB.Type("Game.dll", "Game", "B", kind: TypeKind.Struct, fields: [fieldBtoA.Id]);
+        fieldAtoB = fieldAtoB with { DeclaringType = typeA.Id };
+        fieldBtoA = fieldBtoA with { DeclaringType = typeB.Id };
+
+        var model = new SymbolModel(
+            MB.Provenance(), [image with { Types = [typeA.Id, typeB.Id] }], [typeA, typeB],
+            [], [fieldAtoB, fieldBtoA], [], []);
+
+        var options = new SelectOptions(SelectPreset.Custom, ["Game"], ["Game.A"], [], SelectDepth.None);
+        var result = FilterPass.Run(model, options); // must return, not hang
+
+        Assert.Equal(Emission.Full, result.Types.Single(t => t.Id == typeA.Id).Emit);
+        // B is only reachable through a pointer, which breaks the by-value chain -- stays excluded.
+        Assert.Equal(Emission.None, result.Types.Single(t => t.Id == typeB.Id).Emit);
+    }
+
+    [Fact]
+    public void ByValueClosure_ReferenceTypeField_DoesNotPullTypeIn_UnderDepthNone()
+    {
+        var image = MB.Image("Game.dll");
+        var refType = MB.Type("Game.dll", "Game", "Widget", kind: TypeKind.Class); // a reference type
+        var field = MB.Field(default, "widget", new TypeRef.Definition(refType.Id));
+        var included = MB.Type("Game.dll", "Game", "Included", fields: [field.Id]);
+        field = field with { DeclaringType = included.Id };
+
+        var model = new SymbolModel(
+            MB.Provenance(), [image with { Types = [included.Id, refType.Id] }],
+            [included, refType], [], [field], [], []);
+
+        var options = new SelectOptions(SelectPreset.Custom, ["Game"], ["Game.Included"], [], SelectDepth.None);
+        var result = FilterPass.Run(model, options);
+
+        Assert.Equal(Emission.Full, result.Types.Single(t => t.Id == included.Id).Emit);
+        Assert.Equal(Emission.None, result.Types.Single(t => t.Id == refType.Id).Emit);
+    }
+
+    [Fact]
+    public void ByValueClosure_GenericInstance_OpenStructType_GetsLayoutOnly_ArgumentsDoNot()
+    {
+        var image = MB.Image("Game.dll");
+        var argType = MB.Type("Game.dll", "Game", "Arg", kind: TypeKind.Class);
+        var structOpen = MB.Type("Game.dll", "Game", "Pair`2", kind: TypeKind.Struct);
+        var field = MB.Field(default, "pair", new TypeRef.GenericInstance(structOpen.Id, [new TypeRef.Definition(argType.Id)]));
+        var included = MB.Type("Game.dll", "Game", "Included", fields: [field.Id]);
+        field = field with { DeclaringType = included.Id };
+
+        var model = new SymbolModel(
+            MB.Provenance(), [image with { Types = [included.Id, structOpen.Id, argType.Id] }],
+            [included, structOpen, argType], [], [field], [], []);
+
+        var options = new SelectOptions(SelectPreset.Custom, ["Game"], ["Game.Included"], [], SelectDepth.None);
+        var result = FilterPass.Run(model, options);
+
+        Assert.Equal(Emission.Full, result.Types.Single(t => t.Id == included.Id).Emit);
+        Assert.Equal(Emission.LayoutOnly, result.Types.Single(t => t.Id == structOpen.Id).Emit);
+        // arguments are approximate regardless (doc 06 §1.1) and are deliberately not walked.
+        Assert.Equal(Emission.None, result.Types.Single(t => t.Id == argType.Id).Emit);
+    }
+
     // ---- presets (Q4) --------------------------------------------------------------------------
 
     private static SymbolModel EthyrialLikeModel(out ImageId gameImage, out ImageId coreModule, out ImageId mscorlib)

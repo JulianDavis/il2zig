@@ -100,11 +100,88 @@ public static class FilterPass
             }
         }
 
+        ApplyByValueLayoutClosure(typesById, fieldsByType, emission);
+
         var newTypes = model.Types
             .Select(t => t with { Emit = emission.GetValueOrDefault(t.Id, Emission.None) })
             .ToImmutableArray();
 
         return model with { Types = newTypes };
+    }
+
+    /// <summary>
+    /// Doc 06 §6.3: a by-value field (a <c>struct</c>/<c>enum</c>-kinded <see cref="TypeRef.Definition"/>,
+    /// or a <see cref="TypeRef.GenericInstance"/> whose open type is a struct) is embedded inside its
+    /// declaring type's own memory, not referenced through a pointer — the emitter needs the field
+    /// type's layout to lay out the declaring type at all. This runs <b>after</b> the depth-based
+    /// selection above and <b>at every depth, including <c>none</c></b>: it can only ever raise a
+    /// type from <see cref="Emission.None"/> to <see cref="Emission.LayoutOnly"/> (never downgrade an
+    /// existing <see cref="Emission.Full"/>/<see cref="Emission.LayoutOnly"/>), starting from every
+    /// type that is currently <c>Full</c> or <c>LayoutOnly</c> and walking its <b>instance</b> fields
+    /// (static/thread-static/literal fields are accessed through storage, not embedded, so they don't
+    /// propagate) to a fixed point. Pointer/ByRef/array fields and reference-typed fields break the
+    /// chain — they hold an address, not the bytes, so they need no layout. A generic instance's own
+    /// type arguments are not walked further: their layout is approximate regardless (doc 06 §1.1),
+    /// so there is nothing exact to propagate.
+    /// </summary>
+    private static void ApplyByValueLayoutClosure(
+        Dictionary<TypeId, TypeSymbol> typesById,
+        ILookup<TypeId, FieldSymbol> fieldsByType,
+        Dictionary<TypeId, Emission> emission)
+    {
+        var queue = new Queue<TypeId>();
+        var queued = new HashSet<TypeId>();
+        foreach (var (id, e) in emission)
+        {
+            if (e != Emission.None && queued.Add(id))
+            {
+                queue.Enqueue(id);
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            var id = queue.Dequeue();
+            foreach (var field in fieldsByType[id])
+            {
+                if (field.Storage != FieldStorage.Instance)
+                {
+                    continue; // static/thread-static/literal: storage-backed, not embedded
+                }
+
+                foreach (var targetId in ByValueTargets(field.Type, typesById))
+                {
+                    var current = emission.GetValueOrDefault(targetId, Emission.None);
+                    if (current == Emission.None)
+                    {
+                        emission[targetId] = Emission.LayoutOnly;
+                    }
+
+                    if (queued.Add(targetId))
+                    {
+                        queue.Enqueue(targetId);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>The by-value target(s) a field's <see cref="TypeRef"/> embeds, if any — see
+    /// <see cref="ApplyByValueLayoutClosure"/>.</summary>
+    private static IEnumerable<TypeId> ByValueTargets(TypeRef typeRef, Dictionary<TypeId, TypeSymbol> typesById)
+    {
+        switch (typeRef)
+        {
+            case TypeRef.Definition d when typesById.TryGetValue(d.Id, out var dt)
+                && dt.Kind is TypeKind.Struct or TypeKind.Enum:
+                yield return d.Id;
+                break;
+
+            case TypeRef.GenericInstance g when typesById.TryGetValue(g.Open, out var gt)
+                && gt.Kind == TypeKind.Struct:
+                yield return g.Open; // arguments deliberately not walked — see remarks above
+                break;
+        }
     }
 
     /// <summary>
