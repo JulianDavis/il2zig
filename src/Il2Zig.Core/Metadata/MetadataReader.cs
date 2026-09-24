@@ -78,21 +78,34 @@ public static class MetadataReader
             return Result.Failure<MetadataFile>(bag);
         }
 
-        // Step 5: bind.
-        var typeDefReader = StructReader.Bind(schema.GetStruct("Il2CppTypeDefinition"), compactWidths);
-        var methodReader = StructReader.Bind(schema.GetStruct("Il2CppMethodDefinition"), compactWidths);
-        var fieldReader = StructReader.Bind(schema.GetStruct("Il2CppFieldDefinition"), compactWidths);
-        var paramReader = StructReader.Bind(schema.GetStruct("Il2CppParameterDefinition"), compactWidths);
-        var imageReader = StructReader.Bind(schema.GetStruct("Il2CppImageDefinition"), compactWidths);
-        var assemblyReader = StructReader.Bind(schema.GetStruct("Il2CppAssemblyDefinition"), compactWidths);
+        // Step 5: bind. Which header section holds each struct's records is schema data
+        // ([struct.*].table, doc 04 §2.1), never a name this reader knows — sections are renamed
+        // across Unity versions, and non-negotiable #3 makes that a schema edit, not a code change.
+        var typeDef = BindTable(bag, schema, byName, "Il2CppTypeDefinition", compactWidths);
+        var method = BindTable(bag, schema, byName, "Il2CppMethodDefinition", compactWidths);
+        var field = BindTable(bag, schema, byName, "Il2CppFieldDefinition", compactWidths);
+        var param = BindTable(bag, schema, byName, "Il2CppParameterDefinition", compactWidths);
+        var image = BindTable(bag, schema, byName, "Il2CppImageDefinition", compactWidths);
+        var assembly = BindTable(bag, schema, byName, "Il2CppAssemblyDefinition", compactWidths);
+
+        // The string blob's section is schema data too ([blobs].strings, doc 04 §2.1): v31 calls it
+        // "string", v39 "strings".
+        var stringBlobEntry = FindStringBlob(bag, schema, byName);
+
+        if (typeDef is not { } typeDefT || method is not { } methodT || field is not { } fieldT
+            || param is not { } paramT || image is not { } imageT || assembly is not { } assemblyT
+            || stringBlobEntry is not { } stringsEntry)
+        {
+            return Result.Failure<MetadataFile>(bag);
+        }
 
         // Step 6: read tables (IL2010/IL2011 per table).
-        var typeDefCount = SanityChecks.CheckTableStride(bag, byName["typeDefinitions"], typeDefReader.Size, schema.Header.Entry);
-        var methodCount = SanityChecks.CheckTableStride(bag, byName["methods"], methodReader.Size, schema.Header.Entry);
-        var fieldCount = SanityChecks.CheckTableStride(bag, byName["fields"], fieldReader.Size, schema.Header.Entry);
-        var paramCount = SanityChecks.CheckTableStride(bag, byName["parameters"], paramReader.Size, schema.Header.Entry);
-        var imageCount = SanityChecks.CheckTableStride(bag, byName["images"], imageReader.Size, schema.Header.Entry);
-        var assemblyCount = SanityChecks.CheckTableStride(bag, byName["assemblies"], assemblyReader.Size, schema.Header.Entry);
+        var typeDefCount = SanityChecks.CheckTableStride(bag, typeDefT.Entry, typeDefT.Reader.Size, schema.Header.Entry);
+        var methodCount = SanityChecks.CheckTableStride(bag, methodT.Entry, methodT.Reader.Size, schema.Header.Entry);
+        var fieldCount = SanityChecks.CheckTableStride(bag, fieldT.Entry, fieldT.Reader.Size, schema.Header.Entry);
+        var paramCount = SanityChecks.CheckTableStride(bag, paramT.Entry, paramT.Reader.Size, schema.Header.Entry);
+        var imageCount = SanityChecks.CheckTableStride(bag, imageT.Entry, imageT.Reader.Size, schema.Header.Entry);
+        var assemblyCount = SanityChecks.CheckTableStride(bag, assemblyT.Entry, assemblyT.Reader.Size, schema.Header.Entry);
 
         if (typeDefCount is null || methodCount is null || fieldCount is null
             || paramCount is null || imageCount is null || assemblyCount is null)
@@ -101,14 +114,13 @@ public static class MetadataReader
             return Result.Failure<MetadataFile>(bag);
         }
 
-        var typeDefs = ReadTypeDefinitions(bytes, byName["typeDefinitions"], typeDefReader, typeDefCount.Value);
-        var methods = ReadMethods(bytes, byName["methods"], methodReader, methodCount.Value);
-        var fields = ReadFields(bytes, byName["fields"], fieldReader, fieldCount.Value);
-        var parameters = ReadParameters(bytes, byName["parameters"], paramReader, paramCount.Value);
-        var images = ReadImages(bytes, byName["images"], imageReader, imageCount.Value);
-        var assemblies = ReadAssemblies(bytes, byName["assemblies"], assemblyReader, assemblyCount.Value);
+        var typeDefs = ReadTypeDefinitions(bytes, typeDefT.Entry, typeDefT.Reader, typeDefCount.Value);
+        var methods = ReadMethods(bytes, methodT.Entry, methodT.Reader, methodCount.Value);
+        var fields = ReadFields(bytes, fieldT.Entry, fieldT.Reader, fieldCount.Value);
+        var parameters = ReadParameters(bytes, paramT.Entry, paramT.Reader, paramCount.Value);
+        var images = ReadImages(bytes, imageT.Entry, imageT.Reader, imageCount.Value);
+        var assemblies = ReadAssemblies(bytes, assemblyT.Entry, assemblyT.Reader, assemblyCount.Value);
 
-        var stringsEntry = byName["strings"];
         var stringBlobBytes = bytes.Slice(stringsEntry.Offset, stringsEntry.Size);
         var capacityHint = (typeDefCount.Value * 2) + methodCount.Value + fieldCount.Value + paramCount.Value
             + imageCount.Value + assemblyCount.Value;
@@ -120,7 +132,9 @@ public static class MetadataReader
         SanityChecks.CheckParameterCountCrossSum(bag, methods, paramCount.Value);
         SanityChecks.CheckTypeCountCrossSum(bag, images, typeDefCount.Value);
         SanityChecks.CheckImageAssemblyCount(bag, imageCount.Value, assemblyCount.Value);
-        ValidateRecords(bag, typeDefs, methods, fields, parameters, images, assemblies, stringsEntry.Size, stringBlob);
+        var tables = new TableNames(
+            typeDefT.Entry.Name, methodT.Entry.Name, fieldT.Entry.Name, paramT.Entry.Name, imageT.Entry.Name, assemblyT.Entry.Name);
+        ValidateRecords(bag, tables, typeDefs, methods, fields, parameters, images, assemblies, stringsEntry.Size, stringBlob);
 
         if (bag.HasErrors)
         {
@@ -133,8 +147,87 @@ public static class MetadataReader
         return Result.Success(file, bag);
     }
 
+    /// <summary>A bound struct plus the header section its records live in.</summary>
+    private readonly record struct BoundTable(StructReader Reader, HeaderEntry Entry);
+
+    /// <summary>The header section names the six bound tables came from — used only to label
+    /// diagnostics with the schema's own section names.</summary>
+    private sealed record TableNames(
+        string TypeDefinitions, string Methods, string Fields, string Parameters, string Images, string Assemblies);
+
+    /// <summary>
+    /// Binds <paramref name="structName"/> and looks up its header section from the schema's
+    /// <c>[struct.*].table</c> key (doc 04 §2.1). A schema that doesn't declare the struct, or
+    /// declares it without a table, is <c>IL2008</c> here rather than an exception: a schema is
+    /// user-suppliable (<c>--schemas</c>), and this reader never throws on bad input. The table
+    /// itself always names a <c>[header].fields</c> section — <see cref="SchemaLoader"/> rejects
+    /// any other at load time — but a programmatically built schema skips the loader, so that is
+    /// checked too.
+    /// </summary>
+    private static BoundTable? BindTable(
+        DiagnosticBag bag,
+        VersionSchema schema,
+        Dictionary<string, HeaderEntry> byName,
+        string structName,
+        IReadOnlyDictionary<SemanticKind, FieldKind> compactWidths)
+    {
+        if (!schema.Structs.TryGetValue(structName, out var def))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"schema '{schema.Meta.Version}' has no [struct.{structName}], which the metadata reader needs.",
+                suggestion: $"add a [struct.{structName}] block with its fields and table = \"<header section>\" (doc 04 §2.1).");
+            return null;
+        }
+
+        if (def.Table is null)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"schema '{schema.Meta.Version}' [struct.{structName}] has no table key, so the metadata reader "
+                    + "cannot tell which header section holds its records.",
+                suggestion: $"add table = \"<header section>\" to [struct.{structName}] (doc 04 §2.1).");
+            return null;
+        }
+
+        if (!byName.TryGetValue(def.Table, out var entry))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"""schema '{schema.Meta.Version}' [struct.{structName}].table = "{def.Table}" does not name a header section.""");
+            return null;
+        }
+
+        return new BoundTable(StructReader.Bind(def, compactWidths), entry);
+    }
+
+    /// <summary>
+    /// Looks up the string blob's header section from the schema's <c>[blobs].strings</c> key
+    /// (doc 04 §2.1). A schema without the key is <c>IL2008</c> here, not an exception, for the same
+    /// reason as <see cref="BindTable"/>; a section missing from the header is checked too, because
+    /// a programmatically built schema skips <see cref="SchemaLoader"/>.
+    /// </summary>
+    private static HeaderEntry? FindStringBlob(DiagnosticBag bag, VersionSchema schema, Dictionary<string, HeaderEntry> byName)
+    {
+        if (schema.Blobs.Strings is not { } section)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"schema '{schema.Meta.Version}' has no [blobs].strings key, so the metadata reader cannot tell "
+                    + "which header section holds the string blob.",
+                suggestion: "add [blobs] with strings = \"<header section>\" (doc 04 §2.1).");
+            return null;
+        }
+
+        if (!byName.TryGetValue(section, out var entry))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"""schema '{schema.Meta.Version}' [blobs].strings = "{section}" does not name a header section.""");
+            return null;
+        }
+
+        return entry;
+    }
+
     private static void ValidateRecords(
         DiagnosticBag bag,
+        TableNames tables,
         ImmutableArray<Il2CppTypeDefinition> typeDefs,
         ImmutableArray<Il2CppMethodDefinition> methods,
         ImmutableArray<Il2CppFieldDefinition> fields,
@@ -147,35 +240,35 @@ public static class MetadataReader
         for (var i = 0; i < typeDefs.Length; i++)
         {
             var t = typeDefs[i];
-            SanityChecks.CheckStringIndex(bag, "typeDefinitions", i, "nameIndex", t.NameIndex, stringBlobLength);
-            SanityChecks.CheckStringIndex(bag, "typeDefinitions", i, "namespaceIndex", t.NamespaceIndex, stringBlobLength);
-            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "typeDefinitions", i, "byvalTypeIndex", t.ByvalTypeIndex);
-            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "typeDefinitions", i, "declaringTypeIndex", t.DeclaringTypeIndex);
-            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "typeDefinitions", i, "parentIndex", t.ParentIndex);
-            SanityChecks.CheckToken(bag, "typeDefinitions", i, t.Token);
+            SanityChecks.CheckStringIndex(bag, tables.TypeDefinitions, i, "nameIndex", t.NameIndex, stringBlobLength);
+            SanityChecks.CheckStringIndex(bag, tables.TypeDefinitions, i, "namespaceIndex", t.NamespaceIndex, stringBlobLength);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, tables.TypeDefinitions, i, "byvalTypeIndex", t.ByvalTypeIndex);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, tables.TypeDefinitions, i, "declaringTypeIndex", t.DeclaringTypeIndex);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, tables.TypeDefinitions, i, "parentIndex", t.ParentIndex);
+            SanityChecks.CheckToken(bag, tables.TypeDefinitions, i, t.Token);
         }
 
         for (var i = 0; i < methods.Length; i++)
         {
             var m = methods[i];
-            SanityChecks.CheckStringIndex(bag, "methods", i, "nameIndex", m.NameIndex, stringBlobLength);
-            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "methods", i, "returnType", m.ReturnType);
-            SanityChecks.CheckToken(bag, "methods", i, m.Token);
+            SanityChecks.CheckStringIndex(bag, tables.Methods, i, "nameIndex", m.NameIndex, stringBlobLength);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, tables.Methods, i, "returnType", m.ReturnType);
+            SanityChecks.CheckToken(bag, tables.Methods, i, m.Token);
         }
 
         for (var i = 0; i < fields.Length; i++)
         {
             var f = fields[i];
-            SanityChecks.CheckStringIndex(bag, "fields", i, "nameIndex", f.NameIndex, stringBlobLength);
-            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "fields", i, "typeIndex", f.TypeIndex);
-            SanityChecks.CheckToken(bag, "fields", i, f.Token);
+            SanityChecks.CheckStringIndex(bag, tables.Fields, i, "nameIndex", f.NameIndex, stringBlobLength);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, tables.Fields, i, "typeIndex", f.TypeIndex);
+            SanityChecks.CheckToken(bag, tables.Fields, i, f.Token);
         }
 
         for (var i = 0; i < parameters.Length; i++)
         {
             var p = parameters[i];
-            SanityChecks.CheckStringIndex(bag, "parameters", i, "nameIndex", p.NameIndex, stringBlobLength);
-            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "parameters", i, "typeIndex", p.TypeIndex);
+            SanityChecks.CheckStringIndex(bag, tables.Parameters, i, "nameIndex", p.NameIndex, stringBlobLength);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, tables.Parameters, i, "typeIndex", p.TypeIndex);
 
             // NOT checked with CheckToken, deliberately: doc 04 §6's IL2019 rule ("every token has
             // rid >= 1") has a real, confirmed exception here. On the real v39 Ethyrial file, 173
@@ -190,7 +283,7 @@ public static class MetadataReader
 
         for (var i = 0; i < images.Length; i++)
         {
-            SanityChecks.CheckStringIndex(bag, "images", i, "nameIndex", images[i].NameIndex, stringBlobLength);
+            SanityChecks.CheckStringIndex(bag, tables.Images, i, "nameIndex", images[i].NameIndex, stringBlobLength);
 
             // "__Generated" is not checked with CheckToken: it's IL2CPP's own synthetic pseudo-
             // image (holding reverse-P/Invoke and COM/WinRT interop glue), confirmed present on
@@ -207,18 +300,18 @@ public static class MetadataReader
             if (!IsWithinStringBlob(images[i].NameIndex, stringBlobLength)
                 || !IsGeneratedPseudoImageName(strings.Get(images[i].NameIndex)))
             {
-                SanityChecks.CheckToken(bag, "images", i, images[i].Token);
+                SanityChecks.CheckToken(bag, tables.Images, i, images[i].Token);
             }
         }
 
         for (var i = 0; i < assemblies.Length; i++)
         {
-            SanityChecks.CheckStringIndex(bag, "assemblies", i, "aname.nameIndex", assemblies[i].Name.NameIndex, stringBlobLength);
+            SanityChecks.CheckStringIndex(bag, tables.Assemblies, i, "aname.nameIndex", assemblies[i].Name.NameIndex, stringBlobLength);
             if (!IsWithinStringBlob(assemblies[i].Name.NameIndex, stringBlobLength)
                 || !IsGeneratedPseudoImageName(strings.Get(assemblies[i].Name.NameIndex)))
             {
-                SanityChecks.CheckToken(bag, "assemblies", i, assemblies[i].Token);
-                SanityChecks.CheckToken(bag, "assemblies", i, assemblies[i].ModuleToken);
+                SanityChecks.CheckToken(bag, tables.Assemblies, i, assemblies[i].Token);
+                SanityChecks.CheckToken(bag, tables.Assemblies, i, assemblies[i].ModuleToken);
             }
         }
     }

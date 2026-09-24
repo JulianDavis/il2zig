@@ -66,6 +66,16 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------------------------
+# Raw byte blobs the reader consumes, each paired with the [header].fields section holding it.
+# A blob has no records, so [struct.*].table can't name it, but the pairing is data for the same
+# reason (v31 calls v39's "strings" "string"): a renamed section is an edit here, never in the
+# reader (non-negotiable #3). `strings` is the NUL-terminated UTF-8 identifier blob every
+# StringIndex points into (doc 04 §3.1).
+# ---------------------------------------------------------------------------------------------
+[blobs]
+strings = "strings"
+
+# ---------------------------------------------------------------------------------------------
 # ADR-0008: which semantic index kinds are sized per file rather than fixed at i32, and how.
 # Mirrors GlobalMetadata.cpp's s_SerializedIndexSizes exactly (the only four kinds it sizes):
 #   - TypeDefinitionIndex/GenericContainerIndex/ParameterIndex: GetIndexSize() of a header
@@ -93,6 +103,12 @@ TypeIndex              = { infer_from = [
 # Il2CppMethodDefinition both carry fields at 2-mod-4 byte offsets; see docs/appendix/
 # metadata-version-matrix.md §v39).
 #
+# `table` names the [header].fields section holding the struct's records. It is data, not a naming
+# rule the reader derives (Il2CppMethodDefinition lives in "methods", Il2CppInterfaceOffsetPair in
+# "interfaceOffsets"; v31 calls v39's "strings" "string"), so a Unity version that renames a section
+# is an edit here, never in the reader (non-negotiable #3). Every metadata-side struct the pipeline
+# reads from a section declares one; the binary-side structs further down never do.
+#
 # Field types are the bare semantic alias (e.g. "TypeDefinitionIndex", not
 # "TypeDefinitionIndex:u16") for every field [compact_indices] above names — ADR-0008 replaced the
 # old per-field ":<width>" override with a per-file resolved width, so a field's *declared* type
@@ -105,6 +121,7 @@ TypeIndex              = { infer_from = [
 # file. elementTypeIndex (present pre-v39) is gone; there is no byte budget for it. Full field-by-
 # field evidence: Il2Zig.Fixtures.Layout.MetadataStructs.Il2CppTypeDefinitionRecord.
 [struct.Il2CppTypeDefinition]
+table  = "typeDefinitions"
 fields = [
   { name = "nameIndex",              type = "StringIndex" },
   { name = "namespaceIndex",         type = "StringIndex" },
@@ -137,6 +154,7 @@ fields = [
 # declaringType and genericContainerIndex are the two fields that shrank vs the pre-v39 (36-byte)
 # layout. Full field-by-field evidence: Il2Zig.Fixtures.Layout.MetadataStructs.Il2CppMethodDefinitionRecord.
 [struct.Il2CppMethodDefinition]
+table  = "methods"
 fields = [
   { name = "nameIndex",             type = "StringIndex" },
   { name = "declaringType",         type = "TypeDefinitionIndex" },
@@ -154,6 +172,7 @@ fields = [
 # 12 bytes — confirmed exactly by 1,082,640 / 90,220 (fields.size / .count). Unchanged from the
 # vendor header (StringIndex + TypeIndex + u32, no narrowing observed).
 [struct.Il2CppFieldDefinition]
+table  = "fields"
 fields = [
   { name = "nameIndex", type = "StringIndex" },
   { name = "typeIndex", type = "TypeIndex" },
@@ -163,6 +182,7 @@ fields = [
 # 12 bytes — confirmed exactly by 1,711,332 / 142,611 (parameters.size / .count). Unchanged from
 # the vendor header.
 [struct.Il2CppParameterDefinition]
+table  = "parameters"
 fields = [
   { name = "nameIndex", type = "StringIndex" },
   { name = "token",     type = "Token" },
@@ -202,6 +222,7 @@ fields = [
 #     schema doesn't chase the discrepancy further because M1 doesn't need these two fields'
 #     values for anything.
 [struct.Il2CppImageDefinition]
+table  = "images"
 fields = [
   { name = "nameIndex",              type = "StringIndex" },
   { name = "assemblyIndex",          type = "AssemblyIndex" },
@@ -224,6 +245,7 @@ fields = [
 # (a synthetic/fixture assembly has no real signing key or version info to cross-check against,
 # and this milestone doesn't need their values) — flagged, not guessed at.
 [struct.Il2CppAssemblyDefinition]
+table  = "assemblies"
 fields = [
   { name = "imageIndex",               type = "ImageIndex" },
   { name = "token",                    type = "Token" },
@@ -250,6 +272,7 @@ fields = [
 # (interfaceTypeIndex, offset) — not yet cross-checked against Ethyrial's real interfaceOffsets
 # table beyond the width this infers (4 bytes, confirmed independently by the real-game test).
 [struct.Il2CppInterfaceOffsetPair]
+table  = "interfaceOffsets"
 fields = [
   { name = "interfaceTypeIndex", type = "TypeIndex" },
   { name = "offset",             type = "i32" },
@@ -260,6 +283,7 @@ fields = [
 # MetadataDeserialization.cpp's DeserializeFieldRef (typeIndex, fieldIndex). Not otherwise read by
 # this milestone's pipeline.
 [struct.Il2CppFieldRef]
+table  = "fieldRefs"
 fields = [
   { name = "typeIndex",  type = "TypeIndex" },
   { name = "fieldIndex", type = "FieldIndex" },

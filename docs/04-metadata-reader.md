@@ -84,9 +84,16 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------
+# Raw byte blobs the reader consumes: role = the [header] section holding it.
+# ---------------------------------------------------------------------------
+[blobs]
+strings = "string"                   # the identifier string blob (§3.1); v39 calls it "strings"
+
+# ---------------------------------------------------------------------------
 # Structures. Field order is layout order. Types are explicit.
 # ---------------------------------------------------------------------------
 [struct.Il2CppTypeDefinition]
+table  = "typeDefinitions"           # the [header] section holding its records
 fields = [
   { name = "nameIndex",            type = "StringIndex" },
   { name = "namespaceIndex",       type = "StringIndex" },
@@ -117,6 +124,7 @@ fields = [
 ]
 
 [struct.Il2CppMethodDefinition]
+table  = "methods"                   # not "methodDefinitions" -- no naming rule
 fields = [
   { name = "nameIndex",             type = "StringIndex" },
   { name = "declaringType",         type = "TypeDefinitionIndex" },
@@ -157,6 +165,34 @@ actually compiled into `GameAssembly.dll`, not something Unity's metadata writer
 schema ever writes an explicit padding field for `native` layout; the gaps are computed by
 `StructReader.Bind`, the same way a C compiler computes them. An unrecognised `layout` value is
 `IL2008`.
+
+A metadata-side struct that is read from a header section says which one with `table`. The
+pairing is schema data because there is no rule to derive it from: `Il2CppMethodDefinition` lives
+in `methods`, `Il2CppInterfaceOffsetPair` in `interfaceOffsets`. Section names also change between
+versions (v31's `string` and `stringLiteral` are v39's `strings` and `stringLiterals`). The reader
+knows the struct names it binds and looks their tables up in the schema, so a renamed section is a
+schema edit ([non-negotiable #3](README.md#non-negotiables)). The loader rejects each of these with
+`IL2008` and the `table` key's `file:line:column`:
+
+- a `table` that is not a `[header].fields` section;
+- two structs that claim the same section;
+- a `table` on a `layout = "native"` struct (binary-side structs are found by registration
+  discovery, [doc 05](05-binary-analysis.md), not read from the header);
+- a struct whose `table` disagrees with an ADR-0008 `infer_from` entry naming the same struct.
+
+A struct the reader needs but whose block has no `table` is `IL2008` at read time.
+
+A section that holds a raw blob rather than records has no struct, so `table` cannot name it. The
+`[blobs]` table names it instead: each key is a blob role the reader knows, and each value is the
+header section holding that blob. The only role today is `strings`, the identifier string blob of
+§3.1 (`"string"` in v31, `"strings"` in v39). The loader rejects each of these with `IL2008` and the
+key's `file:line:column`:
+
+- a key that is not a known role;
+- a value that is not a string naming a `[header].fields` section;
+- a section that a `[struct.*].table` already claims (a section holds records or a blob, not both).
+
+A schema with no `[blobs].strings` is `IL2008` at read time.
 
 ### 2.2 Why "no ranges"
 
