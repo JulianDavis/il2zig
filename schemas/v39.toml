@@ -570,3 +570,71 @@ fields = [
   { name = "token",           type = "Token" },
   { name = "adjustorThunk",   type = "ptr" },
 ]
+
+# ---------------------------------------------------------------------------------------------
+# M-7: the full Il2CppType decoder. Field lists and order from
+# il2cpp-runtime-metadata.h (Unity 6000.3.11f1) — the same target-game editor build as every other
+# binary struct above.
+# ---------------------------------------------------------------------------------------------
+
+# 0x10 = 16 bytes. `data` (the 8-byte union — klassIndex/typeHandle/type/array/genericParameterIndex/
+# genericParameterHandle/generic_class all alias the same 8 bytes) + the packed bitfield
+# (attrs:16, type:8, num_mods:5, byref:1, pinned:1, valuetype:1, one u32) at +0x08, padded to 16
+# bytes total by the 8-byte-aligned union member. The packed bitfield is declared here as a single
+# opaque `u32` field, exactly like `Il2Zig.Core.Resolve.Il2CppTypeBits` already treats it (doc 04
+# §4.1: "a dedicated decoder is clearer... than a general bit-slicing mini-language") — StructReader
+# has no sub-field bit model, so `Il2Zig.Core.Resolve.Il2CppTypeDecoder` reads this field's raw u32
+# and shifts it itself, the same convention Il2CppTypeBits already established. Cross-checked
+# against tests/Il2Zig.Fixtures/Layout/BinaryStructs.cs's Il2CppTypeRecord (DataOffset=0x00,
+# BitfieldOffset=0x08, Size=0x10, BitfieldTypeShift=16, BitfieldValueTypeShift=31), already in the
+# fixture forge before this milestone.
+[struct.Il2CppType]
+layout = "native"
+fields = [
+  { name = "data",      type = "ptr" },
+  { name = "bitfield",  type = "u32" },
+]
+
+# 0x20 = 32 bytes (il2cpp-runtime-metadata.h lines ~11-19). `etype` (the element type) is the only
+# field this milestone's acceptance check needs; `sizes`/`lobounds` exist so later milestones don't
+# have to re-derive the struct's size. Natural x64 alignment: etype(ptr,8) + rank/numsizes/
+# numlobounds(u8 each, packed contiguously since no larger field intervenes before the next ptr) +
+# 4 bytes padding to realign sizes(ptr) to 8, + sizes(ptr,8) + lobounds(ptr,8) = 8+3+4+8+8 = 31,
+# rounded up to 32 (widest member alignment 8). StructReader.BindNative computes this padding
+# itself; not hand-written here.
+[struct.Il2CppArrayType]
+layout = "native"
+fields = [
+  { name = "etype",       type = "ptr" },
+  { name = "rank",        type = "u8" },
+  { name = "numsizes",    type = "u8" },
+  { name = "numlobounds", type = "u8" },
+  { name = "sizes",       type = "ptr" },
+  { name = "lobounds",    type = "ptr" },
+]
+
+# 0x10 = 16 bytes (il2cpp-runtime-metadata.h lines ~21-25). `type_argv` is `const Il2CppType**` — an
+# array of Il2CppType* pointers (like Il2CppMetadataRegistration.types), one per type argument.
+[struct.Il2CppGenericInst]
+layout = "native"
+fields = [
+  { name = "type_argc",  type = "u32" },
+  { name = "type_argv",  type = "ptr" },
+]
+
+# 0x20 = 32 bytes (il2cpp-runtime-metadata.h lines ~35-40). Il2CppGenericContext (class_inst +
+# method_inst, two ptrs) is inlined field-for-field rather than nested, since StructReader has no
+# nested-native-struct model and doc 04 §4 native structs are always flattened this way (see
+# Il2CppCodeGenModule for precedent). `type` is the generic type definition's own Il2CppType*
+# (CLASS/VALUETYPE, klassIndex-bearing); `class_inst` is this instantiation's type arguments
+# (an Il2CppGenericInst*); `method_inst` is null for a GENERICINST type (it only matters for a
+# generic METHOD instantiation, out of scope here); `cached_class` is runtime-only state, read but
+# not interpreted.
+[struct.Il2CppGenericClass]
+layout = "native"
+fields = [
+  { name = "type",          type = "ptr" },
+  { name = "class_inst",    type = "ptr" },
+  { name = "method_inst",   type = "ptr" },
+  { name = "cached_class",  type = "ptr" },
+]

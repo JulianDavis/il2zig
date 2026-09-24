@@ -23,6 +23,7 @@ public sealed class ResolvedImage
     private readonly ulong _fieldOffsetsVa;
     private readonly ulong _typeDefinitionsSizesVa;
     private readonly int _instanceSizeFieldOffset;
+    private readonly VersionSchema _schema;
 
     internal ResolvedImage(
         PeImage image,
@@ -64,6 +65,13 @@ public sealed class ResolvedImage
         _fieldOffsetsVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("fieldOffsets")].Offset);
         _typeDefinitionsSizesVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("typeDefinitionsSizes")].Offset);
         _instanceSizeFieldOffset = typeDefinitionSizesReader.Fields[typeDefinitionSizesReader.IndexOf("instance_size")].Offset;
+        _schema = metadata.Schema;
+
+        // M-7: metadataRegistration.types[] — the binary-side TypeIndex registry Il2CppTypeDecoder
+        // decodes. Read eagerly here, same as fieldOffsets/typeDefinitionsSizes above, rather than
+        // re-reading the registration struct on every TypesVa/TypesCount access.
+        TypesVa = image.Read<ulong>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("types")].Offset);
+        TypesCount = image.Read<int>(metadataRegistrationVa + (ulong)metadataRegistrationReader.Fields[metadataRegistrationReader.IndexOf("typesCount")].Offset);
     }
 
     public MetadataFile Metadata => _metadata;
@@ -73,6 +81,17 @@ public sealed class ResolvedImage
     public ulong CodeRegistrationVa { get; }
 
     public ulong MetadataRegistrationVa { get; }
+
+    /// <summary>M-7: <c>metadataRegistration.types</c> — the VA of the <c>const Il2CppType* const*</c>
+    /// array, <see cref="TypesCount"/> pointers long. Pass to <see cref="Il2CppTypeDecoder.DecodeAll"/>.</summary>
+    public ulong TypesVa { get; }
+
+    /// <summary>M-7: <c>metadataRegistration.typesCount</c>.</summary>
+    public int TypesCount { get; }
+
+    /// <summary>The schema this image was resolved against — <see cref="Il2CppTypeDecoder"/> needs
+    /// it to bind the native structs it reads.</summary>
+    public VersionSchema Schema => _schema;
 
     public FieldOffsetMode FieldOffsetMode { get; }
 
