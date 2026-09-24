@@ -16,7 +16,22 @@ namespace Il2Zig.Core.Model.Naming;
 /// </summary>
 public static class FlatNameResolver
 {
-    public sealed record RenamedType(TypeId Id, string Candidate, string Final);
+    /// <summary>
+    /// Which doc 06 §3.5 step produced a rename, for diagnostics purposes (coordinator review,
+    /// M3): <see cref="ImagePrefix"/> renames (step 1 — same full name in two assemblies, or every
+    /// image's own <c>&lt;Module&gt;</c> colliding with every other image's) are the design's
+    /// expected handling of a real, common phenomenon and are not evidence of a problem, unlike
+    /// <see cref="Suffix"/> renames (steps 2–3 — same-image dot/underscore ambiguity, or a
+    /// coincidental collision between two already-prefixed names), which are rarer and worth
+    /// flagging if they spike. See <see cref="Naming.NamingPass"/>'s IL2241 threshold.
+    /// </summary>
+    public enum RenameKind
+    {
+        ImagePrefix,
+        Suffix,
+    }
+
+    public sealed record RenamedType(TypeId Id, string Candidate, string Final, RenameKind Kind);
 
     public sealed record Result(
         ImmutableDictionary<TypeId, string> FlatNames,
@@ -34,7 +49,7 @@ public static class FlatNameResolver
         }
 
         var finalNames = new Dictionary<TypeId, string>();
-        var pending = new List<(TypeId Id, string Candidate)>();
+        var pending = new List<(TypeId Id, string Candidate, RenameKind Kind)>();
 
         foreach (var group in types.GroupBy(t => candidateOf[t.Id], StringComparer.Ordinal)
                      .OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -63,7 +78,7 @@ public static class FlatNameResolver
                     else
                     {
                         var prefixed = ImageNames.SanitizedForFlatNamePrefix(imageName) + "_" + group.Key;
-                        pending.Add((type.Id, prefixed));
+                        pending.Add((type.Id, prefixed, RenameKind.ImagePrefix));
                     }
                 }
             }
@@ -73,12 +88,13 @@ public static class FlatNameResolver
                 // (identical image), so all members go straight to suffix resolution.
                 foreach (var (type, _) in byImageName)
                 {
-                    pending.Add((type.Id, group.Key));
+                    pending.Add((type.Id, group.Key, RenameKind.Suffix));
                 }
             }
         }
 
         var renamed = new List<RenamedType>();
+        var pendingKindById = new Dictionary<TypeId, RenameKind>();
 
         if (pending.Count > 0)
         {
@@ -90,6 +106,7 @@ public static class FlatNameResolver
             for (var i = 0; i < pending.Count; i++)
             {
                 finalNames[pending[i].Id] = resolved[i].Name;
+                pendingKindById[pending[i].Id] = pending[i].Kind;
             }
         }
 
@@ -99,7 +116,11 @@ public static class FlatNameResolver
             var final = finalNames[t.Id];
             if (!string.Equals(candidate, final, StringComparison.Ordinal))
             {
-                renamed.Add(new RenamedType(t.Id, candidate, final));
+                // A pending entry's Kind reflects which step *originated* it: ImagePrefix entries
+                // stay classified ImagePrefix even on the rare occasion NameCollisionResolver also
+                // had to append a numeric suffix on top of the image prefix — the image-name
+                // collision is still the reason this symbol needed any rename at all.
+                renamed.Add(new RenamedType(t.Id, candidate, final, pendingKindById[t.Id]));
             }
         }
 

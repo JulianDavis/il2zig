@@ -270,12 +270,43 @@ public class NamingPassTests
     }
 
     [Fact]
-    public void RenameRateHigh_Warns_WhenManyCollisions()
+    public void RenameRateHigh_Warns_WhenManySuffixCollisions()
     {
-        // Build 20 types all colliding to the same flat name (well over 0.1% of 20 symbols).
-        // Different namespaces that fold to the same flat name via dot/underscore ambiguity is
-        // fiddly to construct 20-wide; instead use 20 distinct images each contributing one
-        // "Game.Item" type, which the resolver treats as one flat-name collision group of 20.
+        // 20 types, each with one field literally named "Fields" -- each collides with its own
+        // type's reserved-member-name list (member scope, always a _/_N suffix rename, never an
+        // image-prefix one) independently of every other type. 20 suffix renames out of
+        // 20 types + 20 fields = 40 total symbols is 50%, well over the 0.1% threshold.
+        var image = MB.Image("Game.dll");
+        var allTypes = new List<TypeSymbol>();
+        var allFields = new List<FieldSymbol>();
+        for (var i = 0; i < 20; i++)
+        {
+            var t = MB.Type("Game.dll", "Game", $"Type{i}");
+            var f = MB.Field(t.Id, "Fields", Int32());
+            t = t with { Fields = [f.Id] };
+            allTypes.Add(t);
+            allFields.Add(f);
+        }
+
+        var model = new SymbolModel(
+            MB.Provenance(), [image with { Types = [.. allTypes.Select(t => t.Id)] }],
+            [.. allTypes], [], [.. allFields], [], []);
+        var bag = new DiagnosticBag();
+        NamingPass.Run(model, NamingOptions.Default, bag);
+
+        Assert.Contains(bag, d => d.Code == DiagnosticCodes.NamingRenameRateHigh && d.Severity == Severity.Warning);
+        Assert.Contains(bag, d => d.Code == DiagnosticCodes.NamingRenameSummary
+            && d.Message.Contains("20 _/_N suffix", StringComparison.Ordinal)
+            && d.Message.Contains("0 image-prefix", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RenameRateHigh_DoesNotWarn_WhenOnlyImagePrefixRenames()
+    {
+        // Coordinator review (M3): the same full name colliding across many images (e.g. every
+        // image's own <Module>, or Sentry-style shimmed BCL type names) is entirely handled by the
+        // doc 06 §3.5 step-1 image prefix and must NOT count toward the >0.1% warning -- it is the
+        // design's expected, common-case handling, not a sign of a systematic naming problem.
         var images = new List<ImageSymbol>();
         var allTypes = new List<TypeSymbol>();
         for (var i = 0; i < 20; i++)
@@ -291,7 +322,9 @@ public class NamingPassTests
         var bag = new DiagnosticBag();
         NamingPass.Run(model, NamingOptions.Default, bag);
 
-        Assert.Contains(bag, d => d.Code == DiagnosticCodes.NamingRenameRateHigh && d.Severity == Severity.Warning);
+        Assert.Contains(bag, d => d.Code == DiagnosticCodes.NamingRenameSummary
+            && d.Message.Contains("19 image-prefix", StringComparison.Ordinal));
+        Assert.DoesNotContain(bag, d => d.Code == DiagnosticCodes.NamingRenameRateHigh);
     }
 
     // ---- determinism ------------------------------------------------------------------------------

@@ -23,7 +23,19 @@ public sealed record NamingOptions(OverloadNaming OverloadNaming = OverloadNamin
 /// its natural, uncollided name because of doc 06 §3.5 collision resolution. Overload suffixing on
 /// its own (e.g. <c>Add</c> → <c>Add__Int32</c> because a sibling overload exists) is <b>not</b>
 /// recorded here — that is the expected, non-colliding outcome of §3.3, not a rename.</summary>
-public sealed record SymbolsMapEntry(string Kind, string OriginalName, string EmittedName, string Context);
+/// <param name="Kind">The symbol kind renamed (<c>"Type"</c>, <c>"Method"</c> or <c>"Field"</c> —
+/// unrelated to <paramref name="RenameKind"/>, which is the *mechanism*.)</param>
+/// <param name="RenameKind">
+/// Which doc 06 §3.5 step produced this rename (coordinator review, M3):
+/// <see cref="FlatNameResolver.RenameKind.ImagePrefix"/> for a flat-scope, step-1 image-name
+/// prefix (the same full name in two assemblies, or every image's own <c>&lt;Module&gt;</c>
+/// colliding across images) — the design's expected handling of a real, common phenomenon, not a
+/// sign of a problem — or <see cref="FlatNameResolver.RenameKind.Suffix"/> for a step-2/3
+/// <c>_</c>/<c>_N</c> escalation, which member-scope renames always are (member scope has no
+/// image-prefix concept) and which is worth flagging if it spikes. See
+/// <see cref="NamingPass.Run"/>'s IL2241 threshold, which counts only this second kind.
+/// </param>
+public sealed record SymbolsMapEntry(string Kind, string OriginalName, string EmittedName, string Context, FlatNameResolver.RenameKind RenameKind);
 
 public sealed record NamingResult(SymbolModel Model, ImmutableArray<SymbolsMapEntry> SymbolsMap);
 
@@ -47,7 +59,7 @@ public static class NamingPass
         var flatResult = FlatNameResolver.Resolve(model.Types, model.Images);
         foreach (var r in flatResult.Renamed)
         {
-            symbolsMap.Add(new SymbolsMapEntry("Type", r.Candidate, r.Final, r.Id.Value));
+            symbolsMap.Add(new SymbolsMapEntry("Type", r.Candidate, r.Final, r.Id.Value, r.Kind));
         }
 
         var typesById = model.Types.ToDictionary(t => t.Id);
@@ -85,22 +97,33 @@ public static class NamingPass
         var newFields = model.Fields.Select(f => f with { EmitName = fieldEmitNames[f.Id] }).ToImmutableArray();
 
         // --- 4. Diagnostics -----------------------------------------------------------------------
+        // Coordinator review (M3): image-prefix renames (§3.5 step 1) are the design's expected
+        // handling of a real, common phenomenon -- the same full name in two assemblies, every
+        // image's own <Module> colliding with every other image's, a vendored library shimming BCL
+        // type names (Sentry's System.* shims on Ethyrial) -- not evidence of a systematic naming
+        // bug. Only _/_N suffix renames (§3.5 steps 2-3, and every member-scope rename, which is
+        // always this kind) feed the >0.1% warning threshold.
         var totalSymbols = model.Types.Length + model.Methods.Length + model.Fields.Length;
         var renameCount = symbolsMap.Count;
+        var imagePrefixCount = symbolsMap.Count(e => e.RenameKind == FlatNameResolver.RenameKind.ImagePrefix);
+        var suffixCount = renameCount - imagePrefixCount;
+
         diagnostics.Add(
             Severity.Info,
             DiagnosticCodes.NamingRenameSummary,
-            $"{renameCount} symbol(s) renamed by collision resolution out of {totalSymbols} total.");
+            $"{renameCount} symbol(s) renamed by collision resolution out of {totalSymbols} total "
+            + $"({imagePrefixCount} image-prefix, {suffixCount} _/_N suffix).");
 
-        if (totalSymbols > 0 && renameCount / (double)totalSymbols > 0.001)
+        if (totalSymbols > 0 && suffixCount / (double)totalSymbols > 0.001)
         {
             diagnostics.Add(
                 Severity.Warning,
                 DiagnosticCodes.NamingRenameRateHigh,
-                $"{renameCount} of {totalSymbols} symbols ({renameCount * 100.0 / totalSymbols:F3}%) "
-                + "were renamed by collision resolution, over the 0.1% threshold that suggests a "
-                + "systematic naming problem rather than incidental collisions.",
-                suggestion: "Inspect symbols.map for a pattern (one image, one namespace) before assuming this is normal.");
+                $"{suffixCount} of {totalSymbols} symbols ({suffixCount * 100.0 / totalSymbols:F3}%) "
+                + "needed a _/_N suffix rename (doc 06 §3.5 steps 2-3), over the 0.1% threshold that "
+                + "suggests a systematic naming problem. (Image-prefix renames are excluded from this "
+                + $"count: {imagePrefixCount} of them occurred, which is normal.)",
+                suggestion: "Inspect symbols.map for the _/_N entries specifically and look for a pattern (one image, one namespace) before assuming this is normal.");
         }
 
         var newModel = model with
@@ -176,11 +199,14 @@ public static class NamingPass
 
             if (renamed)
             {
+                // Member scope has no image-prefix step (§3.5's step 1 is flat-scope only), so
+                // every member-scope rename is, by construction, a §3.5 step-2/3 suffix.
                 symbolsMap.Add(new SymbolsMapEntry(
                     isMethod ? "Method" : "Field",
                     originalName,
                     finalName,
-                    $"{type.FullName}.{originalName}"));
+                    $"{type.FullName}.{originalName}",
+                    FlatNameResolver.RenameKind.Suffix));
             }
         }
     }

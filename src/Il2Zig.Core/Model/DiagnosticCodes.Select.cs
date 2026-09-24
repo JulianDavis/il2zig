@@ -10,13 +10,22 @@ namespace Il2Zig.Core.Model;
 public static partial class DiagnosticCodes
 {
     /// <summary>Doc 06 §3.5: an <c>Info</c> summary of how many symbols were renamed by collision
-    /// resolution (flat-scope or member-scope), emitted once per naming run regardless of count.</summary>
+    /// resolution (flat-scope or member-scope), split into image-prefix (§3.5 step 1) vs. <c>_</c>/
+    /// <c>_N</c> suffix (steps 2–3) renames — emitted once per naming run regardless of count.</summary>
     public const string NamingRenameSummary = "IL2240";
 
-    /// <summary>Doc 06 §3.5: escalates <see cref="NamingRenameSummary"/> to a <c>Warning</c> when
-    /// the rename count exceeds 0.1% of all symbols — a rate that high suggests a systematic
-    /// problem (a bad flat-name scheme, a schema mismatch) rather than the expected handful of
-    /// honest collisions.</summary>
+    /// <summary>
+    /// Doc 06 §3.5: escalates <see cref="NamingRenameSummary"/> to a <c>Warning</c> when the
+    /// <b><c>_</c>/<c>_N</c> suffix</b> rename count (doc 06 §3.5 steps 2–3, and every member-scope
+    /// rename) exceeds 0.1% of all symbols — a rate that high suggests a systematic problem (a bad
+    /// flat-name scheme, a schema mismatch) rather than the expected handful of honest collisions.
+    /// <b>Image-prefix renames (step 1) are excluded from this count</b> (coordinator review, M3):
+    /// the same full name existing in two assemblies, every image's own <c>&lt;Module&gt;</c>
+    /// colliding with every other image's, and a vendored library shimming BCL type names (Sentry's
+    /// <c>System.*</c> shims on Ethyrial) are the design's expected handling of a real, common
+    /// phenomenon, not evidence of a bug — counting them here made this warning fire on every real
+    /// multi-assembly game.
+    /// </summary>
     public const string NamingRenameRateHigh = "IL2241";
 
     /// <summary>Doc 06 §3.1: a name contains a control character or a lone UTF-16 surrogate and was
