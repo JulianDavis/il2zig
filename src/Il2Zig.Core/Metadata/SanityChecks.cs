@@ -292,4 +292,38 @@ public static class SanityChecks
                 suggestion: "nestedTypes has no -1 sentinel (doc 04 §6) — a negative or out-of-range entry means the schema's field width for this array is wrong.");
         }
     }
+
+    // --- M3 slice A1(b): genericContainers, genericParameters. ---
+
+    /// <summary><c>IL2027</c>: Σ <c>genericContainers[*].type_argc</c> == <c>genericParameters.Count</c>
+    /// — every container's own parameters occupy a contiguous run starting at its own
+    /// <c>genericParameterStart</c>, so their total must equal the table's count.</summary>
+    public static void CheckGenericParameterCountCrossSum(
+        DiagnosticBag bag, ImmutableArray<Il2CppGenericContainer> genericContainers, int genericParametersCount)
+    {
+        long sum = 0;
+        foreach (var c in genericContainers)
+        {
+            sum += c.TypeArgc;
+        }
+
+        if (sum != genericParametersCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.GenericParameterCountCrossSumMismatch,
+                $"Σ genericContainers[*].type_argc ({sum}) != genericParameters.Count ({genericParametersCount})",
+                suggestion: "a wrong schema almost always fails this; re-check Il2CppGenericContainer's field layout (it is NEVER ADR-0008 compact).");
+        }
+    }
+
+    /// <summary><c>IL2031</c>: a <c>genericParameters[*].ownerIndex</c> is a valid index into
+    /// <c>genericContainers</c> — no -1 sentinel (every generic parameter has an owner).</summary>
+    public static void CheckGenericParameterOwnerIndexBound(DiagnosticBag bag, int recordIndex, int value, int genericContainersCount)
+    {
+        if (value < 0 || value >= genericContainersCount)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.GenericParameterOwnerIndexOutOfRange,
+                $"genericParameters[{recordIndex}].ownerIndex = {value} is out of range for genericContainers (Count={genericContainersCount})",
+                suggestion: "every generic parameter belongs to a container — a negative or out-of-range owner means the schema's compact GenericContainerIndex width is wrong.");
+        }
+    }
 }

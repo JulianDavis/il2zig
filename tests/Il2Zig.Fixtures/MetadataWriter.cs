@@ -46,12 +46,14 @@ internal static class MetadataWriter
         IReadOnlyList<WriterProperty>? properties = null,
         IReadOnlyList<WriterEvent>? events = null,
         IReadOnlyList<int>? nestedTypeIndices = null,
-        IReadOnlyList<int>? interfaceIndices = null)
+        IReadOnlyList<int>? interfaceIndices = null,
+        IReadOnlyList<string>? genericParameterNames = null)
     {
         properties ??= [];
         events ??= [];
         nestedTypeIndices ??= [];
         interfaceIndices ??= [];
+        genericParameterNames ??= [];
 
         // ADR-0008: resolve every compact index kind's width from the same counts a real reader
         // will see, using this forge's own independently-retyped GetIndexSize (never the reader's).
@@ -106,6 +108,11 @@ internal static class MetadataWriter
             strings.Intern(evt.Name);
         }
 
+        foreach (var name in genericParameterNames)
+        {
+            strings.Intern(name);
+        }
+
         var sections = new Dictionary<string, (byte[] Bytes, int Count)>
         {
             ["stringLiterals"] = ([], 0),
@@ -120,14 +127,14 @@ internal static class MetadataWriter
             ["fieldMarshaledSizes"] = ([], 0),
             ["parameters"] = (WriteParameters(parameters, strings, typeIndexWidth), parameters.Count),
             ["fields"] = (WriteFields(fields, strings, typeIndexWidth), fields.Count),
-            ["genericParameters"] = ([], 0),
+            ["genericParameters"] = (WriteGenericParameters(genericParameterNames, strings, genericContainerIndexWidth, genericContainerCount), genericParameterNames.Count),
             ["genericParameterConstraints"] = ([], 0),
 
             // ADR-0008: real, self-consistent Il2CppGenericContainer records — this DSL has no
             // fluent surface for declaring real generic type/method parameters, so every record is
             // the same trivial (zero-type-argument, unowned) shape, but the table's size/count/
             // stride genuinely agree with each other (doc 11 §2: a fixture is ground truth).
-            ["genericContainers"] = (WriteGenericContainers(genericContainerCount), genericContainerCount),
+            ["genericContainers"] = (WriteGenericContainers(genericContainerCount, genericParameterNames.Count), genericContainerCount),
 
             ["nestedTypes"] = (WriteNestedTypeIndices(nestedTypeIndices), nestedTypeIndices.Count),
             ["interfaces"] = (WriteInterfaceIndices(interfaceIndices, typeIndexWidth), interfaceIndices.Count),
@@ -407,22 +414,51 @@ internal static class MetadataWriter
     /// <summary>
     /// ADR-0008: <paramref name="count"/> real <c>Il2CppGenericContainer</c> records (fixed 16
     /// bytes each — see <see cref="Il2CppGenericContainerRecord"/>'s remarks for why this one struct
-    /// is never compact). Every record is the same self-consistent, trivial shape: no owner
-    /// (<c>ownerIndex = -1</c>), zero type arguments, not a method container, and no generic
-    /// parameters (<c>genericParameterStart = -1</c>) — <c>type_argc == 0</c> and an unset
-    /// <c>genericParameterStart</c> agree with each other and with this forge's own empty
-    /// <c>genericParameters</c> table, so nothing here claims parameters that don't exist.
+    /// is never compact). Every record is the same self-consistent, trivial shape (no owner, zero
+    /// type arguments, not a method container, no generic parameters) EXCEPT the last one when
+    /// <paramref name="lastContainerParamCount"/> &gt; 0 (M3 slice A1(b)'s <c>WithGenericParameters</c>
+    /// test lever) — that one gets <c>type_argc = lastContainerParamCount</c> and
+    /// <c>genericParameterStart = 0</c>, so <c>genericParameters</c>' own cross-sum has something
+    /// real to check against.
     /// </summary>
-    private static byte[] WriteGenericContainers(int count)
+    private static byte[] WriteGenericContainers(int count, int lastContainerParamCount)
     {
         var buffer = new byte[count * Il2CppGenericContainerRecord.Size];
         for (var i = 0; i < count; i++)
         {
             var rec = buffer.AsSpan(i * Il2CppGenericContainerRecord.Size, Il2CppGenericContainerRecord.Size);
+            var isLastNonTrivial = lastContainerParamCount > 0 && i == count - 1;
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x00..], MetadataConstants.InvalidIndex); // ownerIndex: unowned
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], 0); // type_argc: none
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], isLastNonTrivial ? lastContainerParamCount : 0); // type_argc
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x08..], 0); // is_method: a type container
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], MetadataConstants.InvalidIndex); // genericParameterStart: none
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], isLastNonTrivial ? 0 : MetadataConstants.InvalidIndex); // genericParameterStart
+        }
+
+        return buffer;
+    }
+
+    /// <summary>M3 slice A1(b): one row per <paramref name="names"/> entry, all owned by the last
+    /// (index <paramref name="genericContainerCount"/> - 1) container — see
+    /// <see cref="WriteGenericContainers"/>. <c>constraintsStart</c>/<c>constraintsCount</c> are
+    /// always empty (no constraint-decoding in this slice); <c>num</c> is the parameter's own
+    /// position (0, 1, 2, ...), matching real IL2CPP's convention for <c>List&lt;T&gt;</c>'s single
+    /// parameter always being <c>num = 0</c>.</summary>
+    private static byte[] WriteGenericParameters(
+        IReadOnlyList<string> names, StringTable strings, int genericContainerIndexWidth, int genericContainerCount)
+    {
+        var recordSize = Il2CppGenericParameterRecord.SizeFor(genericContainerIndexWidth);
+        var buffer = new byte[names.Count * recordSize];
+        var ownerIndex = genericContainerCount - 1;
+        for (var i = 0; i < names.Count; i++)
+        {
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            WriteCompactIndex(rec[pos..], genericContainerIndexWidth, ownerIndex); pos += genericContainerIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], strings.IndexOf(names[i])); pos += 4;
+            BinaryPrimitives.WriteInt16LittleEndian(rec[pos..], -1); pos += 2; // constraintsStart: none
+            BinaryPrimitives.WriteInt16LittleEndian(rec[pos..], 0); pos += 2; // constraintsCount
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)i); pos += 2; // num
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // flags
         }
 
         return buffer;

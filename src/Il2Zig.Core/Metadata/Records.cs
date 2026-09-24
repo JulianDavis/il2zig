@@ -97,6 +97,19 @@ public readonly record struct Il2CppPropertyDefinition(int NameIndex, int Get, i
 public readonly record struct Il2CppEventDefinition(
     int NameIndex, int TypeIndex, int Add, int Remove, int Raise, uint Token);
 
+/// <summary>One <c>genericContainers</c> row (16 bytes on disk, v39, always fixed-width — no
+/// <c>Deserialize*</c> function exists for this struct in <c>MetadataDeserialization.cpp</c> at
+/// all; see <c>schemas/v39.toml</c>'s <c>[struct.Il2CppGenericContainer]</c> remarks).
+/// <see cref="IsMethod"/> is nonzero for a generic method's container, zero for a generic type
+/// definition's.</summary>
+public readonly record struct Il2CppGenericContainer(int OwnerIndex, int TypeArgc, int IsMethod, int GenericParameterStart);
+
+/// <summary>One <c>genericParameters</c> row (the file's compact <c>GenericContainerIndex</c>
+/// width + 10 bytes, v39). See <c>schemas/v39.toml</c>'s <c>[struct.Il2CppGenericParameter]</c>
+/// remarks.</summary>
+public readonly record struct Il2CppGenericParameter(
+    int OwnerIndex, int NameIndex, short ConstraintsStart, short ConstraintsCount, ushort Num, ushort Flags);
+
 /// <summary>The nested <c>Il2CppAssemblyNameDefinition</c> (48 bytes on disk).</summary>
 public readonly record struct Il2CppAssemblyName(
     int NameIndex,

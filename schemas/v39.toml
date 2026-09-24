@@ -375,6 +375,47 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------------------------
+# M3 slice A1(b): genericContainers, genericParameters.
+# ---------------------------------------------------------------------------------------------
+
+# 16 bytes, ALWAYS FIXED — GlobalMetadata.cpp has no DeserializeGenericContainer function at all;
+# GetGenericContainerFromIndexInternal casts `genericContainers.offset` directly to `const
+# Il2CppGenericContainer*` and indexes by pointer arithmetic (`genericContainers + index`), so this
+# table bypasses ReadIndex/compact narrowing entirely, unlike every struct above. Every field is a
+# plain int32_t in GlobalMetadataFileInternals.h (ownerIndex, type_argc, is_method,
+# genericParameterStart — the last one a GenericParameterIndex, itself never one of ADR-0008's four
+# compact kinds anyway). Fields are declared "i32" here, not a semantic alias, so a schema that DID
+# declare GenericContainerIndex compact elsewhere (as this one does, for genericParameters.ownerIndex
+# below) can never accidentally narrow ownerIndex too. Expected count on Ethyrial: 4,402.
+[struct.Il2CppGenericContainer]
+table  = "genericContainers"
+fields = [
+  { name = "ownerIndex",             type = "i32" },
+  { name = "type_argc",              type = "i32" },
+  { name = "is_method",              type = "i32" },
+  { name = "genericParameterStart",  type = "i32" },
+]
+
+# Compact GenericContainerIndex width (2 bytes on Ethyrial) + 4 (nameIndex) + 2
+# (constraintsStart, GenericParameterConstraintIndex — int16_t in il2cpp-metadata.h, NOT the 4
+# bytes every other *Index alias in this schema defaults to) + 2 (constraintsCount, int16_t) + 2
+# (num) + 2 (flags) = 14 bytes at Ethyrial's widths. Field order and widths from
+# DeserializeGenericParameter: ownerIndex is the only ReadIndex<GenericContainerIndex> call in this
+# struct; every other field uses the fixed Read<T>, including nameIndex (a StringIndex, but StringIndex
+# is never one of ADR-0008's four compact kinds regardless). Nothing in M1-M3's pipeline reads
+# constraintsStart/constraintsCount yet (custom-attribute-adjacent, out of scope here).
+[struct.Il2CppGenericParameter]
+table  = "genericParameters"
+fields = [
+  { name = "ownerIndex",        type = "GenericContainerIndex" },
+  { name = "nameIndex",         type = "StringIndex" },
+  { name = "constraintsStart",  type = "i16" },
+  { name = "constraintsCount",  type = "i16" },
+  { name = "num",               type = "u16" },
+  { name = "flags",             type = "u16" },
+]
+
+# ---------------------------------------------------------------------------------------------
 # Binary-side structures (doc 04 §4): real C structs MSVC compiles into GameAssembly.dll, not
 # metadata Unity serializes — so `layout = "native"` (doc 04 §2.1) applies: MSVC x64 natural
 # alignment (each field aligned to its own width; struct size rounded up to the widest member's

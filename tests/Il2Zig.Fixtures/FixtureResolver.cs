@@ -14,7 +14,8 @@ internal static class FixtureResolver
 {
     public static Fixture Resolve(
         string schemaVersion, IReadOnlyList<ImageSpec> imageSpecs, FieldOffsetMode fieldOffsetMode,
-        bool exportRegistrationSymbols = false, int genericContainerCount = 0, int? typeIndexWidthOverride = null)
+        bool exportRegistrationSymbols = false, int genericContainerCount = 0, int? typeIndexWidthOverride = null,
+        IReadOnlyList<string>? genericParameterNames = null)
     {
         // --- Pass 1: assign TypeDefinitionIndex to every declared type, in image-then-declaration
         // order, recursing into M3 slice A1(a)'s nested types depth-first as each parent is
@@ -390,7 +391,8 @@ internal static class FixtureResolver
         var bytes = MetadataWriter.Write(
             writerImages, writerAssemblies, writerTypes, writerMethods, writerFields, writerParams,
             registry.Count, genericContainerCount, typeIndexWidthOverride,
-            writerProperties, writerEvents, writerNestedTypeIndices, writerInterfaceIndices);
+            writerProperties, writerEvents, writerNestedTypeIndices, writerInterfaceIndices,
+            genericParameterNames);
 
         // T-2: plant matching binary-side data for everything the metadata half just published
         // (publicImages/publicTypes/publicMethods/publicFields/registry) — see TypeRefEntry's and

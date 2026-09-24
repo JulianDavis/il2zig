@@ -73,6 +73,31 @@ public class RealGameTests
         Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.InterfacesCount), file.Interfaces.Length);
     }
 
+    /// <summary>M3 slice A1(b)'s acceptance check.</summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_GenericContainerCountMatchesRedux()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        Assert.Equal(4_402, file.GenericContainers.Length);
+        Assert.Equal(file.GenericContainers.Sum(c => (long)c.TypeArgc), file.GenericParameters.Length);
+
+        // Every generic parameter's ownerIndex resolves back to a container whose own
+        // [genericParameterStart, genericParameterStart+type_argc) range actually contains it.
+        for (var ci = 0; ci < file.GenericContainers.Length; ci++)
+        {
+            var c = file.GenericContainers[ci];
+            for (var i = 0; i < c.TypeArgc; i++)
+            {
+                Assert.Equal(ci, file.GenericParameters[c.GenericParameterStart + i].OwnerIndex);
+            }
+        }
+    }
+
     /// <summary>
     /// M3 slice A1(a)'s exhaustive oracle (coordinator review, replacing a single hand-picked spot
     /// check after 9155213): for EVERY property/event on EVERY type in the real file, its

@@ -139,4 +139,9 @@ public static class DiagnosticCodes
     /// <summary>A <c>*DefaultValues[*].dataIndex</c> is out of range for the
     /// <c>fieldAndParameterDefaultValueData</c> blob.</summary>
     public const string DefaultValueDataIndexOutOfRange = "IL2030";
+
+    /// <summary>A <c>genericParameters[*].ownerIndex</c> is out of range for
+    /// <c>genericContainers</c> — every generic parameter belongs to exactly one container, so
+    /// unlike a <c>TypeIndex</c> there is no -1 sentinel here.</summary>
+    public const string GenericParameterOwnerIndexOutOfRange = "IL2031";
 }

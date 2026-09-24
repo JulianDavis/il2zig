@@ -481,3 +481,18 @@ internal readonly record struct Il2CppInterfaceIndexRecord(int Value)
     /// <summary>TypeIndex(<paramref name="typeIndexWidth"/>).</summary>
     public static int SizeFor(int typeIndexWidth) => typeIndexWidth;
 }
+
+/// <summary>
+/// M3 slice A1(b): one <c>genericParameters</c> row. <c>DeserializeGenericParameter</c> reads
+/// <c>ownerIndex</c> with <c>ReadIndex&lt;GenericContainerIndex&gt;</c> (compact) and every other
+/// field with the fixed <c>Read&lt;T&gt;</c>, including <c>constraintsStart</c> — a
+/// <c>GenericParameterConstraintIndex</c>, which <c>il2cpp-metadata.h</c> typedefs as
+/// <c>int16_t</c>, NOT the 4 bytes every other <c>*Index</c> alias in this schema defaults to.
+/// </summary>
+internal readonly record struct Il2CppGenericParameterRecord(
+    int OwnerIndex, int NameIndex, short ConstraintsStart, short ConstraintsCount, ushort Num, ushort Flags)
+{
+    /// <summary>GenericContainerIndex(<paramref name="genericContainerIndexWidth"/>) + nameIndex(4)
+    /// + constraintsStart(2) + constraintsCount(2) + num(2) + flags(2).</summary>
+    public static int SizeFor(int genericContainerIndexWidth) => genericContainerIndexWidth + 4 + 2 + 2 + 2 + 2;
+}

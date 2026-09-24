@@ -13,6 +13,7 @@ public sealed class FixtureBuilder
     private readonly bool _exportRegistrationSymbols;
     private int _genericContainerCount;
     private int? _typeIndexWidthOverride;
+    private IReadOnlyList<string>? _genericParameterNames;
 
     /// <param name="schema">
     /// Must be <c>"v39"</c> — the only version this task (T-1) targets (M0 is a narrow vertical
@@ -90,6 +91,21 @@ public sealed class FixtureBuilder
     }
 
     /// <summary>
+    /// M3 slice A1(b) test lever: makes the LAST <c>genericContainers</c> record (count driven by
+    /// <see cref="WithGenericContainerCount"/>, which must include it) a real, non-trivial container
+    /// with <paramref name="names"/> as its <c>genericParameters</c> row range — unlike every other
+    /// container this DSL writes (always <c>type_argc = 0</c>), so the reader's genericParameters
+    /// binding/cross-sum has something real to exercise. Deliberately not wired to any declared
+    /// type's own <c>genericContainerIndex</c> — this slice only needs the two tables bound and
+    /// cross-summed correctly, not full generic-type support (that's a later track).
+    /// </summary>
+    public FixtureBuilder WithGenericParameters(params string[] names)
+    {
+        _genericParameterNames = names;
+        return this;
+    }
+
+    /// <summary>
     /// Resolves every <see cref="TypeRef"/> reachable from the declared images, lays out and
     /// writes <c>global-metadata.dat</c>, and verifies the result before returning it.
     /// </summary>
@@ -102,7 +118,8 @@ public sealed class FixtureBuilder
     public Fixture Build()
     {
         var fixture = FixtureResolver.Resolve(
-            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, _genericContainerCount, _typeIndexWidthOverride);
+            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, _genericContainerCount, _typeIndexWidthOverride,
+            _genericParameterNames);
         var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
         if (diagnostics.HasErrors)
         {

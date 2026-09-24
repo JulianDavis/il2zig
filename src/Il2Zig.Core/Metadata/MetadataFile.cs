@@ -26,7 +26,9 @@ public sealed class MetadataFile
         ImmutableArray<Il2CppPropertyDefinition> properties = default,
         ImmutableArray<Il2CppEventDefinition> events = default,
         ImmutableArray<int> nestedTypes = default,
-        ImmutableArray<int> interfaces = default)
+        ImmutableArray<int> interfaces = default,
+        ImmutableArray<Il2CppGenericContainer> genericContainers = default,
+        ImmutableArray<Il2CppGenericParameter> genericParameters = default)
     {
         Version = version;
         Schema = schema;
@@ -42,6 +44,8 @@ public sealed class MetadataFile
         Events = events.IsDefault ? ImmutableArray<Il2CppEventDefinition>.Empty : events;
         NestedTypes = nestedTypes.IsDefault ? ImmutableArray<int>.Empty : nestedTypes;
         Interfaces = interfaces.IsDefault ? ImmutableArray<int>.Empty : interfaces;
+        GenericContainers = genericContainers.IsDefault ? ImmutableArray<Il2CppGenericContainer>.Empty : genericContainers;
+        GenericParameters = genericParameters.IsDefault ? ImmutableArray<Il2CppGenericParameter>.Empty : genericParameters;
     }
 
     public MetadataVersion Version { get; }
@@ -94,6 +98,14 @@ public sealed class MetadataFile
     /// <c>InterfacesIndex</c> (<c>typeDef.interfacesStart + offset</c>). ADR-0008 compact — see
     /// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppInterfaceIndex]</c> remarks.</summary>
     public ImmutableArray<int> Interfaces { get; }
+
+    /// <summary>Every <c>genericContainers</c> row (M3 slice A1(b)) — indexed by
+    /// <c>GenericContainerIndex</c>.</summary>
+    public ImmutableArray<Il2CppGenericContainer> GenericContainers { get; }
+
+    /// <summary>Every <c>genericParameters</c> row (M3 slice A1(b)) — indexed by
+    /// <c>GenericParameterIndex</c> (<c>container.genericParameterStart + offset</c>).</summary>
+    public ImmutableArray<Il2CppGenericParameter> GenericParameters { get; }
 
     /// <summary>Reads a NUL-terminated UTF-8 string from the string blob at
     /// <paramref name="index"/> (doc 04 §3.1). Cached by offset — see <see cref="StringBlob"/>.</summary>

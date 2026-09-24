@@ -94,6 +94,10 @@ public static class MetadataReader
         var nestedType = BindTable(bag, schema, byName, "Il2CppNestedTypeIndex", compactWidths);
         var iface = BindTable(bag, schema, byName, "Il2CppInterfaceIndex", compactWidths);
 
+        // M3 slice A1(b).
+        var genericContainer = BindTable(bag, schema, byName, "Il2CppGenericContainer", compactWidths);
+        var genericParameter = BindTable(bag, schema, byName, "Il2CppGenericParameter", compactWidths);
+
         // The string blob's section is schema data too ([blobs].strings, doc 04 §2.1): v31 calls it
         // "string", v39 "strings".
         var stringBlobEntry = FindStringBlob(bag, schema, byName);
@@ -102,7 +106,8 @@ public static class MetadataReader
             || param is not { } paramT || image is not { } imageT || assembly is not { } assemblyT
             || stringBlobEntry is not { } stringsEntry
             || property is not { } propertyT || evt is not { } eventT
-            || nestedType is not { } nestedTypeT || iface is not { } ifaceT)
+            || nestedType is not { } nestedTypeT || iface is not { } ifaceT
+            || genericContainer is not { } genericContainerT || genericParameter is not { } genericParameterT)
         {
             return Result.Failure<MetadataFile>(bag);
         }
@@ -118,10 +123,13 @@ public static class MetadataReader
         var eventCount = SanityChecks.CheckTableStride(bag, eventT.Entry, eventT.Reader.Size, schema.Header.Entry);
         var nestedTypeCount = SanityChecks.CheckTableStride(bag, nestedTypeT.Entry, nestedTypeT.Reader.Size, schema.Header.Entry);
         var interfaceCount = SanityChecks.CheckTableStride(bag, ifaceT.Entry, ifaceT.Reader.Size, schema.Header.Entry);
+        var genericContainerCount = SanityChecks.CheckTableStride(bag, genericContainerT.Entry, genericContainerT.Reader.Size, schema.Header.Entry);
+        var genericParameterCount = SanityChecks.CheckTableStride(bag, genericParameterT.Entry, genericParameterT.Reader.Size, schema.Header.Entry);
 
         if (typeDefCount is null || methodCount is null || fieldCount is null
             || paramCount is null || imageCount is null || assemblyCount is null
-            || propertyCount is null || eventCount is null || nestedTypeCount is null || interfaceCount is null)
+            || propertyCount is null || eventCount is null || nestedTypeCount is null || interfaceCount is null
+            || genericContainerCount is null || genericParameterCount is null)
         {
             // A struct-size mismatch makes every offset below unsafe to trust (doc 04 §3 step 6).
             return Result.Failure<MetadataFile>(bag);
@@ -137,6 +145,8 @@ public static class MetadataReader
         var events = ReadEvents(bytes, eventT.Entry, eventT.Reader, eventCount.Value);
         var nestedTypes = ReadIndexArray(bytes, nestedTypeT.Entry, nestedTypeT.Reader, nestedTypeCount.Value);
         var interfaces = ReadIndexArray(bytes, ifaceT.Entry, ifaceT.Reader, interfaceCount.Value);
+        var genericContainers = ReadGenericContainers(bytes, genericContainerT.Entry, genericContainerT.Reader, genericContainerCount.Value);
+        var genericParameters = ReadGenericParameters(bytes, genericParameterT.Entry, genericParameterT.Reader, genericParameterCount.Value);
 
         var stringBlobBytes = bytes.Slice(stringsEntry.Offset, stringsEntry.Size);
         var capacityHint = (typeDefCount.Value * 2) + methodCount.Value + fieldCount.Value + paramCount.Value
@@ -153,10 +163,12 @@ public static class MetadataReader
         SanityChecks.CheckEventCountCrossSum(bag, typeDefs, eventCount.Value);
         SanityChecks.CheckNestedTypeCountCrossSum(bag, typeDefs, nestedTypeCount.Value);
         SanityChecks.CheckInterfacesCountCrossSum(bag, typeDefs, interfaceCount.Value);
+        SanityChecks.CheckGenericParameterCountCrossSum(bag, genericContainers, genericParameterCount.Value);
         var tables = new TableNames(
             typeDefT.Entry.Name, methodT.Entry.Name, fieldT.Entry.Name, paramT.Entry.Name, imageT.Entry.Name, assemblyT.Entry.Name);
         ValidateRecords(bag, tables, typeDefs, methods, fields, parameters, images, assemblies, stringsEntry.Size, stringBlob);
         ValidateNewTables(bag, typeDefs, properties, events, nestedTypes, typeDefCount.Value, stringsEntry.Size);
+        ValidateGenericTables(bag, genericParameters, genericContainerCount.Value, stringsEntry.Size);
 
         if (bag.HasErrors)
         {
@@ -166,8 +178,22 @@ public static class MetadataReader
         var file = new MetadataFile(
             new MetadataVersion(versionNumber, null), schema, stringBlob,
             typeDefs, methods, fields, parameters, images, assemblies, compactWidths,
-            properties, events, nestedTypes, interfaces);
+            properties, events, nestedTypes, interfaces, genericContainers, genericParameters);
         return Result.Success(file, bag);
+    }
+
+    /// <summary>M3 slice A1(b): <c>genericParameters[*].ownerIndex</c> must be a valid index into
+    /// <c>genericContainers</c> — every generic parameter belongs to exactly one container, so
+    /// unlike a <c>TypeIndex</c> there is no -1 "no owner" sentinel here.</summary>
+    private static void ValidateGenericTables(
+        DiagnosticBag bag, ImmutableArray<Il2CppGenericParameter> genericParameters, int genericContainersCount, int stringBlobLength)
+    {
+        for (var i = 0; i < genericParameters.Length; i++)
+        {
+            var gp = genericParameters[i];
+            SanityChecks.CheckStringIndex(bag, "genericParameters", i, "nameIndex", gp.NameIndex, stringBlobLength);
+            SanityChecks.CheckGenericParameterOwnerIndexBound(bag, i, gp.OwnerIndex, genericContainersCount);
+        }
     }
 
     /// <summary>M3 slice A1(a)'s per-record checks for properties/events/nestedTypes. <c>interfaces</c>
@@ -671,6 +697,51 @@ public static class MetadataReader
         {
             var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
             result.Add(reader.ReadIndex(rec, iValue));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppGenericContainer> ReadGenericContainers(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iOwner = reader.IndexOf("ownerIndex"), iArgc = reader.IndexOf("type_argc"),
+            iIsMethod = reader.IndexOf("is_method"), iParamStart = reader.IndexOf("genericParameterStart");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppGenericContainer>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppGenericContainer(
+                OwnerIndex: (int)reader.ReadSigned(rec, iOwner),
+                TypeArgc: (int)reader.ReadSigned(rec, iArgc),
+                IsMethod: (int)reader.ReadSigned(rec, iIsMethod),
+                GenericParameterStart: (int)reader.ReadSigned(rec, iParamStart)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppGenericParameter> ReadGenericParameters(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iOwner = reader.IndexOf("ownerIndex"), iName = reader.IndexOf("nameIndex"),
+            iConstraintsStart = reader.IndexOf("constraintsStart"), iConstraintsCount = reader.IndexOf("constraintsCount"),
+            iNum = reader.IndexOf("num"), iFlags = reader.IndexOf("flags");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppGenericParameter>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppGenericParameter(
+                OwnerIndex: reader.ReadIndex(rec, iOwner),
+                NameIndex: (int)reader.ReadSigned(rec, iName),
+                ConstraintsStart: (short)reader.ReadSigned(rec, iConstraintsStart),
+                ConstraintsCount: (short)reader.ReadSigned(rec, iConstraintsCount),
+                Num: (ushort)reader.ReadUnsigned(rec, iNum),
+                Flags: (ushort)reader.ReadUnsigned(rec, iFlags)));
         }
 
         return result.MoveToImmutable();
