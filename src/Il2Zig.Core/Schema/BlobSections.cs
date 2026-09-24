@@ -11,10 +11,16 @@ namespace Il2Zig.Core.Schema;
 /// every <c>StringIndex</c> points into (doc 04 §3.1) — the <c>strings = "..."</c> key.
 /// <see langword="null"/> when the schema doesn't declare it; the reader reports that as
 /// <c>IL2008</c>.</param>
-public sealed record BlobSections(string? Strings)
+/// <param name="DefaultValueData">M3 slice A1(c): the section holding the raw
+/// <c>fieldAndParameterDefaultValueData</c> blob that <c>Il2CppFieldDefaultValue</c>/
+/// <c>Il2CppParameterDefaultValue</c>'s <c>dataIndex</c> points into — the
+/// <c>defaultValueData = "..."</c> key. This milestone exposes the raw bytes only; decoding them
+/// into a typed <c>ConstantValue</c> is item 8, a separate track. <see langword="null"/> when the
+/// schema doesn't declare it.</param>
+public sealed record BlobSections(string? Strings, string? DefaultValueData = null)
 {
     /// <summary>The TOML keys <c>[blobs]</c> may contain — one per blob role the reader knows.</summary>
-    public static readonly IReadOnlyList<string> Roles = ["strings"];
+    public static readonly IReadOnlyList<string> Roles = ["strings", "defaultValueData"];
 
     /// <summary>A schema with no <c>[blobs]</c> table.</summary>
     public static BlobSections None { get; } = new((string?)null);

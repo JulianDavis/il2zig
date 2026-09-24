@@ -13,6 +13,7 @@ public sealed class FixtureBuilder
     private readonly bool _exportRegistrationSymbols;
     private int _genericContainerCount;
     private int? _typeIndexWidthOverride;
+    private IReadOnlyList<string>? _genericParameterNames;
 
     /// <param name="schema">
     /// Must be <c>"v39"</c> — the only version this task (T-1) targets (M0 is a narrow vertical
@@ -90,6 +91,21 @@ public sealed class FixtureBuilder
     }
 
     /// <summary>
+    /// M3 slice A1(b) test lever: makes the LAST <c>genericContainers</c> record (count driven by
+    /// <see cref="WithGenericContainerCount"/>, which must include it) a real, non-trivial container
+    /// with <paramref name="names"/> as its <c>genericParameters</c> row range — unlike every other
+    /// container this DSL writes (always <c>type_argc = 0</c>), so the reader's genericParameters
+    /// binding/cross-sum has something real to exercise. Deliberately not wired to any declared
+    /// type's own <c>genericContainerIndex</c> — this slice only needs the two tables bound and
+    /// cross-summed correctly, not full generic-type support (that's a later track).
+    /// </summary>
+    public FixtureBuilder WithGenericParameters(params string[] names)
+    {
+        _genericParameterNames = names;
+        return this;
+    }
+
+    /// <summary>
     /// Resolves every <see cref="TypeRef"/> reachable from the declared images, lays out and
     /// writes <c>global-metadata.dat</c>, and verifies the result before returning it.
     /// </summary>
@@ -102,7 +118,8 @@ public sealed class FixtureBuilder
     public Fixture Build()
     {
         var fixture = FixtureResolver.Resolve(
-            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, _genericContainerCount, _typeIndexWidthOverride);
+            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, _genericContainerCount, _typeIndexWidthOverride,
+            _genericParameterNames);
         var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
         if (diagnostics.HasErrors)
         {
@@ -184,6 +201,23 @@ public sealed class TypeBuilder
         return this;
     }
 
+    /// <summary>
+    /// M3 slice A1(c) test lever: an ordinary instance field that ALSO gets a
+    /// <c>fieldDefaultValues</c> row, with <paramref name="defaultValueBytes"/> appended verbatim to
+    /// the fixture's <c>fieldAndParameterDefaultValueData</c> blob — enough to exercise the new
+    /// table's binding/cross-sum/bound checks on real, non-empty data. This slice does not decode
+    /// the bytes (that's item 8), so any byte content is accepted; a caller wanting a realistic
+    /// compressed-int-encoded constant should encode it the way libil2cpp's <c>BlobReader</c> does.
+    /// </summary>
+    public TypeBuilder ConstField(string name, TypeRef type, byte[] defaultValueBytes)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(defaultValueBytes);
+        _spec.Fields.Add(new FieldSpec(name, type, Offset: 0, IsStatic: true, DefaultValueBytes: defaultValueBytes));
+        return this;
+    }
+
     /// <summary>Declares an instance method. <paramref name="rva"/> is binary-side data (doc
     /// 04 §4's v24.2 note — method code is found via <c>codeGenModules</c>, not stored in
     /// <c>global-metadata.dat</c>) — carried in the returned <see cref="Fixture"/> only.</summary>
@@ -203,6 +237,68 @@ public sealed class TypeBuilder
         _spec.Methods.Add(spec);
         return this;
     }
+
+    /// <summary>
+    /// M3 slice A1(a). Declares a property (an <c>Il2CppPropertyDefinition</c> row). One of
+    /// <paramref name="getMethodName"/>/<paramref name="setMethodName"/> may be <see langword="null"/>
+    /// (a property with only a getter or only a setter), but at least one must name a method already
+    /// declared on this same type via <see cref="Method"/>/<see cref="StaticMethod"/> — resolved to
+    /// that method's <c>MethodIndex</c> once every method on the type has been laid out.
+    /// </summary>
+    public TypeBuilder Property(string name, string? getMethodName = null, string? setMethodName = null)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (getMethodName is null && setMethodName is null)
+        {
+            throw new ArgumentException("A property needs at least one of getMethodName/setMethodName.", nameof(getMethodName));
+        }
+
+        _spec.Properties.Add(new PropertySpec(name, getMethodName, setMethodName));
+        return this;
+    }
+
+    /// <summary>
+    /// M3 slice A1(a). Declares an event (an <c>Il2CppEventDefinition</c> row). All three accessor
+    /// names must name methods already declared on this same type.
+    /// </summary>
+    public TypeBuilder Event(string name, TypeRef type, string addMethodName, string removeMethodName, string raiseMethodName)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(addMethodName);
+        ArgumentNullException.ThrowIfNull(removeMethodName);
+        ArgumentNullException.ThrowIfNull(raiseMethodName);
+        _spec.Events.Add(new EventSpec(name, type, addMethodName, removeMethodName, raiseMethodName));
+        return this;
+    }
+
+    /// <summary>
+    /// M3 slice A1(a). Declares a nested type: a whole new type, resolved and laid out exactly like
+    /// a top-level <see cref="ImageBuilder.Type"/>, except its <c>declaringTypeIndex</c> is set to
+    /// this type's own <c>TypeIndex</c> and its <c>TypeDefinitionIndex</c> is appended to this
+    /// type's <c>nestedTypes</c> row range. Nesting can be arbitrarily deep.
+    /// </summary>
+    public TypeBuilder NestedType(string @namespace, string name, Action<TypeBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(configure);
+        var spec = new TypeSpec(@namespace, name);
+        configure(new TypeBuilder(spec));
+        _spec.NestedTypes.Add(spec);
+        return this;
+    }
+
+    /// <summary>M3 slice A1(a). Declares one implemented interface. Resolves like
+    /// <see cref="Extends"/> (declared-or-external), appended to this type's <c>interfaces</c> row
+    /// range in call order.</summary>
+    public TypeBuilder Implements(string @namespace, string name)
+    {
+        ArgumentNullException.ThrowIfNull(@namespace);
+        ArgumentNullException.ThrowIfNull(name);
+        _spec.Interfaces.Add(new NamedTypeRef(@namespace, name));
+        return this;
+    }
 }
 
 /// <summary>Declares one method's parameters, in order.</summary>
@@ -217,6 +313,17 @@ public sealed class MethodBuilder
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(type);
         _spec.Params.Add(new ParamSpec(name, type));
+        return this;
+    }
+
+    /// <summary>M3 slice A1(c) test lever: a parameter with a <c>parameterDefaultValues</c> row —
+    /// see <see cref="TypeBuilder.ConstField"/>'s remarks (same blob, same "raw bytes only" scope).</summary>
+    public MethodBuilder ParamWithDefault(string name, TypeRef type, byte[] defaultValueBytes)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(defaultValueBytes);
+        _spec.Params.Add(new ParamSpec(name, type, defaultValueBytes));
         return this;
     }
 }
@@ -239,9 +346,19 @@ internal sealed class TypeSpec(string @namespace, string name)
     public TypeRef? Parent { get; set; }
     public List<FieldSpec> Fields { get; } = [];
     public List<MethodSpec> Methods { get; } = [];
+
+    // M3 slice A1(a).
+    public List<PropertySpec> Properties { get; } = [];
+    public List<EventSpec> Events { get; } = [];
+    public List<TypeSpec> NestedTypes { get; } = [];
+    public List<NamedTypeRef> Interfaces { get; } = [];
 }
 
-internal sealed record FieldSpec(string Name, TypeRef Type, int Offset, bool IsStatic = false);
+internal sealed record PropertySpec(string Name, string? GetMethodName, string? SetMethodName);
+
+internal sealed record EventSpec(string Name, TypeRef Type, string AddMethodName, string RemoveMethodName, string RaiseMethodName);
+
+internal sealed record FieldSpec(string Name, TypeRef Type, int Offset, bool IsStatic = false, byte[]? DefaultValueBytes = null);
 
 internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool isStatic)
 {
@@ -252,7 +369,7 @@ internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool 
     public List<ParamSpec> Params { get; } = [];
 }
 
-internal sealed record ParamSpec(string Name, TypeRef Type);
+internal sealed record ParamSpec(string Name, TypeRef Type, byte[]? DefaultValueBytes = null);
 
 /// <summary>Thrown by <see cref="FixtureBuilder.Build"/> when the fixture it just produced fails
 /// <see cref="FixtureVerifier"/> — see the remarks there.</summary>

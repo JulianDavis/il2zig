@@ -39,9 +39,23 @@ for how the header was decoded):
 | fields | 90,220 |
 | parameters | 142,611 |
 | properties | 25,945 |
+| events | 505 |
+| nestedTypes | 7,403 |
+| interfaces | 7,232 |
+| genericContainers | 4,402 |
 | strings | 145,389 ¹ |
 | images / assemblies | 162 / 162 |
 | vtableMethods | 227,334 |
+| metadataRegistration.types[] (binary-side, M-7) | 72,983 |
+
+M3 slice A1 (2026-09-24) bound properties/events/nestedTypes/interfaces/genericContainers/
+genericParameters/fieldDefaultValues/parameterDefaultValues and confirmed every count above against
+Il2CppInspectorRedux's independent report for this exact file — exact match on every one, and every
+new table's Σ cross-sum against `typeDefinitions`/`genericContainers` holds. M-7's `Il2CppType`
+decoder decoded all 72,983 `types[]` entries with zero failures; every `typeDefinitions[*].byvalTypeIndex`
+round-trips to its own index, and every `nestedTypes` entry's `declaringTypeIndex` resolves back to
+its real parent (checked exhaustively, not sampled) — see `tests/Il2Zig.Tests.Unit/RealGameTypeDecoderTests.cs`
+and `RealGameTests.cs`.
 
 ¹ The `count` the header declares for the `strings` section. Walking the blob yields 146,015
 NUL-terminated entries (613 of them empty); Il2CppInspectorRedux counts the latter. Strings are

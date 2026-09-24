@@ -88,13 +88,35 @@ public static class MetadataReader
         var image = BindTable(bag, schema, byName, "Il2CppImageDefinition", compactWidths);
         var assembly = BindTable(bag, schema, byName, "Il2CppAssemblyDefinition", compactWidths);
 
+        // M3 slice A1(a): the four "simple" new tables.
+        var property = BindTable(bag, schema, byName, "Il2CppPropertyDefinition", compactWidths);
+        var evt = BindTable(bag, schema, byName, "Il2CppEventDefinition", compactWidths);
+        var nestedType = BindTable(bag, schema, byName, "Il2CppNestedTypeIndex", compactWidths);
+        var iface = BindTable(bag, schema, byName, "Il2CppInterfaceIndex", compactWidths);
+
+        // M3 slice A1(b).
+        var genericContainer = BindTable(bag, schema, byName, "Il2CppGenericContainer", compactWidths);
+        var genericParameter = BindTable(bag, schema, byName, "Il2CppGenericParameter", compactWidths);
+
+        // M3 slice A1(c).
+        var fieldDefaultValue = BindTable(bag, schema, byName, "Il2CppFieldDefaultValue", compactWidths);
+        var parameterDefaultValue = BindTable(bag, schema, byName, "Il2CppParameterDefaultValue", compactWidths);
+
         // The string blob's section is schema data too ([blobs].strings, doc 04 §2.1): v31 calls it
         // "string", v39 "strings".
         var stringBlobEntry = FindStringBlob(bag, schema, byName);
 
+        // M3 slice A1(c): same pairing pattern as the string blob, for the raw default-value bytes.
+        var defaultValueDataEntry = FindDefaultValueDataBlob(bag, schema, byName);
+
         if (typeDef is not { } typeDefT || method is not { } methodT || field is not { } fieldT
             || param is not { } paramT || image is not { } imageT || assembly is not { } assemblyT
-            || stringBlobEntry is not { } stringsEntry)
+            || stringBlobEntry is not { } stringsEntry
+            || property is not { } propertyT || evt is not { } eventT
+            || nestedType is not { } nestedTypeT || iface is not { } ifaceT
+            || genericContainer is not { } genericContainerT || genericParameter is not { } genericParameterT
+            || fieldDefaultValue is not { } fieldDefaultValueT || parameterDefaultValue is not { } parameterDefaultValueT
+            || defaultValueDataEntry is not { } defaultValueDataSection)
         {
             return Result.Failure<MetadataFile>(bag);
         }
@@ -106,9 +128,20 @@ public static class MetadataReader
         var paramCount = SanityChecks.CheckTableStride(bag, paramT.Entry, paramT.Reader.Size, schema.Header.Entry);
         var imageCount = SanityChecks.CheckTableStride(bag, imageT.Entry, imageT.Reader.Size, schema.Header.Entry);
         var assemblyCount = SanityChecks.CheckTableStride(bag, assemblyT.Entry, assemblyT.Reader.Size, schema.Header.Entry);
+        var propertyCount = SanityChecks.CheckTableStride(bag, propertyT.Entry, propertyT.Reader.Size, schema.Header.Entry);
+        var eventCount = SanityChecks.CheckTableStride(bag, eventT.Entry, eventT.Reader.Size, schema.Header.Entry);
+        var nestedTypeCount = SanityChecks.CheckTableStride(bag, nestedTypeT.Entry, nestedTypeT.Reader.Size, schema.Header.Entry);
+        var interfaceCount = SanityChecks.CheckTableStride(bag, ifaceT.Entry, ifaceT.Reader.Size, schema.Header.Entry);
+        var genericContainerCount = SanityChecks.CheckTableStride(bag, genericContainerT.Entry, genericContainerT.Reader.Size, schema.Header.Entry);
+        var genericParameterCount = SanityChecks.CheckTableStride(bag, genericParameterT.Entry, genericParameterT.Reader.Size, schema.Header.Entry);
+        var fieldDefaultValueCount = SanityChecks.CheckTableStride(bag, fieldDefaultValueT.Entry, fieldDefaultValueT.Reader.Size, schema.Header.Entry);
+        var parameterDefaultValueCount = SanityChecks.CheckTableStride(bag, parameterDefaultValueT.Entry, parameterDefaultValueT.Reader.Size, schema.Header.Entry);
 
         if (typeDefCount is null || methodCount is null || fieldCount is null
-            || paramCount is null || imageCount is null || assemblyCount is null)
+            || paramCount is null || imageCount is null || assemblyCount is null
+            || propertyCount is null || eventCount is null || nestedTypeCount is null || interfaceCount is null
+            || genericContainerCount is null || genericParameterCount is null
+            || fieldDefaultValueCount is null || parameterDefaultValueCount is null)
         {
             // A struct-size mismatch makes every offset below unsafe to trust (doc 04 §3 step 6).
             return Result.Failure<MetadataFile>(bag);
@@ -120,11 +153,20 @@ public static class MetadataReader
         var parameters = ReadParameters(bytes, paramT.Entry, paramT.Reader, paramCount.Value);
         var images = ReadImages(bytes, imageT.Entry, imageT.Reader, imageCount.Value);
         var assemblies = ReadAssemblies(bytes, assemblyT.Entry, assemblyT.Reader, assemblyCount.Value);
+        var properties = ReadProperties(bytes, propertyT.Entry, propertyT.Reader, propertyCount.Value);
+        var events = ReadEvents(bytes, eventT.Entry, eventT.Reader, eventCount.Value);
+        var nestedTypes = ReadIndexArray(bytes, nestedTypeT.Entry, nestedTypeT.Reader, nestedTypeCount.Value);
+        var interfaces = ReadIndexArray(bytes, ifaceT.Entry, ifaceT.Reader, interfaceCount.Value);
+        var genericContainers = ReadGenericContainers(bytes, genericContainerT.Entry, genericContainerT.Reader, genericContainerCount.Value);
+        var genericParameters = ReadGenericParameters(bytes, genericParameterT.Entry, genericParameterT.Reader, genericParameterCount.Value);
+        var fieldDefaultValues = ReadFieldDefaultValues(bytes, fieldDefaultValueT.Entry, fieldDefaultValueT.Reader, fieldDefaultValueCount.Value);
+        var parameterDefaultValues = ReadParameterDefaultValues(bytes, parameterDefaultValueT.Entry, parameterDefaultValueT.Reader, parameterDefaultValueCount.Value);
 
         var stringBlobBytes = bytes.Slice(stringsEntry.Offset, stringsEntry.Size);
         var capacityHint = (typeDefCount.Value * 2) + methodCount.Value + fieldCount.Value + paramCount.Value
             + imageCount.Value + assemblyCount.Value;
         var stringBlob = new StringBlob(stringBlobBytes, capacityHint, bag);
+        var defaultValueData = bytes.Slice(defaultValueDataSection.Offset, defaultValueDataSection.Size).ToArray();
 
         // Step 7: validate (doc 04 §6).
         SanityChecks.CheckMethodCountCrossSum(bag, typeDefs, methodCount.Value);
@@ -132,9 +174,17 @@ public static class MetadataReader
         SanityChecks.CheckParameterCountCrossSum(bag, methods, paramCount.Value);
         SanityChecks.CheckTypeCountCrossSum(bag, images, typeDefCount.Value);
         SanityChecks.CheckImageAssemblyCount(bag, imageCount.Value, assemblyCount.Value);
+        SanityChecks.CheckPropertyCountCrossSum(bag, typeDefs, propertyCount.Value);
+        SanityChecks.CheckEventCountCrossSum(bag, typeDefs, eventCount.Value);
+        SanityChecks.CheckNestedTypeCountCrossSum(bag, typeDefs, nestedTypeCount.Value);
+        SanityChecks.CheckInterfacesCountCrossSum(bag, typeDefs, interfaceCount.Value);
+        SanityChecks.CheckGenericParameterCountCrossSum(bag, genericContainers, genericParameterCount.Value);
         var tables = new TableNames(
             typeDefT.Entry.Name, methodT.Entry.Name, fieldT.Entry.Name, paramT.Entry.Name, imageT.Entry.Name, assemblyT.Entry.Name);
         ValidateRecords(bag, tables, typeDefs, methods, fields, parameters, images, assemblies, stringsEntry.Size, stringBlob);
+        ValidateNewTables(bag, typeDefs, properties, events, nestedTypes, typeDefCount.Value, stringsEntry.Size);
+        ValidateGenericTables(bag, genericParameters, genericContainerCount.Value, stringsEntry.Size);
+        ValidateDefaultValueTables(bag, fieldDefaultValues, parameterDefaultValues, fieldCount.Value, paramCount.Value, defaultValueData.Length);
 
         if (bag.HasErrors)
         {
@@ -143,8 +193,133 @@ public static class MetadataReader
 
         var file = new MetadataFile(
             new MetadataVersion(versionNumber, null), schema, stringBlob,
-            typeDefs, methods, fields, parameters, images, assemblies, compactWidths);
+            typeDefs, methods, fields, parameters, images, assemblies, compactWidths,
+            properties, events, nestedTypes, interfaces, genericContainers, genericParameters,
+            fieldDefaultValues, parameterDefaultValues, defaultValueData);
         return Result.Success(file, bag);
+    }
+
+    /// <summary>M3 slice A1(c): bound-checks for <c>fieldDefaultValues</c>/<c>parameterDefaultValues</c>.
+    /// <c>fieldIndex</c>/<c>parameterIndex</c> always name a real field/parameter (no -1 sentinel —
+    /// every row in these tables exists because that field/parameter has a default value);
+    /// <c>dataIndex</c> legitimately IS -1 (<c>kDefaultValueIndexNull</c>, "no data") or a valid
+    /// offset into the raw blob.</summary>
+    private static void ValidateDefaultValueTables(
+        DiagnosticBag bag,
+        ImmutableArray<Il2CppFieldDefaultValue> fieldDefaultValues,
+        ImmutableArray<Il2CppParameterDefaultValue> parameterDefaultValues,
+        int fieldsCount,
+        int parametersCount,
+        int defaultValueDataLength)
+    {
+        for (var i = 0; i < fieldDefaultValues.Length; i++)
+        {
+            var v = fieldDefaultValues[i];
+            SanityChecks.CheckFieldDefaultValueFieldIndexBound(bag, i, v.FieldIndex, fieldsCount);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "fieldDefaultValues", i, "typeIndex", v.TypeIndex);
+            SanityChecks.CheckDefaultValueDataIndexBound(bag, "fieldDefaultValues", i, v.DataIndex, defaultValueDataLength);
+        }
+
+        for (var i = 0; i < parameterDefaultValues.Length; i++)
+        {
+            var v = parameterDefaultValues[i];
+            SanityChecks.CheckParameterDefaultValueParameterIndexBound(bag, i, v.ParameterIndex, parametersCount);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "parameterDefaultValues", i, "typeIndex", v.TypeIndex);
+            SanityChecks.CheckDefaultValueDataIndexBound(bag, "parameterDefaultValues", i, v.DataIndex, defaultValueDataLength);
+        }
+    }
+
+    /// <summary>M3 slice A1(b): <c>genericParameters[*].ownerIndex</c> must be a valid index into
+    /// <c>genericContainers</c> — every generic parameter belongs to exactly one container, so
+    /// unlike a <c>TypeIndex</c> there is no -1 "no owner" sentinel here.</summary>
+    private static void ValidateGenericTables(
+        DiagnosticBag bag, ImmutableArray<Il2CppGenericParameter> genericParameters, int genericContainersCount, int stringBlobLength)
+    {
+        for (var i = 0; i < genericParameters.Length; i++)
+        {
+            var gp = genericParameters[i];
+            SanityChecks.CheckStringIndex(bag, "genericParameters", i, "nameIndex", gp.NameIndex, stringBlobLength);
+            SanityChecks.CheckGenericParameterOwnerIndexBound(bag, i, gp.OwnerIndex, genericContainersCount);
+        }
+    }
+
+    /// <summary>M3 slice A1(a)'s per-record checks for properties/events/nestedTypes. <c>interfaces</c>
+    /// gets only the weak sentinel-or-non-negative <c>TypeIndex</c> check (like every other TypeIndex
+    /// field in M1 — no binary-side <c>types</c> array to bound against yet), applied inline where
+    /// it's read rather than here.</summary>
+    /// <remarks>
+    /// Coordinator review correction (after 9155213): a property's <c>get</c>/<c>set</c> and an
+    /// event's <c>add</c>/<c>remove</c>/<c>raise</c> are indices into the DECLARING TYPE's own
+    /// method range, not the global <c>methods</c> table — confirmed directly against
+    /// GlobalMetadata.cpp's <c>GetPropertyInfo</c>/<c>GetEventInfo</c>, both of which resolve them
+    /// as <c>klass->methods[propertyDefinition->get]</c> (a per-class array, 0-based), never
+    /// <c>methods[...]</c>. So the bound check below is driven per <c>Il2CppTypeDefinition</c>,
+    /// walking each type's own <c>[propertyStart, propertyStart+property_count)</c>/
+    /// <c>[eventStart, eventStart+event_count)</c> range and checking each accessor against THAT
+    /// type's <c>MethodCount</c> — never the global method count, which would accept a wildly wrong
+    /// value from a mis-laid field as long as it was small enough to be some OTHER type's method
+    /// index.
+    /// </remarks>
+    private static void ValidateNewTables(
+        DiagnosticBag bag,
+        ImmutableArray<Il2CppTypeDefinition> typeDefs,
+        ImmutableArray<Il2CppPropertyDefinition> properties,
+        ImmutableArray<Il2CppEventDefinition> events,
+        ImmutableArray<int> nestedTypes,
+        int typeDefinitionsCount,
+        int stringBlobLength)
+    {
+        for (var i = 0; i < properties.Length; i++)
+        {
+            var p = properties[i];
+            SanityChecks.CheckStringIndex(bag, "properties", i, "nameIndex", p.NameIndex, stringBlobLength);
+            SanityChecks.CheckToken(bag, "properties", i, p.Token);
+        }
+
+        for (var i = 0; i < events.Length; i++)
+        {
+            var e = events[i];
+            SanityChecks.CheckStringIndex(bag, "events", i, "nameIndex", e.NameIndex, stringBlobLength);
+            SanityChecks.CheckTypeIndexSentinelOrNonNegative(bag, "events", i, "typeIndex", e.TypeIndex);
+            SanityChecks.CheckToken(bag, "events", i, e.Token);
+        }
+
+        // Per-type: get/set/add/remove/raise are relative to THIS type's own MethodCount.
+        for (var ti = 0; ti < typeDefs.Length; ti++)
+        {
+            var t = typeDefs[ti];
+            for (var j = 0; j < t.PropertyCount; j++)
+            {
+                var propertyIndex = t.PropertyStart + j;
+                if (propertyIndex < 0 || propertyIndex >= properties.Length)
+                {
+                    continue; // already reported by the property/event count cross-sum check.
+                }
+
+                var p = properties[propertyIndex];
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", propertyIndex, "get", p.Get, t.MethodCount);
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "properties", propertyIndex, "set", p.Set, t.MethodCount);
+            }
+
+            for (var j = 0; j < t.EventCount; j++)
+            {
+                var eventIndex = t.EventStart + j;
+                if (eventIndex < 0 || eventIndex >= events.Length)
+                {
+                    continue;
+                }
+
+                var e = events[eventIndex];
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", eventIndex, "add", e.Add, t.MethodCount);
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", eventIndex, "remove", e.Remove, t.MethodCount);
+                SanityChecks.CheckMethodIndexSentinelOrBound(bag, "events", eventIndex, "raise", e.Raise, t.MethodCount);
+            }
+        }
+
+        for (var i = 0; i < nestedTypes.Length; i++)
+        {
+            SanityChecks.CheckNestedTypeIndexBound(bag, i, nestedTypes[i], typeDefinitionsCount);
+        }
     }
 
     /// <summary>A bound struct plus the header section its records live in.</summary>
@@ -219,6 +394,29 @@ public static class MetadataReader
         {
             bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
                 $"""schema '{schema.Meta.Version}' [blobs].strings = "{section}" does not name a header section.""");
+            return null;
+        }
+
+        return entry;
+    }
+
+    /// <summary>M3 slice A1(c): same pairing pattern as <see cref="FindStringBlob"/>, for
+    /// <c>[blobs].defaultValueData</c>.</summary>
+    private static HeaderEntry? FindDefaultValueDataBlob(DiagnosticBag bag, VersionSchema schema, Dictionary<string, HeaderEntry> byName)
+    {
+        if (schema.Blobs.DefaultValueData is not { } section)
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"schema '{schema.Meta.Version}' has no [blobs].defaultValueData key, so the metadata reader cannot tell "
+                    + "which header section holds the default-value data blob.",
+                suggestion: "add [blobs] with defaultValueData = \"<header section>\" (doc 04 §2.1).");
+            return null;
+        }
+
+        if (!byName.TryGetValue(section, out var entry))
+        {
+            bag.Add(Severity.Error, DiagnosticCodes.MalformedSchema,
+                $"""schema '{schema.Meta.Version}' [blobs].defaultValueData = "{section}" does not name a header section.""");
             return null;
         }
 
@@ -504,6 +702,152 @@ public static class MetadataReader
                 ReferencedAssemblyStart: (int)reader.ReadSigned(rec, iRefStart),
                 ReferencedAssemblyCount: (int)reader.ReadSigned(rec, iRefCount),
                 Name: name));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppPropertyDefinition> ReadProperties(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iName = reader.IndexOf("nameIndex"), iGet = reader.IndexOf("get"), iSet = reader.IndexOf("set"),
+            iAttrs = reader.IndexOf("attrs"), iToken = reader.IndexOf("token");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppPropertyDefinition>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppPropertyDefinition(
+                NameIndex: (int)reader.ReadSigned(rec, iName),
+                Get: (int)reader.ReadSigned(rec, iGet),
+                Set: (int)reader.ReadSigned(rec, iSet),
+                Attrs: (uint)reader.ReadUnsigned(rec, iAttrs),
+                Token: (uint)reader.ReadUnsigned(rec, iToken)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppEventDefinition> ReadEvents(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iName = reader.IndexOf("nameIndex"), iType = reader.IndexOf("typeIndex"), iAdd = reader.IndexOf("add"),
+            iRemove = reader.IndexOf("remove"), iRaise = reader.IndexOf("raise"), iToken = reader.IndexOf("token");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppEventDefinition>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppEventDefinition(
+                NameIndex: (int)reader.ReadSigned(rec, iName),
+                TypeIndex: reader.ReadIndex(rec, iType),
+                Add: (int)reader.ReadSigned(rec, iAdd),
+                Remove: (int)reader.ReadSigned(rec, iRemove),
+                Raise: (int)reader.ReadSigned(rec, iRaise),
+                Token: (uint)reader.ReadUnsigned(rec, iToken)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    /// <summary>Reads a raw single-column index table (<c>nestedTypes</c>, <c>interfaces</c>) — a
+    /// synthetic one-field <c>[struct.*]</c> binding (schema remarks explain why) rather than a real
+    /// Unity struct. Reads the one field unsigned via <see cref="StructReader.ReadIndex"/>, which is
+    /// correct for both cases: a fixed-i32 field decodes exactly like a plain signed read (no width
+    /// is ever narrow enough to hit the sentinel-decoding branches), and a compact <c>TypeIndex</c>
+    /// field gets ADR-0008's -1-sentinel handling.</summary>
+    private static ImmutableArray<int> ReadIndexArray(ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        var iValue = reader.IndexOf("value");
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<int>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(reader.ReadIndex(rec, iValue));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppGenericContainer> ReadGenericContainers(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iOwner = reader.IndexOf("ownerIndex"), iArgc = reader.IndexOf("type_argc"),
+            iIsMethod = reader.IndexOf("is_method"), iParamStart = reader.IndexOf("genericParameterStart");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppGenericContainer>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppGenericContainer(
+                OwnerIndex: (int)reader.ReadSigned(rec, iOwner),
+                TypeArgc: (int)reader.ReadSigned(rec, iArgc),
+                IsMethod: (int)reader.ReadSigned(rec, iIsMethod),
+                GenericParameterStart: (int)reader.ReadSigned(rec, iParamStart)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppGenericParameter> ReadGenericParameters(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iOwner = reader.IndexOf("ownerIndex"), iName = reader.IndexOf("nameIndex"),
+            iConstraintsStart = reader.IndexOf("constraintsStart"), iConstraintsCount = reader.IndexOf("constraintsCount"),
+            iNum = reader.IndexOf("num"), iFlags = reader.IndexOf("flags");
+
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppGenericParameter>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppGenericParameter(
+                OwnerIndex: reader.ReadIndex(rec, iOwner),
+                NameIndex: (int)reader.ReadSigned(rec, iName),
+                ConstraintsStart: (short)reader.ReadSigned(rec, iConstraintsStart),
+                ConstraintsCount: (short)reader.ReadSigned(rec, iConstraintsCount),
+                Num: (ushort)reader.ReadUnsigned(rec, iNum),
+                Flags: (ushort)reader.ReadUnsigned(rec, iFlags)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppFieldDefaultValue> ReadFieldDefaultValues(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iField = reader.IndexOf("fieldIndex"), iType = reader.IndexOf("typeIndex"), iData = reader.IndexOf("dataIndex");
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppFieldDefaultValue>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppFieldDefaultValue(
+                FieldIndex: (int)reader.ReadSigned(rec, iField),
+                TypeIndex: reader.ReadIndex(rec, iType),
+                DataIndex: (int)reader.ReadSigned(rec, iData)));
+        }
+
+        return result.MoveToImmutable();
+    }
+
+    private static ImmutableArray<Il2CppParameterDefaultValue> ReadParameterDefaultValues(
+        ReadOnlyMemory<byte> bytes, HeaderEntry entry, StructReader reader, int count)
+    {
+        int iParam = reader.IndexOf("parameterIndex"), iType = reader.IndexOf("typeIndex"), iData = reader.IndexOf("dataIndex");
+        var span = bytes.Span;
+        var result = ImmutableArray.CreateBuilder<Il2CppParameterDefaultValue>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = span.Slice(entry.Offset + (i * reader.Size), reader.Size);
+            result.Add(new Il2CppParameterDefaultValue(
+                ParameterIndex: reader.ReadIndex(rec, iParam),
+                TypeIndex: reader.ReadIndex(rec, iType),
+                DataIndex: (int)reader.ReadSigned(rec, iData)));
         }
 
         return result.MoveToImmutable();

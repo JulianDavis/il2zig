@@ -97,4 +97,51 @@ public static class DiagnosticCodes
     /// <summary>Doc 04 §3.1: non-UTF8 identifier in the string blob, reported once per 100
     /// occurrences (not once per string).</summary>
     public const string NonUtf8String = "IL2020";
+
+    // --- M3 slice A1(a)/(b)/(c): the new metadata tables (nestedTypes, interfaces, properties,
+    // events, genericContainers, genericParameters, fieldDefaultValues, parameterDefaultValues). ---
+
+    /// <summary>Σ <c>typeDef.property_count</c> == <c>properties.Count</c>.</summary>
+    public const string PropertyCountCrossSumMismatch = "IL2021";
+
+    /// <summary>Σ <c>typeDef.event_count</c> == <c>events.Count</c>.</summary>
+    public const string EventCountCrossSumMismatch = "IL2022";
+
+    /// <summary>Σ <c>typeDef.nested_type_count</c> == <c>nestedTypes.Count</c>.</summary>
+    public const string NestedTypeCountCrossSumMismatch = "IL2023";
+
+    /// <summary>Σ <c>typeDef.interfaces_count</c> == <c>interfaces.Count</c>.</summary>
+    public const string InterfacesCountCrossSumMismatch = "IL2024";
+
+    /// <summary>A <c>MethodIndex</c> field (property <c>get</c>/<c>set</c>, event
+    /// <c>add</c>/<c>remove</c>/<c>raise</c>) is neither <c>-1</c> (no accessor) nor a valid index
+    /// into <c>methods</c>.</summary>
+    public const string MethodIndexOutOfRange = "IL2025";
+
+    /// <summary>A <c>nestedTypes[*].value</c> entry is not a valid (non-negative, in-range) index
+    /// into <c>typeDefinitions</c> — unlike a <c>TypeIndex</c>, a nested-type entry has no -1
+    /// sentinel; every slot in the array is a real nested type.</summary>
+    public const string NestedTypeIndexOutOfRange = "IL2026";
+
+    /// <summary>Σ <c>genericContainers[*].type_argc</c> == <c>genericParameters.Count</c> — every
+    /// generic container's parameters occupy a contiguous run in <c>genericParameters</c>
+    /// starting at its own <c>genericParameterStart</c>, so their total count must equal the
+    /// table's own count.</summary>
+    public const string GenericParameterCountCrossSumMismatch = "IL2027";
+
+    /// <summary>A <c>fieldDefaultValues[*].fieldIndex</c> is out of range for <c>fields</c>.</summary>
+    public const string FieldDefaultValueFieldIndexOutOfRange = "IL2028";
+
+    /// <summary>A <c>parameterDefaultValues[*].parameterIndex</c> is out of range for
+    /// <c>parameters</c> (sentinel <c>-1</c> or a valid index — ADR-0008 compact).</summary>
+    public const string ParameterDefaultValueParameterIndexOutOfRange = "IL2029";
+
+    /// <summary>A <c>*DefaultValues[*].dataIndex</c> is out of range for the
+    /// <c>fieldAndParameterDefaultValueData</c> blob.</summary>
+    public const string DefaultValueDataIndexOutOfRange = "IL2030";
+
+    /// <summary>A <c>genericParameters[*].ownerIndex</c> is out of range for
+    /// <c>genericContainers</c> — every generic parameter belongs to exactly one container, so
+    /// unlike a <c>TypeIndex</c> there is no -1 sentinel here.</summary>
+    public const string GenericParameterOwnerIndexOutOfRange = "IL2031";
 }

@@ -75,6 +75,11 @@ fields = [
 [blobs]
 strings = "strings"
 
+# M3 slice A1(c): the raw bytes Il2CppFieldDefaultValue/Il2CppParameterDefaultValue's dataIndex
+# points into. This milestone exposes it as raw bytes only (MetadataFile.DefaultValueData) —
+# decoding a dataIndex into a typed constant per libil2cpp's BlobReader encoding is item 8.
+defaultValueData = "fieldAndParameterDefaultValueData"
+
 # ---------------------------------------------------------------------------------------------
 # ADR-0008: which semantic index kinds are sized per file rather than fixed at i32, and how.
 # Mirrors GlobalMetadata.cpp's s_SerializedIndexSizes exactly (the only four kinds it sizes):
@@ -290,6 +295,167 @@ fields = [
 ]
 
 # ---------------------------------------------------------------------------------------------
+# M3 slice A1(a): nestedTypes, interfaces, properties, events. Layout source for every struct below
+# is MetadataDeserialization.cpp's own DeserializeXxx function (Unity 6000.3.11f1), cross-checked
+# against GlobalMetadataFileInternals.h's field order/names. Two of the four are NOT structs at all
+# on disk — nestedTypes/interfaces are raw arrays of a single index type — so each gets a synthetic
+# one-field wrapper struct purely so StructReader has something to bind; the field name "value" is
+# this schema's own invention, not a name Unity uses anywhere.
+# ---------------------------------------------------------------------------------------------
+
+# 20 bytes, ALWAYS FIXED — confirmed by GlobalMetadata.cpp's GetPropertyDefinitionFromIndex, which
+# casts `properties.offset` directly to `const Il2CppPropertyDefinition*` and indexes by
+# `sizeof(Il2CppPropertyDefinition)` — no DeserializeXxx function exists for this struct, and no
+# ReadIndex call touches it anywhere in MetadataDeserialization.cpp. Every field is a plain 4-byte
+# value; none of get/set (MethodIndex) or nameIndex (StringIndex) is one of ADR-0008's four compact
+# kinds, so this struct is fixed-width regardless of any [compact_indices] entry. Field order from
+# GlobalMetadataFileInternals.h's Il2CppPropertyDefinition. Expected count on Ethyrial: 25,945
+# (docs/verified-games.md).
+#
+# get/set are RELATIVE to the declaring type's own methodStart, not absolute indices into methods
+# — confirmed at GlobalMetadata.cpp:1218's GetPropertyInfo, which resolves them as
+# `klass->methods[propertyDefinition->get]` (a per-class 0-based array). The declaring type is
+# whichever Il2CppTypeDefinition's [propertyStart, propertyStart+property_count) range contains a
+# given properties[] index.
+[struct.Il2CppPropertyDefinition]
+table  = "properties"
+fields = [
+  { name = "nameIndex", type = "StringIndex" },
+  { name = "get",       type = "MethodIndex" },
+  { name = "set",       type = "MethodIndex" },
+  { name = "attrs",     type = "u32" },
+  { name = "token",     type = "Token" },
+]
+
+# 20 bytes + compact TypeIndex width — DeserializeEventDefinition reads nameIndex/add/remove/raise/
+# token with the fixed Read<T> and ONLY typeIndex with ReadIndex<TypeIndex>(sizes.typeIndex), so
+# this struct's stride varies with the file's resolved TypeIndex width (4 bytes on Ethyrial, giving
+# 24 bytes total) while Il2CppPropertyDefinition's never does — the two tables look alike but are
+# not, and that is exactly the kind of thing this task warned about getting wrong. Confirmed by
+# GlobalMetadata.cpp's GetEventDefinitionFromIndex computing `serializedSize = events.size /
+# events.count` at runtime (a variable-stride read), unlike properties' fixed sizeof cast. Field
+# order from DeserializeEventDefinition. Expected count on Ethyrial: 505. add/remove/raise are
+# relative to the declaring type's own methodStart, exactly like Il2CppPropertyDefinition's get/set
+# (GlobalMetadata.cpp:1237's GetEventInfo) — see that struct's remarks above.
+[struct.Il2CppEventDefinition]
+table  = "events"
+fields = [
+  { name = "nameIndex", type = "StringIndex" },
+  { name = "typeIndex", type = "TypeIndex" },
+  { name = "add",       type = "MethodIndex" },
+  { name = "remove",    type = "MethodIndex" },
+  { name = "raise",     type = "MethodIndex" },
+  { name = "token",     type = "Token" },
+]
+
+# 4 bytes, ALWAYS FIXED i32 — a synthetic one-field wrapper around the raw `nestedTypes` array.
+# GlobalMetadata.cpp's GetNestedTypeFromOffset/GetNestedTypes cast `nestedTypes.offset` directly to
+# `const TypeDefinitionIndex*` and index it with `sizeof(TypeDefinitionIndex)` (== 4, a plain
+# int32_t typedef in il2cpp-metadata.h) — NOT via ReadIndex, so this is fixed-width even though
+# TypeDefinitionIndex is one of ADR-0008's four compact kinds everywhere else it's read through
+# ReadIndex (Il2CppTypeDefinition.declaringTypeIndex is a TypeIndex not this, and
+# Il2CppImageDefinition.typeStart IS compact — that one goes through DeserializeImageDefinition's
+# ReadIndex<TypeDefinitionIndex> call; this array bypasses the Deserialize machinery entirely). The
+# field is deliberately declared "i32", not the semantic alias "TypeDefinitionIndex", so the reader
+# never narrows it via [compact_indices] — narrowing this field would be exactly the kind of bug
+# this slice was asked to catch, not commit. Values need no -1/sentinel handling: every entry is a
+# real, valid TypeDefinitionIndex. Expected count on Ethyrial: 7,403.
+[struct.Il2CppNestedTypeIndex]
+table  = "nestedTypes"
+fields = [
+  { name = "value", type = "i32" },
+]
+
+# Compact TypeIndex width (4 bytes on Ethyrial) — a synthetic one-field wrapper around the raw
+# `interfaces` array. Unlike nestedTypes, GlobalMetadata.cpp's GetInterfaceFromOffset DOES read this
+# array through the compact machinery: `DeserializeIndex<TypeIndex>(interfaceIndices + index *
+# typeIndexSize, typeIndexSize)` with `typeIndexSize = s_SerializedIndexSizes.typeIndex` — so this
+# one IS ADR-0008-compact, and the field is declared "TypeIndex" (the semantic alias) deliberately,
+# the mirror image of nestedTypes' "always fixed" case directly above. Expected count on Ethyrial:
+# 7,232.
+[struct.Il2CppInterfaceIndex]
+table  = "interfaces"
+fields = [
+  { name = "value", type = "TypeIndex" },
+]
+
+# ---------------------------------------------------------------------------------------------
+# M3 slice A1(b): genericContainers, genericParameters.
+# ---------------------------------------------------------------------------------------------
+
+# 16 bytes, ALWAYS FIXED — GlobalMetadata.cpp has no DeserializeGenericContainer function at all;
+# GetGenericContainerFromIndexInternal casts `genericContainers.offset` directly to `const
+# Il2CppGenericContainer*` and indexes by pointer arithmetic (`genericContainers + index`), so this
+# table bypasses ReadIndex/compact narrowing entirely, unlike every struct above. Every field is a
+# plain int32_t in GlobalMetadataFileInternals.h (ownerIndex, type_argc, is_method,
+# genericParameterStart — the last one a GenericParameterIndex, itself never one of ADR-0008's four
+# compact kinds anyway). Fields are declared "i32" here, not a semantic alias, so a schema that DID
+# declare GenericContainerIndex compact elsewhere (as this one does, for genericParameters.ownerIndex
+# below) can never accidentally narrow ownerIndex too. Expected count on Ethyrial: 4,402.
+[struct.Il2CppGenericContainer]
+table  = "genericContainers"
+fields = [
+  { name = "ownerIndex",             type = "i32" },
+  { name = "type_argc",              type = "i32" },
+  { name = "is_method",              type = "i32" },
+  { name = "genericParameterStart",  type = "i32" },
+]
+
+# Compact GenericContainerIndex width (2 bytes on Ethyrial) + 4 (nameIndex) + 2
+# (constraintsStart, GenericParameterConstraintIndex — int16_t in il2cpp-metadata.h, NOT the 4
+# bytes every other *Index alias in this schema defaults to) + 2 (constraintsCount, int16_t) + 2
+# (num) + 2 (flags) = 14 bytes at Ethyrial's widths. Field order and widths from
+# DeserializeGenericParameter: ownerIndex is the only ReadIndex<GenericContainerIndex> call in this
+# struct; every other field uses the fixed Read<T>, including nameIndex (a StringIndex, but StringIndex
+# is never one of ADR-0008's four compact kinds regardless). Nothing in M1-M3's pipeline reads
+# constraintsStart/constraintsCount yet (custom-attribute-adjacent, out of scope here).
+[struct.Il2CppGenericParameter]
+table  = "genericParameters"
+fields = [
+  { name = "ownerIndex",        type = "GenericContainerIndex" },
+  { name = "nameIndex",         type = "StringIndex" },
+  { name = "constraintsStart",  type = "i16" },
+  { name = "constraintsCount",  type = "i16" },
+  { name = "num",               type = "u16" },
+  { name = "flags",             type = "u16" },
+]
+
+# ---------------------------------------------------------------------------------------------
+# M3 slice A1(c): fieldDefaultValues, parameterDefaultValues, and the raw
+# fieldAndParameterDefaultValueData blob they both index into. This slice binds the ROWS only —
+# decoding the blob bytes into a typed ConstantValue is item 8 (a separate track), not here.
+# ---------------------------------------------------------------------------------------------
+
+# fieldIndex(4) + compact TypeIndex width + dataIndex(4) — DeserializeFieldDefaultValue reads
+# fieldIndex with the fixed Read<FieldIndex> (FieldIndex is never one of ADR-0008's four compact
+# kinds) and ONLY typeIndex with ReadIndex<TypeIndex>(sizes.typeIndex); dataIndex
+# (DefaultValueDataIndex, int32_t) is fixed and may legitimately be -1 (kDefaultValueIndexNull,
+# GlobalMetadata.cpp:1024/1085 — "no default value data", used for e.g. `void Foo(string s = null)`
+# on the parameter side; the same sentinel and struct shape apply to fields). Variable stride,
+# confirmed by GlobalMetadata.cpp computing `serializedSize = fieldDefaultValues.size /
+# fieldDefaultValues.count` at runtime (GetFieldDefaultValueEntry), unlike a fixed sizeof cast.
+[struct.Il2CppFieldDefaultValue]
+table  = "fieldDefaultValues"
+fields = [
+  { name = "fieldIndex", type = "FieldIndex" },
+  { name = "typeIndex",  type = "TypeIndex" },
+  { name = "dataIndex",  type = "i32" },
+]
+
+# compact ParameterIndex width + compact TypeIndex width + dataIndex(4) — DeserializeParameterDefaultValue
+# reads parameterIndex with ReadIndex<ParameterIndex>(sizes.parameterIndex) (compact — the OTHER
+# occurrence of this semantic kind besides Il2CppMethodDefinition.parameterStart) AND typeIndex with
+# ReadIndex<TypeIndex>(sizes.typeIndex) — both compact, unlike Il2CppFieldDefaultValue's fieldIndex.
+# dataIndex is fixed, same -1 sentinel as above.
+[struct.Il2CppParameterDefaultValue]
+table  = "parameterDefaultValues"
+fields = [
+  { name = "parameterIndex", type = "ParameterIndex" },
+  { name = "typeIndex",      type = "TypeIndex" },
+  { name = "dataIndex",      type = "i32" },
+]
+
+# ---------------------------------------------------------------------------------------------
 # Binary-side structures (doc 04 §4): real C structs MSVC compiles into GameAssembly.dll, not
 # metadata Unity serializes — so `layout = "native"` (doc 04 §2.1) applies: MSVC x64 natural
 # alignment (each field aligned to its own width; struct size rounded up to the widest member's
@@ -403,4 +569,72 @@ layout = "native"
 fields = [
   { name = "token",           type = "Token" },
   { name = "adjustorThunk",   type = "ptr" },
+]
+
+# ---------------------------------------------------------------------------------------------
+# M-7: the full Il2CppType decoder. Field lists and order from
+# il2cpp-runtime-metadata.h (Unity 6000.3.11f1) — the same target-game editor build as every other
+# binary struct above.
+# ---------------------------------------------------------------------------------------------
+
+# 0x10 = 16 bytes. `data` (the 8-byte union — klassIndex/typeHandle/type/array/genericParameterIndex/
+# genericParameterHandle/generic_class all alias the same 8 bytes) + the packed bitfield
+# (attrs:16, type:8, num_mods:5, byref:1, pinned:1, valuetype:1, one u32) at +0x08, padded to 16
+# bytes total by the 8-byte-aligned union member. The packed bitfield is declared here as a single
+# opaque `u32` field, exactly like `Il2Zig.Core.Resolve.Il2CppTypeBits` already treats it (doc 04
+# §4.1: "a dedicated decoder is clearer... than a general bit-slicing mini-language") — StructReader
+# has no sub-field bit model, so `Il2Zig.Core.Resolve.Il2CppTypeDecoder` reads this field's raw u32
+# and shifts it itself, the same convention Il2CppTypeBits already established. Cross-checked
+# against tests/Il2Zig.Fixtures/Layout/BinaryStructs.cs's Il2CppTypeRecord (DataOffset=0x00,
+# BitfieldOffset=0x08, Size=0x10, BitfieldTypeShift=16, BitfieldValueTypeShift=31), already in the
+# fixture forge before this milestone.
+[struct.Il2CppType]
+layout = "native"
+fields = [
+  { name = "data",      type = "ptr" },
+  { name = "bitfield",  type = "u32" },
+]
+
+# 0x20 = 32 bytes (il2cpp-runtime-metadata.h lines ~11-19). `etype` (the element type) is the only
+# field this milestone's acceptance check needs; `sizes`/`lobounds` exist so later milestones don't
+# have to re-derive the struct's size. Natural x64 alignment: etype(ptr,8) + rank/numsizes/
+# numlobounds(u8 each, packed contiguously since no larger field intervenes before the next ptr) +
+# 4 bytes padding to realign sizes(ptr) to 8, + sizes(ptr,8) + lobounds(ptr,8) = 8+3+4+8+8 = 31,
+# rounded up to 32 (widest member alignment 8). StructReader.BindNative computes this padding
+# itself; not hand-written here.
+[struct.Il2CppArrayType]
+layout = "native"
+fields = [
+  { name = "etype",       type = "ptr" },
+  { name = "rank",        type = "u8" },
+  { name = "numsizes",    type = "u8" },
+  { name = "numlobounds", type = "u8" },
+  { name = "sizes",       type = "ptr" },
+  { name = "lobounds",    type = "ptr" },
+]
+
+# 0x10 = 16 bytes (il2cpp-runtime-metadata.h lines ~21-25). `type_argv` is `const Il2CppType**` — an
+# array of Il2CppType* pointers (like Il2CppMetadataRegistration.types), one per type argument.
+[struct.Il2CppGenericInst]
+layout = "native"
+fields = [
+  { name = "type_argc",  type = "u32" },
+  { name = "type_argv",  type = "ptr" },
+]
+
+# 0x20 = 32 bytes (il2cpp-runtime-metadata.h lines ~35-40). Il2CppGenericContext (class_inst +
+# method_inst, two ptrs) is inlined field-for-field rather than nested, since StructReader has no
+# nested-native-struct model and doc 04 §4 native structs are always flattened this way (see
+# Il2CppCodeGenModule for precedent). `type` is the generic type definition's own Il2CppType*
+# (CLASS/VALUETYPE, klassIndex-bearing); `class_inst` is this instantiation's type arguments
+# (an Il2CppGenericInst*); `method_inst` is null for a GENERICINST type (it only matters for a
+# generic METHOD instantiation, out of scope here); `cached_class` is runtime-only state, read but
+# not interpreted.
+[struct.Il2CppGenericClass]
+layout = "native"
+fields = [
+  { name = "type",          type = "ptr" },
+  { name = "class_inst",    type = "ptr" },
+  { name = "method_inst",   type = "ptr" },
+  { name = "cached_class",  type = "ptr" },
 ]

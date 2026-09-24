@@ -78,6 +78,51 @@ public readonly record struct Il2CppImageDefinition(
     int CustomAttributeStart,
     uint CustomAttributeCount);
 
+/// <summary>One <c>properties</c> row (20 bytes on disk, v39, always fixed-width — see
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppPropertyDefinition]</c> remarks for why this struct,
+/// unlike <see cref="Il2CppEventDefinition"/>, never varies with ADR-0008's compact widths).
+/// <see cref="Get"/>/<see cref="Set"/> are <c>-1</c> when the property has no getter/setter, and
+/// otherwise are indices RELATIVE to the declaring <c>Il2CppTypeDefinition</c>'s own
+/// <c>methodStart</c> (<c>GlobalMetadata.cpp</c>'s <c>GetPropertyInfo</c> resolves them as
+/// <c>klass-&gt;methods[propertyDefinition-&gt;get]</c>, a per-class 0-based array) — never an
+/// absolute index into the global <c>methods</c> table. The declaring type is the one whose
+/// <c>[propertyStart, propertyStart+property_count)</c> range contains this record's own index.</summary>
+public readonly record struct Il2CppPropertyDefinition(int NameIndex, int Get, int Set, uint Attrs, uint Token);
+
+/// <summary>One <c>events</c> row (20 bytes + the file's compact <c>TypeIndex</c> width, v39). See
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppEventDefinition]</c> remarks.
+/// <see cref="Add"/>/<see cref="Remove"/>/<see cref="Raise"/> are relative to the declaring type's
+/// own <c>methodStart</c>, exactly like <see cref="Il2CppPropertyDefinition.Get"/>/<see cref="Il2CppPropertyDefinition.Set"/>
+/// — see that type's remarks.</summary>
+public readonly record struct Il2CppEventDefinition(
+    int NameIndex, int TypeIndex, int Add, int Remove, int Raise, uint Token);
+
+/// <summary>One <c>genericContainers</c> row (16 bytes on disk, v39, always fixed-width — no
+/// <c>Deserialize*</c> function exists for this struct in <c>MetadataDeserialization.cpp</c> at
+/// all; see <c>schemas/v39.toml</c>'s <c>[struct.Il2CppGenericContainer]</c> remarks).
+/// <see cref="IsMethod"/> is nonzero for a generic method's container, zero for a generic type
+/// definition's.</summary>
+public readonly record struct Il2CppGenericContainer(int OwnerIndex, int TypeArgc, int IsMethod, int GenericParameterStart);
+
+/// <summary>One <c>genericParameters</c> row (the file's compact <c>GenericContainerIndex</c>
+/// width + 10 bytes, v39). See <c>schemas/v39.toml</c>'s <c>[struct.Il2CppGenericParameter]</c>
+/// remarks.</summary>
+public readonly record struct Il2CppGenericParameter(
+    int OwnerIndex, int NameIndex, short ConstraintsStart, short ConstraintsCount, ushort Num, ushort Flags);
+
+/// <summary>One <c>fieldDefaultValues</c> row (the file's compact <c>TypeIndex</c> width + 8 bytes,
+/// v39). See <c>schemas/v39.toml</c>'s <c>[struct.Il2CppFieldDefaultValue]</c> remarks.
+/// <see cref="DataIndex"/> may legitimately be <c>-1</c> ("no default value data" —
+/// <c>kDefaultValueIndexNull</c>), decoded from the raw bytes in
+/// <see cref="MetadataFile.DefaultValueData"/> — item 8, not this reader.</summary>
+public readonly record struct Il2CppFieldDefaultValue(int FieldIndex, int TypeIndex, int DataIndex);
+
+/// <summary>One <c>parameterDefaultValues</c> row (the file's compact <c>ParameterIndex</c> +
+/// <c>TypeIndex</c> widths + 4 bytes, v39). See
+/// <c>schemas/v39.toml</c>'s <c>[struct.Il2CppParameterDefaultValue]</c> remarks. <see cref="DataIndex"/>
+/// has the same <c>-1</c> sentinel as <see cref="Il2CppFieldDefaultValue.DataIndex"/>.</summary>
+public readonly record struct Il2CppParameterDefaultValue(int ParameterIndex, int TypeIndex, int DataIndex);
+
 /// <summary>The nested <c>Il2CppAssemblyNameDefinition</c> (48 bytes on disk).</summary>
 public readonly record struct Il2CppAssemblyName(
     int NameIndex,
