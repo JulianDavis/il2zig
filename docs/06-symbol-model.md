@@ -379,7 +379,7 @@ project is the difference between a 20-second and a 4-minute build.
 [select]
 preset  = "game"            # game (default) | all | minimal — see below
 include = ["Game.*", "UnityEngine.Vector*", "UnityEngine.GameObject", "UnityEngine.Transform"]
-exclude = ["*.<>c*", "*__DisplayClass*"]
+exclude = ["*<>c*", "*__DisplayClass*"]
 depth   = "signatures"      # none | signatures | transitive
 ```
 
@@ -409,7 +409,10 @@ rule has to be independent of any particular assembly name.
   (§6.2), **plus `UnityEngine.CoreModule`** explicitly (every game references `GameObject` /
   `Transform` / `MonoBehaviour` from it, and without it a generated mod can't even declare a
   `MonoBehaviour` subclass signature — `CoreModule` itself otherwise matches the `UnityEngine.*`
-  framework glob). `depth = "signatures"`. Default excludes (`*.<>c*`, `*__DisplayClass*`).
+  framework glob). `depth = "signatures"`. Default excludes (`*<>c*`, `*__DisplayClass*`; not
+  `*.<>c*` — a compiler-generated closure is always nested, and doc 06's `FullName` joins a
+  nested type with `+`, not `.`, so a leading `*.` pattern would exclude nothing real — fixed
+  after coordinator review, M3).
 - **`--preset minimal`** — the same non-framework images, **without** the `CoreModule` carve-out.
   `depth = "none"`. Same default excludes.
 - **`--preset all`** — every image. `depth = "transitive"`. No excludes — the complete,

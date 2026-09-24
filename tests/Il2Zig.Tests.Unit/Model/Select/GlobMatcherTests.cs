@@ -27,6 +27,21 @@ public class GlobMatcherTests
     public void DefaultExcludes_MatchCompilerGeneratedNames(string value, string pattern, bool expected)
         => Assert.Equal(expected, GlobMatcher.IsMatch(value, pattern));
 
+    // Fix #2 (coordinator review): SelectOptions.DefaultExcludes was "*.<>c*", which (per the
+    // theory above) never matches a real compiler-generated closure, because those are always
+    // nested and doc 06's FullName joins a nested type with '+', not '.'. The default excluded
+    // nothing on real code. Fixed to "*<>c*" (no leading '.').
+    [Theory]
+    [InlineData("Game.Foo+<>c", true)]
+    [InlineData("Game.Foo+<>c__DisplayClass0_0", true)]
+    [InlineData("Game.<>c", true)] // a top-level <>c (rare, but the pattern shouldn't require nesting)
+    [InlineData("Game.<>c__DisplayClass12_0", true)]
+    [InlineData("<Module>", false)]
+    [InlineData("Game.Foo", false)]
+    [InlineData("Game.Player_Controller", false)]
+    public void SelectOptions_DefaultExcludes_MatchesRealNestedCompilerGeneratedNames(string fullName, bool expected)
+        => Assert.Equal(expected, GlobMatcher.MatchesAny(fullName, SelectOptions.DefaultExcludes));
+
     [Fact]
     public void QuestionMark_MatchesExactlyOneCharacter()
     {

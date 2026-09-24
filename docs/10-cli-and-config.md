@@ -90,7 +90,7 @@ preset  = "game"
 # image + UnityEngine.CoreModule) rather than a fixed name like Assembly-CSharp*, which most
 # asmdef-split projects (e.g. Ethyrial) don't have. Set images explicitly to override the preset.
 include = ["*"]
-exclude = ["*.<>c*", "*__DisplayClass*"]
+exclude = ["*<>c*", "*__DisplayClass*"]
 depth   = "signatures"
 
 [emit]

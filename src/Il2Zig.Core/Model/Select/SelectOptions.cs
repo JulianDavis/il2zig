@@ -45,10 +45,20 @@ public sealed record SelectOptions(
     ImmutableArray<string> Exclude,
     SelectDepth Depth)
 {
-    /// <summary>Doc 06 §6's default excludes: compiler-generated closures/iterators/anonymous
-    /// types, which are numerous, meaningless to call directly, and would otherwise dominate the
-    /// type list.</summary>
-    public static readonly ImmutableArray<string> DefaultExcludes = ["*.<>c*", "*__DisplayClass*"];
+    /// <summary>
+    /// Doc 06 §6's default excludes: compiler-generated closures/iterators/anonymous types, which
+    /// are numerous, meaningless to call directly, and would otherwise dominate the type list.
+    /// </summary>
+    /// <remarks>
+    /// <c>*&lt;&gt;c*</c>, not <c>*.&lt;&gt;c*</c> (fixed after coordinator review, M3): a
+    /// compiler-generated closure class is <b>always nested</b> inside the method/type that
+    /// declares it, and doc 06's <see cref="TypeSymbol.FullName"/> format joins a nested type onto
+    /// its declaring type with <c>+</c>, not <c>.</c> (<c>"Game.Outer+&lt;&gt;c"</c>) — a leading
+    /// <c>*.</c> pattern never matches that <c>+</c>, so the original pattern excluded nothing on
+    /// any real, non-synthetic type name. <c>GlobMatcherTests</c> in the test suite documents this
+    /// exact boundary.
+    /// </remarks>
+    public static readonly ImmutableArray<string> DefaultExcludes = ["*<>c*", "*__DisplayClass*"];
 
     public static readonly ImmutableArray<string> MatchEverything = ["*"];
 
