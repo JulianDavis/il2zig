@@ -15,7 +15,6 @@ public sealed record MemberScope(TypeSymbol Type, ZigTypeForm Form, IReadOnlySet
 /// — the <c>M</c> namespace, the call wrappers and <c>klassOf</c>.
 /// </summary>
 /// <remarks>
-/// <para><b>SEAM STUB (M4).</b> Owned by the members track, which replaces this body.</para>
 /// <para>Contract with the type emitter (<see cref="ZigEmitter"/>): the type emitter opens the
 /// container, writes its doc comment, <c>const Self = @This();</c>, the layout (header, <c>fields</c>,
 /// <c>Fields</c>, <c>Boxed</c>, enum members) and the metadata constants (<c>image_name</c> …
@@ -25,7 +24,10 @@ public sealed record MemberScope(TypeSymbol Type, ZigTypeForm Form, IReadOnlySet
 /// <see cref="ZigTypeForm.NotEmitted"/>, and only writes methods when the type's
 /// <see cref="TypeSymbol.Emit"/> is <see cref="Emission.Full"/>; <c>klassOf</c> is written for every
 /// emitted type.</para>
-/// <para>May be called concurrently for different types; must not keep state between calls.</para>
+/// <para>May be called concurrently for different types; must not keep state between calls — every
+/// piece of this (<see cref="MethodEmitter"/>, <see cref="KlassOfEmitter"/>, <see cref="ParameterNames"/>,
+/// <see cref="CSharpSignatures"/>) is a pure function of its arguments, with no static mutable state,
+/// so shards can render in parallel (doc 07 §10).</para>
 /// </remarks>
 public static class MemberEmitter
 {
@@ -35,5 +37,12 @@ public static class MemberEmitter
         ArgumentNullException.ThrowIfNull(w);
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(log);
+
+        if (scope.Type.Emit == Emission.Full)
+        {
+            MethodEmitter.Emit(scope, w, ctx, log);
+        }
+
+        KlassOfEmitter.Emit(scope.Type, w, ctx);
     }
 }

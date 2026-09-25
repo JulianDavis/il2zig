@@ -1,26 +1,650 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text;
 using Il2Zig.Core.Model;
 
 namespace Il2Zig.Core.Emit.Zig;
 
 /// <summary>
 /// E-3 (doc 07 §8): reconstructs C# source spelling for doc comments — the line a user reads on hover.
+/// This is the highest-visibility code in the emitter; get it exactly right.
 /// </summary>
 /// <remarks>
-/// <b>SEAM STUB (M4).</b> Owned by the members track, which replaces these bodies with the real
-/// printer and its golden test. The type track calls <see cref="OfType"/> and <see cref="OfField"/> and
-/// must not depend on their exact text.
+/// Notes on choices not spelled out verbatim in doc 07:
+/// <list type="bullet">
+/// <item><b>Property accessors print as the property</b> (<c>public float Health { get; }</c> /
+/// <c>{ set; }</c>), not as the raw <c>get_Health()</c> method — the emitted Zig member keeps the
+/// real <c>get_Health</c> name (doc 07 §5.5), but the doc-comment signature line is meant to read
+/// like source, and a bare accessor method is not how anyone would write or read this in C#.</item>
+/// <item><b>Interface members</b> print without an access modifier (C# interface members have none)
+/// and without <c>abstract</c>/<c>virtual</c> (implicit in an interface); <c>static</c> is kept
+/// (C# 8+ static interface members are real).</item>
+/// <item><b>Event accessors</b> (<c>add_</c>/<c>remove_</c>) print as ordinary methods — doc 07 does
+/// not ask for an event-declaration reconstruction and the metadata does not carry the event's
+/// declared type here, so guessing would violate "wrong is worse than missing".</item>
+/// </list>
 /// </remarks>
 public static class CSharpSignatures
 {
+    private static readonly Dictionary<string, string> BinaryOperators = new(StringComparer.Ordinal)
+    {
+        ["op_Addition"] = "+",
+        ["op_Subtraction"] = "-",
+        ["op_Multiply"] = "*",
+        ["op_Division"] = "/",
+        ["op_Modulus"] = "%",
+        ["op_BitwiseAnd"] = "&",
+        ["op_BitwiseOr"] = "|",
+        ["op_ExclusiveOr"] = "^",
+        ["op_LeftShift"] = "<<",
+        ["op_RightShift"] = ">>",
+        ["op_Equality"] = "==",
+        ["op_Inequality"] = "!=",
+        ["op_LessThan"] = "<",
+        ["op_GreaterThan"] = ">",
+        ["op_LessThanOrEqual"] = "<=",
+        ["op_GreaterThanOrEqual"] = ">=",
+    };
+
+    private static readonly Dictionary<string, string> UnaryOperators = new(StringComparer.Ordinal)
+    {
+        ["op_UnaryNegation"] = "-",
+        ["op_UnaryPlus"] = "+",
+        ["op_LogicalNot"] = "!",
+        ["op_OnesComplement"] = "~",
+        ["op_Increment"] = "++",
+        ["op_Decrement"] = "--",
+        ["op_True"] = "true",
+        ["op_False"] = "false",
+    };
+
     /// <summary><c>public class PlayerController : MonoBehaviour, IDamageable</c></summary>
-    public static string OfType(TypeSymbol type, EmitContext ctx) => type.FullName;
+    public static string OfType(TypeSymbol type, EmitContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var sb = new StringBuilder();
+        AppendTypeModifiers(sb, type);
+
+        sb.Append(type.Kind switch
+        {
+            TypeKind.Class => "class ",
+            TypeKind.Struct => "struct ",
+            TypeKind.Interface => "interface ",
+            TypeKind.Enum => "enum ",
+            TypeKind.Delegate => "delegate ",
+            _ => "class ",
+        });
+
+        if (type.Kind == TypeKind.Delegate)
+        {
+            var invoke = FindInvoke(type, ctx);
+            if (invoke is not null)
+            {
+                sb.Append(TypeName(invoke.ReturnType, ctx));
+                sb.Append(' ');
+                sb.Append(SimpleTypeName(type));
+                AppendGenericParams(sb, type);
+                AppendParameterList(sb, invoke.Parameters, ctx);
+                return sb.ToString();
+            }
+
+            // No Invoke found (should not happen for a real delegate type) — name only.
+            sb.Append(SimpleTypeName(type));
+            AppendGenericParams(sb, type);
+            sb.Append("(...)");
+            return sb.ToString();
+        }
+
+        sb.Append(SimpleTypeName(type));
+        AppendGenericParams(sb, type);
+
+        if (type.Kind == TypeKind.Enum)
+        {
+            if (type.Enum is { } e && e.UnderlyingType != PrimitiveKind.I32)
+            {
+                sb.Append(" : ").Append(PrimitiveKeyword(e.UnderlyingType));
+            }
+
+            return sb.ToString();
+        }
+
+        var bases = new List<string>();
+        if (type.BaseType is { } bt && !(bt is TypeRef.Definition d && IsSystemObjectOrValueType(d.Id, ctx)))
+        {
+            bases.Add(TypeName(bt, ctx));
+        }
+
+        foreach (var iface in type.Interfaces)
+        {
+            bases.Add(TypeName(iface, ctx));
+        }
+
+        if (bases.Count > 0)
+        {
+            sb.Append(" : ").Append(string.Join(", ", bases));
+        }
+
+        return sb.ToString();
+    }
 
     /// <summary><c>public float health</c></summary>
-    public static string OfField(FieldSymbol field, EmitContext ctx) => field.Name;
+    public static string OfField(FieldSymbol field, EmitContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var sb = new StringBuilder();
+        if (FieldVisibility(field.Attributes & FieldAttributes.FieldAccessMask) is { Length: > 0 } fv)
+        {
+            sb.Append(fv).Append(' ');
+        }
+
+        if ((field.Attributes & FieldAttributes.Literal) != 0)
+        {
+            sb.Append("const ");
+        }
+        else
+        {
+            if ((field.Attributes & FieldAttributes.Static) != 0)
+            {
+                sb.Append("static ");
+            }
+
+            if ((field.Attributes & FieldAttributes.InitOnly) != 0)
+            {
+                sb.Append("readonly ");
+            }
+        }
+
+        sb.Append(TypeName(field.Type, ctx)).Append(' ').Append(field.Name);
+
+        if (field.ConstantValue is { } cv)
+        {
+            sb.Append(" = ").Append(FormatConstant(cv, field.Type, ctx));
+        }
+
+        return sb.ToString();
+    }
 
     /// <summary><c>public void TakeDamage(float amount)</c></summary>
-    public static string OfMethod(MethodSymbol method, EmitContext ctx) => method.Name;
+    public static string OfMethod(MethodSymbol method, EmitContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        var declaringType = ctx.TryType(method.DeclaringType);
+        var isInterface = declaringType?.Kind == TypeKind.Interface;
+
+        if (method.Kind is MethodKind.Getter or MethodKind.Setter)
+        {
+            return OfPropertyAccessor(method, ctx, isInterface);
+        }
+
+        var sb = new StringBuilder();
+        if (!isInterface)
+        {
+            AppendMethodModifiers(sb, method);
+        }
+        else if ((method.Attributes & MethodAttributes.Static) != 0)
+        {
+            sb.Append("static ");
+        }
+
+        if (method.Kind == MethodKind.StaticConstructor)
+        {
+            sb.Append("static ").Append(declaringType is null ? method.Name : SimpleTypeName(declaringType)).Append("()");
+            return sb.ToString();
+        }
+
+        if (method.Kind == MethodKind.Constructor)
+        {
+            sb.Append(declaringType is null ? method.Name : SimpleTypeName(declaringType));
+            AppendParameterList(sb, method.Parameters, ctx);
+            return sb.ToString();
+        }
+
+        if (method.Kind == MethodKind.Operator && method.Name is "op_Implicit" or "op_Explicit")
+        {
+            sb.Append(method.Name == "op_Implicit" ? "implicit " : "explicit ").Append("operator ");
+            sb.Append(TypeName(method.ReturnType, ctx));
+            AppendParameterList(sb, method.Parameters, ctx);
+            return sb.ToString();
+        }
+
+        if (method.Kind == MethodKind.Operator && method.Parameters.Length is 1 or 2)
+        {
+            var token = method.Parameters.Length == 1 && UnaryOperators.TryGetValue(method.Name, out var u)
+                ? u
+                : BinaryOperators.GetValueOrDefault(method.Name);
+
+            if (token is not null)
+            {
+                sb.Append(TypeName(method.ReturnType, ctx)).Append(" operator ").Append(token);
+                AppendParameterList(sb, method.Parameters, ctx);
+                return sb.ToString();
+            }
+        }
+
+        sb.Append(TypeName(method.ReturnType, ctx)).Append(' ').Append(method.Name);
+        AppendGenericParams(sb, method.GenericParameters);
+        AppendParameterList(sb, method.Parameters, ctx);
+        return sb.ToString();
+    }
 
     /// <summary>A type as C# spells it at a use site: <c>List&lt;int&gt;</c>, <c>ref int</c>, <c>string[]</c>.</summary>
-    public static string TypeName(TypeRef type, EmitContext ctx) => type.ToString();
+    public static string TypeName(TypeRef type, EmitContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        switch (type)
+        {
+            case TypeRef.Primitive p:
+                return PrimitiveKeyword(p.Kind);
+
+            case TypeRef.Definition d:
+            {
+                if (ctx.TryType(d.Id) is not { } t)
+                {
+                    return "?";
+                }
+
+                return QualifiedTypeName(t, ctx);
+            }
+
+            case TypeRef.Pointer ptr:
+                return TypeName(ptr.Pointee, ctx) + "*";
+
+            case TypeRef.ByRef byRef:
+                return "ref " + TypeName(byRef.Referent, ctx);
+
+            case TypeRef.SzArray arr:
+                return TypeName(arr.Element, ctx) + "[]";
+
+            case TypeRef.MdArray md:
+                return TypeName(md.Element, ctx) + "[" + new string(',', Math.Max(md.Rank - 1, 1)) + "]";
+
+            case TypeRef.GenericInstance gi:
+            {
+                if (ctx.TryType(gi.Open) is not { } open)
+                {
+                    return "?";
+                }
+
+                var baseName = QualifiedTypeName(open, ctx);
+                return baseName + "<" + string.Join(", ", gi.Arguments.Select(a => TypeName(a, ctx))) + ">";
+            }
+
+            case TypeRef.GenericParameter g:
+                return g.Name;
+
+            case TypeRef.Opaque o:
+                return o.OriginalName;
+
+            default:
+                return "?";
+        }
+    }
+
+    // ---------------------------------------------------------------------------- helpers
+
+    private static string OfPropertyAccessor(MethodSymbol method, EmitContext ctx, bool isInterface)
+    {
+        var isGetter = method.Kind == MethodKind.Getter;
+        var propertyName = method.Name.Length > 4 ? method.Name[4..] : method.Name;
+        var propertyType = isGetter
+            ? method.ReturnType
+            : method.Parameters.Length > 0 ? method.Parameters[^1].Type : method.ReturnType;
+
+        var sb = new StringBuilder();
+        if (!isInterface)
+        {
+            AppendMethodModifiers(sb, method);
+        }
+        else if ((method.Attributes & MethodAttributes.Static) != 0)
+        {
+            sb.Append("static ");
+        }
+
+        sb.Append(TypeName(propertyType, ctx)).Append(' ').Append(propertyName);
+        sb.Append(isGetter ? " { get; }" : " { set; }");
+        return sb.ToString();
+    }
+
+    private static void AppendTypeModifiers(StringBuilder sb, TypeSymbol type)
+    {
+        var nested = type.DeclaringType is not null;
+        var visibility = type.Attributes & TypeAttributes.VisibilityMask;
+        var keyword = nested ? NestedTypeVisibility(visibility) : TopLevelTypeVisibility(visibility);
+        if (keyword is { Length: > 0 })
+        {
+            sb.Append(keyword).Append(' ');
+        }
+
+        var isStatic = (type.Flags & TypeFlags.Static) != 0;
+        if (isStatic)
+        {
+            sb.Append("static ");
+        }
+        else if ((type.Attributes & TypeAttributes.Abstract) != 0 && type.Kind == TypeKind.Class)
+        {
+            sb.Append("abstract ");
+        }
+        else if ((type.Attributes & TypeAttributes.Sealed) != 0 && type.Kind == TypeKind.Class)
+        {
+            sb.Append("sealed ");
+        }
+    }
+
+    private static void AppendMethodModifiers(StringBuilder sb, MethodSymbol method)
+    {
+        var visibility = method.Attributes & MethodAttributes.MemberAccessMask;
+        if (MethodVisibility(visibility) is { Length: > 0 } mv)
+        {
+            sb.Append(mv).Append(' ');
+        }
+
+        if ((method.Attributes & MethodAttributes.Static) != 0)
+        {
+            sb.Append("static ");
+            return;
+        }
+
+        var isVirtual = (method.Attributes & MethodAttributes.Virtual) != 0;
+        var isAbstract = (method.Attributes & MethodAttributes.Abstract) != 0;
+        var isNewSlot = (method.Attributes & MethodAttributes.NewSlot) != 0;
+        var isFinal = (method.Attributes & MethodAttributes.Final) != 0;
+
+        if (isAbstract)
+        {
+            sb.Append("abstract ");
+        }
+        else if (isVirtual)
+        {
+            if (isNewSlot)
+            {
+                sb.Append("virtual ");
+            }
+            else if (isFinal)
+            {
+                sb.Append("sealed override ");
+            }
+            else
+            {
+                sb.Append("override ");
+            }
+        }
+    }
+
+    private static string? FieldVisibility(FieldAttributes mask) => mask switch
+    {
+        FieldAttributes.Public => "public",
+        FieldAttributes.Private => "private",
+        FieldAttributes.Family => "protected",
+        FieldAttributes.Assembly => "internal",
+        FieldAttributes.FamORAssem => "protected internal",
+        FieldAttributes.FamANDAssem => "private protected",
+        _ => null, // PrivateScope — no C# equivalent
+    };
+
+    private static string? TopLevelTypeVisibility(TypeAttributes mask) => mask switch
+    {
+        TypeAttributes.Public => "public",
+        TypeAttributes.NotPublic => "internal",
+        _ => null,
+    };
+
+    private static string? NestedTypeVisibility(TypeAttributes mask) => mask switch
+    {
+        TypeAttributes.NestedPublic => "public",
+        TypeAttributes.NestedPrivate => "private",
+        TypeAttributes.NestedFamily => "protected",
+        TypeAttributes.NestedAssembly => "internal",
+        TypeAttributes.NestedFamORAssem => "protected internal",
+        TypeAttributes.NestedFamANDAssem => "private protected",
+        _ => null,
+    };
+
+    private static string? MethodVisibility(MethodAttributes mask) => mask switch
+    {
+        MethodAttributes.Public => "public",
+        MethodAttributes.Private => "private",
+        MethodAttributes.Family => "protected",
+        MethodAttributes.Assembly => "internal",
+        MethodAttributes.FamORAssem => "protected internal",
+        MethodAttributes.FamANDAssem => "private protected",
+        _ => null,
+    };
+
+    private static void AppendParameterList(StringBuilder sb, System.Collections.Immutable.ImmutableArray<ParamSymbol> parameters, EmitContext ctx)
+    {
+        sb.Append('(');
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(", ");
+            }
+
+            AppendParameter(sb, parameters[i], ctx);
+        }
+
+        sb.Append(')');
+    }
+
+    private static void AppendParameter(StringBuilder sb, ParamSymbol p, EmitContext ctx)
+    {
+        var type = p.Type;
+        switch (p.Modifier)
+        {
+            case ParamModifier.Ref:
+                sb.Append("ref ");
+                if (type is TypeRef.ByRef br)
+                {
+                    type = br.Referent;
+                }
+
+                break;
+            case ParamModifier.Out:
+                sb.Append("out ");
+                if (type is TypeRef.ByRef br2)
+                {
+                    type = br2.Referent;
+                }
+
+                break;
+            case ParamModifier.In:
+                sb.Append("in ");
+                if (type is TypeRef.ByRef br3)
+                {
+                    type = br3.Referent;
+                }
+
+                break;
+        }
+
+        sb.Append(TypeName(type, ctx)).Append(' ').Append(p.Name.Length == 0 ? "_" : p.Name);
+
+        if (p.DefaultValue is { } dv)
+        {
+            sb.Append(" = ").Append(FormatConstant(dv, type, ctx));
+        }
+    }
+
+    private static string FormatConstant(ConstantValue cv, TypeRef declaredType, EmitContext ctx)
+    {
+        switch (cv)
+        {
+            case ConstantValue.Null:
+                return IsValueLike(declaredType, ctx) ? "default" : "null";
+
+            case ConstantValue.Bool b:
+                return b.Value ? "true" : "false";
+
+            case ConstantValue.Char c:
+                return "'" + EscapeChar(c.Value) + "'";
+
+            case ConstantValue.String s:
+                return "\"" + EscapeString(s.Value) + "\"";
+
+            case ConstantValue.Float f:
+                var isSingle = declaredType is TypeRef.Primitive { Kind: PrimitiveKind.F32 };
+                var text = f.Value.ToString("R", CultureInfo.InvariantCulture);
+                return isSingle ? text + "f" : text;
+
+            case ConstantValue.Int i:
+                return FormatIntegerConstant(i.Value, declaredType, ctx);
+
+            case ConstantValue.UInt u:
+                return u.Value.ToString(CultureInfo.InvariantCulture);
+
+            default:
+                return "?";
+        }
+    }
+
+    private static string FormatIntegerConstant(long value, TypeRef declaredType, EmitContext ctx)
+    {
+        if (declaredType is TypeRef.Definition { Id: var id } && ctx.TryType(id) is { Kind: TypeKind.Enum } enumType)
+        {
+            foreach (var fid in enumType.Fields)
+            {
+                var f = ctx.Field(fid);
+                if (f.Storage == FieldStorage.Literal && f.ConstantValue is ConstantValue.Int { Value: var mv } && mv == value)
+                {
+                    return SimpleTypeName(enumType) + "." + f.Name;
+                }
+
+                if (f.Storage == FieldStorage.Literal && f.ConstantValue is ConstantValue.UInt { Value: var muv } && unchecked((long)muv) == value)
+                {
+                    return SimpleTypeName(enumType) + "." + f.Name;
+                }
+            }
+
+            return "(" + SimpleTypeName(enumType) + ")" + value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static bool IsValueLike(TypeRef type, EmitContext ctx) => type switch
+    {
+        TypeRef.Primitive { Kind: not PrimitiveKind.Void } => true,
+        TypeRef.GenericParameter => true,
+        TypeRef.Definition d => ctx.TryType(d.Id) is { Kind: TypeKind.Struct or TypeKind.Enum },
+        TypeRef.GenericInstance gi => ctx.TryType(gi.Open) is { Kind: TypeKind.Struct },
+        _ => false,
+    };
+
+    private static string EscapeChar(char c) => c switch
+    {
+        '\'' => "\\'",
+        '\\' => "\\\\",
+        '\n' => "\\n",
+        '\r' => "\\r",
+        '\t' => "\\t",
+        '\0' => "\\0",
+        < ' ' => "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture),
+        _ => c.ToString(),
+    };
+
+    private static string EscapeString(string s)
+    {
+        var sb = new StringBuilder(s.Length + 8);
+        foreach (var c in s)
+        {
+            sb.Append(EscapeChar(c) is var esc && esc.Length > 1 ? esc : c switch
+            {
+                '"' => "\\\"",
+                _ => c.ToString(),
+            });
+        }
+
+        return sb.ToString();
+    }
+
+    private static void AppendGenericParams(StringBuilder sb, TypeSymbol type)
+    {
+        if (type.GenericParameters.Length == 0)
+        {
+            return;
+        }
+
+        sb.Append('<').Append(string.Join(", ", type.GenericParameters.OrderBy(g => g.Index).Select(g => g.Name))).Append('>');
+    }
+
+    private static void AppendGenericParams(StringBuilder sb, System.Collections.Immutable.ImmutableArray<GenericParam> gps)
+    {
+        if (gps.Length == 0)
+        {
+            return;
+        }
+
+        sb.Append('<').Append(string.Join(", ", gps.OrderBy(g => g.Index).Select(g => g.Name))).Append('>');
+    }
+
+    /// <summary>The type's simple declared name: nested-type marker stripped from <see cref="TypeSymbol.Name"/>
+    /// is not needed (<c>Name</c> is already the simple name), but the generic arity backtick is.</summary>
+    private static string SimpleTypeName(TypeSymbol type)
+    {
+        var name = type.Name;
+        var tick = name.IndexOf('`');
+        return tick < 0 ? name : name[..tick];
+    }
+
+    /// <summary>A type name as used at a reference site: nested types qualified with their declaring
+    /// type (<c>Outer.Inner</c>), per doc 07 §8's table.</summary>
+    private static string QualifiedTypeName(TypeSymbol type, EmitContext ctx)
+    {
+        var name = SimpleTypeName(type);
+        if (type.DeclaringType is not { } declId || ctx.TryType(declId) is not { } declaring)
+        {
+            return name;
+        }
+
+        return QualifiedTypeName(declaring, ctx) + "." + name;
+    }
+
+    private static bool IsSystemObjectOrValueType(TypeId id, EmitContext ctx) =>
+        ctx.TryType(id) is { } t && t.DeclaringType is null &&
+        t.Namespace == "System" && t.Name is "Object" or "ValueType" or "Enum";
+
+    private static MethodSymbol? FindInvoke(TypeSymbol type, EmitContext ctx)
+    {
+        foreach (var mid in type.Methods)
+        {
+            var m = ctx.Method(mid);
+            if (m.Name == "Invoke")
+            {
+                return m;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>C# keyword alias for a primitive (doc 07 §8): <c>int</c>, <c>string</c>… <see cref="PrimitiveKind.Void"/>
+    /// is <c>void</c>, valid at a return-type use site (not a field/parameter, but this printer does
+    /// not distinguish — a void field/parameter cannot occur in valid IL).</summary>
+    private static string PrimitiveKeyword(PrimitiveKind kind) => kind switch
+    {
+        PrimitiveKind.Void => "void",
+        PrimitiveKind.Bool => "bool",
+        PrimitiveKind.Char => "char",
+        PrimitiveKind.I8 => "sbyte",
+        PrimitiveKind.U8 => "byte",
+        PrimitiveKind.I16 => "short",
+        PrimitiveKind.U16 => "ushort",
+        PrimitiveKind.I32 => "int",
+        PrimitiveKind.U32 => "uint",
+        PrimitiveKind.I64 => "long",
+        PrimitiveKind.U64 => "ulong",
+        PrimitiveKind.F32 => "float",
+        PrimitiveKind.F64 => "double",
+        PrimitiveKind.IntPtr => "nint",
+        PrimitiveKind.UIntPtr => "nuint",
+        _ => "object",
+    };
 }
