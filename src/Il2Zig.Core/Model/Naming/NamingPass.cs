@@ -221,13 +221,13 @@ public static class NamingPass
 
     /// <summary>Doc 06 §3.3's signature suffix: <c>__</c> + parameter short-type-names joined by
     /// <c>_</c>, ref/out/in-prefixed, empty-parameter-list-safe (<c>Add() → "__"</c>). For a
-    /// conversion operator (<see cref="IsConversionOperator"/>) the return type is appended as
+    /// conversion operator (<see cref="IsCastOperator"/>) the return type is appended as
     /// <c>_to_</c> + its short name (<c>op_Implicit__Single_to_Int32</c>), because C# lets those
     /// overloads differ only by return type. The return type joins the parameters' namespace
     /// disambiguation group, so <c>A.Foo → B.Foo</c> becomes <c>__A_Foo_to_B_Foo</c>.</summary>
     private static string OverloadSuffix(MethodSymbol method, Func<TypeId, TypeSymbol> lookupType)
     {
-        var withReturn = IsConversionOperator(method.Name);
+        var withReturn = IsCastOperator(method.Name);
         if (method.Parameters.IsEmpty && !withReturn)
         {
             return "__";
@@ -245,7 +245,7 @@ public static class NamingPass
 
     /// <summary>The two C# user-defined conversion operators — the only methods C# allows to be
     /// overloaded on return type alone (doc 06 §3.3).</summary>
-    private static bool IsConversionOperator(string name) => name is "op_Implicit" or "op_Explicit";
+    private static bool IsCastOperator(string name) => name is "op_Implicit" or "op_Explicit";
 
     private static string ModifierPrefix(ParamModifier modifier) => modifier switch
     {
