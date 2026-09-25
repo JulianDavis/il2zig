@@ -108,8 +108,8 @@ public class SymbolModelBuilderTests
         var transform = model.Types.Single(t => t.Id == typeRef.Id);
         Assert.Equal("Transform", transform.Name);
 
-        // Offset/ConstantValue are staged null in A2.
-        Assert.Null(field.Offset);
+        // A3: the layout pass header-adjusts the offset (raw 0x20); not a literal, so no constant.
+        Assert.Equal(0x20 - 16, field.Offset);
         Assert.Null(field.ConstantValue);
 
         var healthField = model.Fields.Single(f => f.Name == "health");

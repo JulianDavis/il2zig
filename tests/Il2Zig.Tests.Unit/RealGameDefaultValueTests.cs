@@ -83,14 +83,17 @@ public class RealGameDefaultValueTests(EthyrialModelFixture fixture, ITestOutput
     /// <summary>
     /// The committed sample (enum members, const fields of every row kind, extremes, non-ASCII
     /// strings, parameter defaults including null ones), each also produced by Redux — except the
-    /// one row marked redux-int-min, where Redux misreads 0xFF (see the file's header).
+    /// one row marked redux-int-min, where Redux misreads 0xFF (see the file's header). Checked
+    /// against the built model: <see cref="FieldSymbol.ConstantValue"/> and
+    /// <see cref="ParamSymbol.DefaultValue"/>.
     /// </summary>
     [SkippableFact]
-    public void DefaultValueSample_MatchesTheCrossCheckedFixture()
+    public void DefaultValueSample_ModelMatchesTheCrossCheckedFixture()
     {
         SkipIfRealGameMissing();
-        var (loaded, types, table, _) = Decode();
+        var (loaded, types, _, _) = Decode();
         var md = loaded.Metadata;
+        var (fieldAt, paramAt) = ModelLookups(loaded);
 
         var rows = File.ReadAllLines(TestPaths.RealEthyrialDefaultValuesPath)
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
@@ -109,21 +112,21 @@ public class RealGameDefaultValueTests(EthyrialModelFixture fixture, ITestOutput
         foreach (var r in rows)
         {
             var index = int.Parse(r[1], CultureInfo.InvariantCulture);
-            var (found, value, rowKind, member) = r[0] == "field"
-                ? (table.FieldConstants.TryGetValue(index, out var fv), fv,
+            var (value, rowKind, member) = r[0] == "field"
+                ? (fieldAt(index).ConstantValue,
                     types[md.FieldDefaultValues.Single(x => x.FieldIndex == index).TypeIndex].Kind,
-                    md.GetString(md.Fields[index].NameIndex))
-                : (table.ParameterDefaults.TryGetValue(index, out var pv), pv,
+                    fieldAt(index).Name)
+                : (paramAt(index).DefaultValue,
                     types[md.ParameterDefaultValues.Single(x => x.ParameterIndex == index).TypeIndex].Kind,
-                    md.GetString(md.Parameters[index].NameIndex));
+                    paramAt(index).Name);
 
             if (!r[3].Contains(member, StringComparison.Ordinal) || rowKind.ToString() != r[4])
             {
-                failures.Add($"{r[0]} {index}: fixture names {r[3]} ({r[4]}), metadata has {member} ({rowKind})");
+                failures.Add($"{r[0]} {index}: fixture names {r[3]} ({r[4]}), model has {member} ({rowKind})");
                 continue;
             }
 
-            var actual = found ? Format(value!) : "(missing)";
+            var actual = value is not null ? Format(value) : "(missing)";
             var expected = r[5] + "\t" + r[6];
             if (actual != expected)
             {
@@ -133,6 +136,125 @@ public class RealGameDefaultValueTests(EthyrialModelFixture fixture, ITestOutput
 
         output.WriteLine($"{rows.Count} default values checked");
         Assert.True(failures.Count == 0, $"{failures.Count} mismatches:\n" + string.Join('\n', failures.Take(20)));
+    }
+
+    /// <summary>
+    /// The model carries every decoded value: a <see cref="FieldSymbol.ConstantValue"/> on every
+    /// literal field (and on nothing else), a <see cref="ParamSymbol.DefaultValue"/> on exactly the
+    /// parameters with a <c>parameterDefaultValues</c> row. Each enum member's constant is typed by
+    /// its enum's underlying type: signed → Int, unsigned → UInt, char → Char, bool → Bool.
+    /// </summary>
+    [SkippableFact]
+    public void Model_CarriesEveryConstant_EnumMembersTypedByTheUnderlyingType()
+    {
+        SkipIfRealGameMissing();
+        var (loaded, _, _, _) = Decode();
+        var model = loaded.Model;
+        var (_, paramAt) = ModelLookups(loaded);
+
+        Assert.All(model.Fields, f => Assert.Equal(f.Storage == FieldStorage.Literal, f.ConstantValue is not null));
+        Assert.Equal(19_637, model.Fields.Count(f => f.ConstantValue is not null));
+
+        var withDefault = loaded.Metadata.ParameterDefaultValues.Select(r => r.ParameterIndex).ToHashSet();
+        Assert.Equal(3_921, withDefault.Count);
+        for (var p = 0; p < loaded.Metadata.Parameters.Length; p++)
+        {
+            Assert.Equal(withDefault.Contains(p), paramAt(p).DefaultValue is not null);
+        }
+
+        var fieldsById = model.Fields.ToDictionary(f => f.Id);
+        var enumMembers = 0;
+        var mistyped = new List<string>();
+        foreach (var e in model.Types.Where(t => t.Kind == TypeKind.Enum))
+        {
+            var underlying = e.Enum!.UnderlyingType;
+            foreach (var f in e.Fields.Select(id => fieldsById[id]).Where(f => f.Storage == FieldStorage.Literal))
+            {
+                enumMembers++;
+                var ok = (underlying, f.ConstantValue) switch
+                {
+                    (PrimitiveKind.I8 or PrimitiveKind.I16 or PrimitiveKind.I32 or PrimitiveKind.I64, ConstantValue.Int) => true,
+                    (PrimitiveKind.U8 or PrimitiveKind.U16 or PrimitiveKind.U32 or PrimitiveKind.U64, ConstantValue.UInt) => true,
+                    (PrimitiveKind.Char, ConstantValue.Char) => true,
+                    (PrimitiveKind.Bool, ConstantValue.Bool) => true,
+                    _ => false,
+                };
+                if (!ok)
+                {
+                    mistyped.Add($"{e.FullName}.{f.Name}: {underlying} enum, constant {f.ConstantValue}");
+                }
+            }
+        }
+
+        output.WriteLine($"{enumMembers:N0} enum members checked");
+        Assert.True(enumMembers > 17_000);
+        Assert.True(mistyped.Count == 0, string.Join('\n', mistyped.Take(20)));
+    }
+
+    /// <summary>
+    /// The fully populated model (offsets, thread statics, every constant kind) survives
+    /// <c>symbols.json</c> exactly: deep-equal, floats compared bit for bit. Also checks the model
+    /// really contains the hard cases — NaN, both infinities, <c>ulong.MaxValue</c>,
+    /// <c>int.MinValue</c>, non-ASCII strings, thread statics — so the round trip proves something.
+    /// </summary>
+    [SkippableFact]
+    public void SymbolsJson_FullyPopulatedModel_RoundTripsExactly()
+    {
+        SkipIfRealGameMissing();
+        var model = fixture.Get().Model;
+
+        var constants = model.Fields.Select(f => f.ConstantValue)
+            .Concat(model.Methods.SelectMany(m => m.Parameters).Select(p => p.DefaultValue))
+            .OfType<ConstantValue>()
+            .ToList();
+        Assert.Contains(constants, c => c is ConstantValue.Float f && double.IsNaN(f.Value));
+        Assert.Contains(constants, c => c is ConstantValue.Float f && double.IsPositiveInfinity(f.Value));
+        Assert.Contains(constants, c => c is ConstantValue.Float f && double.IsNegativeInfinity(f.Value));
+        Assert.Contains(constants, c => c is ConstantValue.UInt { Value: ulong.MaxValue });
+        Assert.Contains(constants, c => c is ConstantValue.Int { Value: int.MinValue });
+        Assert.Contains(constants, c => c is ConstantValue.String s && s.Value.Any(ch => ch > 0x7F));
+        Assert.Contains(constants, c => c is ConstantValue.Char);
+        Assert.Contains(constants, c => c is ConstantValue.Bool);
+        Assert.Contains(constants, c => c is ConstantValue.Null);
+        Assert.Contains(model.Fields, f => f.Storage == FieldStorage.ThreadStatic);
+
+        var back = Core.Emit.Json.SymbolsJson.ReadFromString(Core.Emit.Json.SymbolsJson.WriteToString(model));
+
+        Emit.Json.SymbolModelDeepEqual.AssertEqual(model, back);
+    }
+
+    /// <summary>Global metadata field/parameter index → the model symbol. The model's types are in
+    /// type-definition order, each type's fields and methods in metadata order.</summary>
+    private static (Func<int, FieldSymbol> FieldAt, Func<int, ParamSymbol> ParamAt) ModelLookups(EthyrialModelFixture.Loaded loaded)
+    {
+        var md = loaded.Metadata;
+        var model = loaded.Model;
+        var fieldsById = model.Fields.ToDictionary(f => f.Id);
+        var methodsById = model.Methods.ToDictionary(m => m.Id);
+
+        var fieldByGlobal = new FieldSymbol[md.Fields.Length];
+        var paramByGlobal = new ParamSymbol[md.Parameters.Length];
+        for (var i = 0; i < md.TypeDefinitions.Length; i++)
+        {
+            var t = md.TypeDefinitions[i];
+            var ts = model.Types[i];
+            for (var j = 0; j < t.FieldCount; j++)
+            {
+                fieldByGlobal[t.FieldStart + j] = fieldsById[ts.Fields[j]];
+            }
+
+            for (var j = 0; j < t.MethodCount; j++)
+            {
+                var row = md.Methods[t.MethodStart + j];
+                var m = methodsById[ts.Methods[j]];
+                for (var p = 0; p < row.ParameterCount; p++)
+                {
+                    paramByGlobal[row.ParameterStart + p] = m.Parameters[p];
+                }
+            }
+        }
+
+        return (i => fieldByGlobal[i], i => paramByGlobal[i]);
     }
 
     /// <summary>The fixture's text form: see its header.</summary>
