@@ -27,39 +27,30 @@ namespace Il2Zig.Core.Resolve;
 /// </remarks>
 public static class Il2CppTypeDecoder
 {
-    /// <summary>Decodes the <c>Il2CppType</c> at <paramref name="typeVa"/>. Never throws for a VA
-    /// that lands in a readable section (a real file's <c>types[]</c> entries always do); a VA
-    /// outside every mapped section propagates the same exception <see cref="PeImage.Read{T}"/>
-    /// would throw for it, matching every other binary-side reader in this project (doc 03 §4.3:
-    /// binary reads are trusted once discovery has confirmed the registration structs — see
-    /// <see cref="DecodeAll"/> for how the batch entry point turns that into a per-entry failure
-    /// count instead of an unhandled crash).</summary>
-    public static DecodedIl2CppType Decode(PeImage image, ulong typeVa, VersionSchema schema)
-    {
-        var typeReader = StructReader.Bind(schema.GetStruct("Il2CppType"));
-        var dataOffset = (ulong)typeReader.Fields[typeReader.IndexOf("data")].Offset;
-        var bitfieldOffset = (ulong)typeReader.Fields[typeReader.IndexOf("bitfield")].Offset;
-
-        var dataRaw = image.Read<ulong>(typeVa + dataOffset);
-        var bitfield = image.Read<uint>(typeVa + bitfieldOffset);
-
-        var attrs = (ushort)(bitfield & 0xFFFF);
-        var kind = (Il2CppTypeEnum)((bitfield >> 16) & 0xFF);
-        var byref = ((bitfield >> 29) & 1) != 0;
-        var pinned = ((bitfield >> 30) & 1) != 0;
-        var valueType = ((bitfield >> 31) & 1) != 0;
-
-        var payload = DecodePayload(image, kind, dataRaw, schema);
-        return new DecodedIl2CppType(typeVa, kind, byref, pinned, valueType, attrs, payload);
-    }
+    /// <summary>Decodes the <c>Il2CppType</c> at <paramref name="typeVa"/>. Binds every native
+    /// struct this decoder needs (<c>Il2CppType</c>/<c>Il2CppArrayType</c>/<c>Il2CppGenericClass</c>/
+    /// <c>Il2CppGenericInst</c>) fresh on each call — fine for a one-off lookup, but
+    /// <see cref="DecodeAll"/> binds once and reuses the offsets across all 70k+ entries instead of
+    /// calling this method in a loop; see <see cref="Offsets.Bind"/>.</summary>
+    /// <remarks>Never throws for a VA that lands in a readable section (a real file's
+    /// <c>types[]</c> entries always do); a VA outside every mapped section propagates the same
+    /// exception <see cref="PeImage.Read{T}"/> would throw for it, matching every other binary-side
+    /// reader in this project (doc 03 §4.3: binary reads are trusted once discovery has confirmed
+    /// the registration structs — see <see cref="DecodeAll"/> for how the batch entry point turns
+    /// that into a per-entry failure count instead of an unhandled crash).</remarks>
+    public static DecodedIl2CppType Decode(PeImage image, ulong typeVa, VersionSchema schema) =>
+        Decode(image, typeVa, Offsets.Bind(schema));
 
     /// <summary>Decodes every entry of <c>metadataRegistration.types[]</c> — an array of
     /// <c>const Il2CppType*</c> pointers (<paramref name="typesVa"/>, <paramref name="typesCount"/>
-    /// entries, 8 bytes each). A per-entry exception (a VA outside every mapped section — never
-    /// observed on a real, unpacked file) is caught and counted rather than aborting the whole
-    /// batch, so one corrupt entry doesn't hide the results for the other 72,982.</summary>
+    /// entries, 8 bytes each). Binds every native struct's field offsets exactly once
+    /// (<see cref="Offsets.Bind"/>), not per entry. A per-entry exception (a VA outside every
+    /// mapped section — never observed on a real, unpacked file) is caught and counted rather than
+    /// aborting the whole batch, so one corrupt entry doesn't hide the results for the other
+    /// 72,982.</summary>
     public static Il2CppTypeDecodeResult DecodeAll(PeImage image, ulong typesVa, int typesCount, VersionSchema schema)
     {
+        var offsets = Offsets.Bind(schema);
         var results = ImmutableArray.CreateBuilder<DecodedIl2CppType>(typesCount);
         var failures = ImmutableArray.CreateBuilder<(int Index, string Reason)>();
 
@@ -68,7 +59,7 @@ public static class Il2CppTypeDecoder
             try
             {
                 var entryVa = image.ReadPointer(typesVa + ((ulong)i * 8));
-                results.Add(Decode(image, entryVa, schema));
+                results.Add(Decode(image, entryVa, offsets));
             }
             catch (Exception ex)
             {
@@ -79,7 +70,50 @@ public static class Il2CppTypeDecoder
         return new Il2CppTypeDecodeResult(results.ToImmutable(), failures.ToImmutable());
     }
 
-    private static Il2CppTypePayload DecodePayload(PeImage image, Il2CppTypeEnum kind, ulong dataRaw, VersionSchema schema)
+    private static DecodedIl2CppType Decode(PeImage image, ulong typeVa, Offsets offsets)
+    {
+        var dataRaw = image.Read<ulong>(typeVa + (ulong)offsets.TypeData);
+        var bitfield = image.Read<uint>(typeVa + (ulong)offsets.TypeBitfield);
+
+        var attrs = (ushort)(bitfield & 0xFFFF);
+        var kind = (Il2CppTypeEnum)((bitfield >> 16) & 0xFF);
+        var byref = ((bitfield >> 29) & 1) != 0;
+        var pinned = ((bitfield >> 30) & 1) != 0;
+        var valueType = ((bitfield >> 31) & 1) != 0;
+
+        var payload = DecodePayload(image, kind, dataRaw, offsets);
+        return new DecodedIl2CppType(typeVa, kind, byref, pinned, valueType, attrs, payload);
+    }
+
+    /// <summary>Every native struct field offset this decoder reads, bound once from the schema
+    /// (doc 04 §3 step 5: "do this once; do not interpret TOML per record") rather than re-bound
+    /// (<c>StructReader.Bind</c> + <c>IndexOf</c>) on every one of 70k+ decoded entries.</summary>
+    private readonly record struct Offsets(
+        int TypeData, int TypeBitfield,
+        int ArrayEtype, int ArrayRank,
+        int GenericClassType, int GenericClassClassInst,
+        int GenericInstArgc, int GenericInstArgv)
+    {
+        public static Offsets Bind(VersionSchema schema)
+        {
+            var typeReader = StructReader.Bind(schema.GetStruct("Il2CppType"));
+            var arrayReader = StructReader.Bind(schema.GetStruct("Il2CppArrayType"));
+            var gcReader = StructReader.Bind(schema.GetStruct("Il2CppGenericClass"));
+            var giReader = StructReader.Bind(schema.GetStruct("Il2CppGenericInst"));
+
+            return new Offsets(
+                TypeData: typeReader.Fields[typeReader.IndexOf("data")].Offset,
+                TypeBitfield: typeReader.Fields[typeReader.IndexOf("bitfield")].Offset,
+                ArrayEtype: arrayReader.Fields[arrayReader.IndexOf("etype")].Offset,
+                ArrayRank: arrayReader.Fields[arrayReader.IndexOf("rank")].Offset,
+                GenericClassType: gcReader.Fields[gcReader.IndexOf("type")].Offset,
+                GenericClassClassInst: gcReader.Fields[gcReader.IndexOf("class_inst")].Offset,
+                GenericInstArgc: giReader.Fields[giReader.IndexOf("type_argc")].Offset,
+                GenericInstArgv: giReader.Fields[giReader.IndexOf("type_argv")].Offset);
+        }
+    }
+
+    private static Il2CppTypePayload DecodePayload(PeImage image, Il2CppTypeEnum kind, ulong dataRaw, Offsets offsets)
     {
         switch (kind)
         {
@@ -131,11 +165,8 @@ public static class Il2CppTypeDecoder
             case Il2CppTypeEnum.Array:
             {
                 // data.array: Il2CppArrayType*.
-                var arrayReader = StructReader.Bind(schema.GetStruct("Il2CppArrayType"));
-                var etypeOffset = (ulong)arrayReader.Fields[arrayReader.IndexOf("etype")].Offset;
-                var rankOffset = (ulong)arrayReader.Fields[arrayReader.IndexOf("rank")].Offset;
-                var etypeVa = image.Read<ulong>(dataRaw + etypeOffset);
-                var rank = image.Read<byte>(dataRaw + rankOffset);
+                var etypeVa = image.Read<ulong>(dataRaw + (ulong)offsets.ArrayEtype);
+                var rank = image.Read<byte>(dataRaw + (ulong)offsets.ArrayRank);
                 return new Il2CppTypePayload.ArrayPayload(etypeVa, rank);
             }
 
@@ -143,20 +174,14 @@ public static class Il2CppTypeDecoder
             {
                 // data.generic_class: Il2CppGenericClass* -> { type (the open generic type
                 // definition's own Il2CppType*), context.class_inst (Il2CppGenericInst*) }.
-                var gcReader = StructReader.Bind(schema.GetStruct("Il2CppGenericClass"));
-                var typeOffset = (ulong)gcReader.Fields[gcReader.IndexOf("type")].Offset;
-                var classInstOffset = (ulong)gcReader.Fields[gcReader.IndexOf("class_inst")].Offset;
-                var genericTypeDefVa = image.Read<ulong>(dataRaw + typeOffset);
-                var classInstVa = image.Read<ulong>(dataRaw + classInstOffset);
+                var genericTypeDefVa = image.Read<ulong>(dataRaw + (ulong)offsets.GenericClassType);
+                var classInstVa = image.Read<ulong>(dataRaw + (ulong)offsets.GenericClassClassInst);
 
                 var argVas = ImmutableArray<ulong>.Empty;
                 if (classInstVa != 0)
                 {
-                    var giReader = StructReader.Bind(schema.GetStruct("Il2CppGenericInst"));
-                    var argcOffset = (ulong)giReader.Fields[giReader.IndexOf("type_argc")].Offset;
-                    var argvOffset = (ulong)giReader.Fields[giReader.IndexOf("type_argv")].Offset;
-                    var argc = image.Read<uint>(classInstVa + argcOffset);
-                    var argv = image.Read<ulong>(classInstVa + argvOffset);
+                    var argc = image.Read<uint>(classInstVa + (ulong)offsets.GenericInstArgc);
+                    var argv = image.Read<ulong>(classInstVa + (ulong)offsets.GenericInstArgv);
 
                     var builder = ImmutableArray.CreateBuilder<ulong>((int)argc);
                     for (var i = 0; i < argc; i++)
@@ -177,8 +202,10 @@ public static class Il2CppTypeDecoder
                 return new Il2CppTypePayload.GenericParam((int)(uint)dataRaw);
 
             default:
-                // Every primitive (VOID..OBJECT, I/U, TYPEDBYREF, FNPTR, ...) carries no payload —
-                // data is the union's `dummy` member, unused.
+                // FNPTR, CMOD_REQD/OPT, INTERNAL, MODIFIER, SENTINEL, PINNED, ENUM, END, and the
+                // rare IL2CPP_TYPE_INDEX marker: none of these has a defined, checked union member
+                // in this decoder (FNPTR's union slot is documented in the vendor header only as a
+                // commented-out `MonoMethodSignature*`, never a real field) — carries no payload.
                 return Il2CppTypePayload.None.Instance;
         }
     }

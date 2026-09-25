@@ -298,6 +298,29 @@ Resolve type arguments through `genericInsts` (`Il2CppGenericInst { type_argc, t
 produce names like `List_1_Int32_.Add`. High-value output — a lot of interesting game code lives
 in generic instantiations — but an **M5** feature, not M2.
 
+### 7.3 The `Il2CppType` decoder (M-7)
+
+`Il2Zig.Core.Resolve.Il2CppTypeDecoder` decodes `metadataRegistration.types[]` — doc 04 §4.1's
+`Il2CppType` struct, one entry per distinct type the binary references. `DecodeAll` binds every
+native struct's field offsets once (`Il2CppType`/`Il2CppArrayType`/`Il2CppGenericClass`/
+`Il2CppGenericInst`) and reuses them across all 70k+ entries, not per entry — `StructReader.Bind`
++ `IndexOf` in a hot loop is exactly the "dictionary lookup per field" doc 04 §3 step 5 forbids.
+
+The payload is shallow by design: a pointee/element/generic-argument reference is captured as a VA,
+not recursively decoded, since `types[]` already has a flat entry for everything a caller might
+want next.
+
+**The primitive-klass finding**, worth restating here since it affects anyone resolving a
+`TypeRef` from a decoded entry: `vm/Class.cpp`'s `FromIl2CppTypeEnum` resolves the ~18 primitive-
+shorthand tags (`STRING`, `I4`, `OBJECT`, `VOID`, `I`/`U`, ...) via well-known runtime globals
+(`il2cpp_defaults.string_class` etc.), never touching the `Il2CppType`'s own `data` union for them.
+The union holds a real, correct `TypeDefinitionIndex` there anyway — confirmed exhaustively against
+Ethyrial, every primitive-tagged `types[]` entry, not a sample — so the decoder exposes it as a
+`Klass` payload for these tags too. A `TypeRef` resolver built on top of this decoder should
+**not** rely on the klass payload to distinguish "this is `System.String`" from "this is a
+primitive" — check the type enum first (primitive tags map to `TypeRef.Primitive` directly) and
+only fall through to the klass payload for `CLASS`/`VALUETYPE`, per doc 06 §1's `TypeRef` shape.
+
 ## 8. Work breakdown
 
 | Task | Size | Depends on | Acceptance |
