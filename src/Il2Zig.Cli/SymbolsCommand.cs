@@ -308,6 +308,10 @@ public static class SymbolsCommand
         var withRva = model.Methods.Count(m => m.Rva is not null);
         w.WriteLine("MODEL");
         w.WriteLine($"  images {N(model.Images.Length)}  types {N(model.Types.Length)}  methods {N(model.Methods.Length)} ({N(withRva)} with code)  fields {N(model.Fields.Length)}");
+        w.WriteLine($"  layout    exact {N(model.Types.Count(t => t.Layout == LayoutStatus.Exact))}"
+            + $"  approximate {N(model.Types.Count(t => t.Layout == LayoutStatus.Approximate))}"
+            + $"  unknown {N(model.Types.Count(t => t.Layout == LayoutStatus.Unknown))}"
+            + $"   fields with an offset {N(model.Fields.Count(f => f.Offset is not null))}");
         var full = model.Types.Count(t => t.Emit == Emission.Full);
         var layoutOnly = model.Types.Count(t => t.Emit == Emission.LayoutOnly);
         var none = model.Types.Length - full - layoutOnly;
