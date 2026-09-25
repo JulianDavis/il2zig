@@ -68,6 +68,24 @@ public sealed class ZigSourceWriter
     /// <summary>Writes <c>// text</c> lines (a plain comment).</summary>
     public ZigSourceWriter Comment(params string[] lines) => Prefixed("//", lines);
 
+    /// <summary>Increases the current indent depth by one with no accompanying line, for a
+    /// multi-branch construct (<c>if { … } else switch (…) { … }</c>) whose arms need independent
+    /// control over exactly which line closes which brace — unlike <see cref="Block"/>, which always
+    /// ties one opener line and one closer line to the same depth change. Pair with
+    /// <see cref="Outdent"/>.</summary>
+    public ZigSourceWriter Indent()
+    {
+        _depth++;
+        return this;
+    }
+
+    /// <summary>Decreases the current indent depth by one. See <see cref="Indent"/>.</summary>
+    public ZigSourceWriter Outdent()
+    {
+        _depth--;
+        return this;
+    }
+
     /// <summary>Writes <paramref name="opener"/>, indents until the returned scope is disposed, then
     /// writes <paramref name="closer"/>: <c>using (w.Block("pub const M = struct {", "};")) { … }</c>.</summary>
     public IDisposable Block(string opener, string closer)
