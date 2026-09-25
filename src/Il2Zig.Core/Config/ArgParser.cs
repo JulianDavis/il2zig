@@ -161,6 +161,29 @@ public static class ArgParser
             }
         }
 
+        if (command == ArgCommand.Symbols)
+        {
+            if (o.Out is null)
+            {
+                bag.Add(
+                    Severity.Error,
+                    DiagnosticCodes.MissingRequiredArgument,
+                    "'il2zig symbols' needs an output file.",
+                    suggestion: "pass -o <file.json>.");
+            }
+
+            if (o.Game is null && (o.Binary is null || o.Metadata is null))
+            {
+                bag.Add(
+                    Severity.Error,
+                    DiagnosticCodes.MissingRequiredArgument,
+                    "'il2zig symbols' needs both the binary and the metadata: "
+                        + (o.Binary is null && o.Metadata is null ? "neither was given."
+                            : o.Binary is null ? "--binary is missing." : "--metadata is missing."),
+                    suggestion: "pass --game <dir>, or both --binary <GameAssembly.dll> and --metadata <global-metadata.dat>.");
+            }
+        }
+
         if (o.Preset == SelectPreset.Custom)
         {
             if (o.Images is null)

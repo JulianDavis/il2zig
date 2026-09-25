@@ -228,13 +228,50 @@ public class ArgParserTests
     [InlineData("--dry-run", null)]
     public void Symbols_RejectsEachGenerateOnlyFlag_Once(string flag, string? value)
     {
-        string[] args = value is null ? [flag, "-o", "x.json"] : [flag, value, "-o", "x.json"];
+        string[] args = value is null ? [flag, "-o", "x.json", "--game", "G"] : [flag, value, "-o", "x.json", "--game", "G"];
         var r = ArgParser.Parse(args, ArgCommand.Symbols);
         Assert.False(r.Ok);
         var d = Assert.Single(r.Diagnostics); // its value is not reported as a second unknown flag
         Assert.Equal(Il2Zig.Core.Model.DiagnosticCodes.ConfigUnknownKey, d.Code);
         Assert.Contains(flag, d.Message, StringComparison.Ordinal);
         Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+    }
+
+    [Theory]
+    [InlineData(new string[0], 2)]                                               // no -o, no inputs
+    [InlineData(new[] { "--game", "G" }, 1)]                                     // no -o
+    [InlineData(new[] { "-o", "x.json" }, 1)]                                    // no inputs
+    [InlineData(new[] { "-o", "x.json", "--binary", "b.dll" }, 1)]               // no metadata
+    [InlineData(new[] { "-o", "x.json", "--metadata", "m.dat" }, 1)]             // no binary
+    public void Symbols_MissingOutputOrInputs_IsIL2263(string[] args, int expectedCount)
+    {
+        var r = ArgParser.Parse(args, ArgCommand.Symbols);
+        Assert.False(r.Ok);
+        Assert.Equal(expectedCount, r.Diagnostics.Count);
+        Assert.All(r.Diagnostics, d =>
+        {
+            Assert.Equal(Il2Zig.Core.Model.DiagnosticCodes.MissingRequiredArgument, d.Code);
+            Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+        });
+    }
+
+    [Theory]
+    [InlineData("--game", "G", null, null)]
+    [InlineData(null, null, "--binary", "b.dll")] // with --metadata below
+    public void Symbols_GameAlone_OrBinaryPlusMetadata_IsEnough(string? f1, string? v1, string? f2, string? v2)
+    {
+        List<string> args = ["-o", "x.json"];
+        if (f1 is not null)
+        {
+            args.AddRange([f1, v1!]);
+        }
+
+        if (f2 is not null)
+        {
+            args.AddRange([f2, v2!, "--metadata", "m.dat"]);
+        }
+
+        Assert.True(ArgParser.Parse(args, ArgCommand.Symbols).Ok);
     }
 
     [Fact]
