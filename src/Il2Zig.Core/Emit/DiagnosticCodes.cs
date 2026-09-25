@@ -4,7 +4,7 @@ namespace Il2Zig.Core.Emit;
 /// Stage 5, emit: doc 10 §6's <c>IL2300</c>–<c>IL2399</c>. Every code here appears at exactly one
 /// <c>DiagnosticBag.Add</c> call site and has a test that triggers it.
 /// </summary>
-public static class DiagnosticCodes
+public static partial class DiagnosticCodes
 {
     /// <summary>Error. An output file could not be written (disk full, access denied, the path is a
     /// directory, the target is locked by another process). Raised by <see cref="AtomicFile.Write"/>,
