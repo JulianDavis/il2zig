@@ -48,6 +48,185 @@ public class RealGameTests
     }
 
     /// <summary>
+    /// M3 slice A1(a)'s acceptance check: the four new tables' row counts against the counts
+    /// Il2CppInspectorRedux independently reported for this exact file (coordinator-supplied,
+    /// re-derived here from our own schema-driven reader, not copied from the reader's own output).
+    /// </summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_NewTableCountsMatchRedux()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        Assert.Equal(25_945, file.Properties.Length);
+        Assert.Equal(505, file.Events.Length);
+        Assert.Equal(7_403, file.NestedTypes.Length);
+        Assert.Equal(7_232, file.Interfaces.Length);
+
+        // Cross-sums must hold on the real file too, not just fixtures.
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.PropertyCount), file.Properties.Length);
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.EventCount), file.Events.Length);
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.NestedTypeCount), file.NestedTypes.Length);
+        Assert.Equal(file.TypeDefinitions.Sum(t => (long)t.InterfacesCount), file.Interfaces.Length);
+    }
+
+    /// <summary>M3 slice A1(b)'s acceptance check.</summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_GenericContainerCountMatchesRedux()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        Assert.Equal(4_402, file.GenericContainers.Length);
+        Assert.Equal(file.GenericContainers.Sum(c => (long)c.TypeArgc), file.GenericParameters.Length);
+
+        // Every generic parameter's ownerIndex resolves back to a container whose own
+        // [genericParameterStart, genericParameterStart+type_argc) range actually contains it.
+        for (var ci = 0; ci < file.GenericContainers.Length; ci++)
+        {
+            var c = file.GenericContainers[ci];
+            for (var i = 0; i < c.TypeArgc; i++)
+            {
+                Assert.Equal(ci, file.GenericParameters[c.GenericParameterStart + i].OwnerIndex);
+            }
+        }
+    }
+
+    /// <summary>M3 slice A1(c)'s acceptance check: fieldDefaultValues/parameterDefaultValues bind
+    /// and every row's fieldIndex/parameterIndex/dataIndex is in bounds on the real file (checked
+    /// exhaustively by <see cref="MetadataReader.Read"/> itself — reaching <c>Ok</c> already proves
+    /// it, since IL2028/IL2029/IL2030 are hard errors; this test additionally confirms the tables
+    /// are non-empty and every dataIndex resolves into the real blob).</summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_DefaultValueTablesBindAndResolve()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        Assert.True(file.FieldDefaultValues.Length > 0, "expected at least one field default value on a real game");
+        Assert.True(file.ParameterDefaultValues.Length > 0, "expected at least one parameter default value on a real game");
+        Assert.True(file.DefaultValueData.Length > 0);
+
+        foreach (var v in file.FieldDefaultValues)
+        {
+            Assert.True(v.FieldIndex >= 0 && v.FieldIndex < file.Fields.Length);
+            Assert.True(v.DataIndex == -1 || (v.DataIndex >= 0 && v.DataIndex < file.DefaultValueData.Length));
+        }
+
+        foreach (var v in file.ParameterDefaultValues)
+        {
+            Assert.True(v.ParameterIndex >= 0 && v.ParameterIndex < file.Parameters.Length);
+            Assert.True(v.DataIndex == -1 || (v.DataIndex >= 0 && v.DataIndex < file.DefaultValueData.Length));
+        }
+    }
+
+    /// <summary>
+    /// M3 slice A1(a)'s exhaustive oracle (coordinator review, replacing a single hand-picked spot
+    /// check after 9155213): for EVERY property/event on EVERY type in the real file, its
+    /// get/set/add/remove/raise — resolved relative to the declaring type's own <c>methodStart</c>,
+    /// per <c>GlobalMetadata.cpp</c>'s <c>GetPropertyInfo</c>/<c>GetEventInfo</c> — must name a
+    /// method whose own name is exactly the accessor prefix + the property/event's simple name.
+    /// This is the strongest cheap evidence available that both the struct layout AND the
+    /// relative-index semantics are right at once: a wrong layout would misalign get/set/nameIndex
+    /// against garbage bytes and this would fail near-universally, not for a handful of edge cases.
+    /// </summary>
+    [SkippableFact]
+    public void Read_RealEthyrialMetadata_EveryPropertyAndEventAccessorNamesMatchItsOwnMethod()
+    {
+        Skip.IfNot(File.Exists(TestPaths.RealEthyrialMetadataPath),
+            $"'{TestPaths.RealEthyrialMetadataPath}' not found — Ethyrial: Echoes of Yore is not installed on this machine.");
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var file = MetadataReader.Read(File.ReadAllBytes(TestPaths.RealEthyrialMetadataPath), schemas).Unwrap();
+
+        // Explicit interface implementations name both the property/event and its accessors with a
+        // "Namespace.IFoo." prefix (e.g. property "Game.IDamageable.Health", getter
+        // "Game.IDamageable.get_Health") — compare only the segment after the last '.' on both
+        // sides, which is stable whether or not a prefix is present.
+        static string Suffix(string s)
+        {
+            var dot = s.LastIndexOf('.');
+            return dot < 0 ? s : s[(dot + 1)..];
+        }
+
+        var propertyMismatches = new List<string>();
+        var eventMismatches = new List<string>();
+        var propertiesChecked = 0;
+        var eventsChecked = 0;
+
+        foreach (var t in file.TypeDefinitions)
+        {
+            for (var i = 0; i < t.PropertyCount; i++)
+            {
+                var p = file.Properties[t.PropertyStart + i];
+                var propName = Suffix(file.GetString(p.NameIndex));
+
+                if (p.Get != -1)
+                {
+                    propertiesChecked++;
+                    var getterName = file.GetString(file.Methods[t.MethodStart + p.Get].NameIndex);
+                    if (Suffix(getterName) != "get_" + propName)
+                    {
+                        propertyMismatches.Add($"{file.GetString(t.NameIndex)}.{propName}.get -> '{getterName}'");
+                    }
+                }
+
+                if (p.Set != -1)
+                {
+                    propertiesChecked++;
+                    var setterName = file.GetString(file.Methods[t.MethodStart + p.Set].NameIndex);
+                    if (Suffix(setterName) != "set_" + propName)
+                    {
+                        propertyMismatches.Add($"{file.GetString(t.NameIndex)}.{propName}.set -> '{setterName}'");
+                    }
+                }
+            }
+
+            for (var i = 0; i < t.EventCount; i++)
+            {
+                var e = file.Events[t.EventStart + i];
+                var eventName = Suffix(file.GetString(e.NameIndex));
+
+                void CheckAccessor(int relativeMethodIndex, string prefix)
+                {
+                    if (relativeMethodIndex == -1)
+                    {
+                        return;
+                    }
+
+                    eventsChecked++;
+                    var accessorName = file.GetString(file.Methods[t.MethodStart + relativeMethodIndex].NameIndex);
+                    if (Suffix(accessorName) != prefix + eventName)
+                    {
+                        eventMismatches.Add($"{file.GetString(t.NameIndex)}.{eventName}.{prefix.TrimEnd('_')} -> '{accessorName}'");
+                    }
+                }
+
+                CheckAccessor(e.Add, "add_");
+                CheckAccessor(e.Remove, "remove_");
+                CheckAccessor(e.Raise, "raise_");
+            }
+        }
+
+        Assert.True(propertiesChecked > 25_000, $"expected to check > 25,000 property accessors, checked {propertiesChecked}");
+        Assert.True(eventsChecked > 500, $"expected to check > 500 event accessors, checked {eventsChecked}");
+        Assert.True(propertyMismatches.Count == 0,
+            $"{propertyMismatches.Count}/{propertiesChecked} property accessor name mismatches (relative-index resolution is wrong):\n"
+                + string.Join('\n', propertyMismatches.Take(20)));
+        Assert.True(eventMismatches.Count == 0,
+            $"{eventMismatches.Count}/{eventsChecked} event accessor name mismatches:\n" + string.Join('\n', eventMismatches.Take(20)));
+    }
+
+    /// <summary>
     /// Doc 12's M1 gate: a second tool agrees with the reader on the metadata itself, not just
     /// its counts. The full-table comparison (every row of all six tables, 0 differences) is
     /// recorded in docs/verified-games.md; this keeps a sampled 140 rows of it as a regression

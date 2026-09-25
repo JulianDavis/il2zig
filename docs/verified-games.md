@@ -39,9 +39,23 @@ for how the header was decoded):
 | fields | 90,220 |
 | parameters | 142,611 |
 | properties | 25,945 |
+| events | 505 |
+| nestedTypes | 7,403 |
+| interfaces | 7,232 |
+| genericContainers | 4,402 |
 | strings | 145,389 ¹ |
 | images / assemblies | 162 / 162 |
 | vtableMethods | 227,334 |
+| metadataRegistration.types[] (binary-side, M-7) | 72,983 |
+
+M3 slice A1 (2026-09-24) bound properties/events/nestedTypes/interfaces/genericContainers/
+genericParameters/fieldDefaultValues/parameterDefaultValues and confirmed every count above against
+Il2CppInspectorRedux's independent report for this exact file — exact match on every one, and every
+new table's Σ cross-sum against `typeDefinitions`/`genericContainers` holds. M-7's `Il2CppType`
+decoder decoded all 72,983 `types[]` entries with zero failures; every `typeDefinitions[*].byvalTypeIndex`
+round-trips to its own index, and every `nestedTypes` entry's `declaringTypeIndex` resolves back to
+its real parent (checked exhaustively, not sampled) — see `tests/Il2Zig.Tests.Unit/RealGameTypeDecoderTests.cs`
+and `RealGameTests.cs`.
 
 ¹ The `count` the header declares for the `strings` section. Walking the blob yields 146,015
 NUL-terminated entries (613 of them empty); Il2CppInspectorRedux counts the latter. Strings are
@@ -252,9 +266,105 @@ This meets doc 12's M1 gate. It also settles the old "placed by position only" c
 `Il2CppAssemblyNameDefinition`'s version and hash fields: Redux derives them from Unity's source,
 and the two agree on every assembly.
 
+### M3: the symbol model (slice A2)
+
+**2026-09-24.** `SymbolModelBuilder.Build` over this file's `ResolvedImage`, then track B's
+`NamingPass`, `FilterPass` and `symbols.json` over the result — see
+`Il2Zig.Tests.Unit.Model.Build.RealGameSymbolModelBuilderTests`. Times are a Debug build on the
+development machine.
+
+| Item | Value |
+|---|---|
+| Build time | ~2.4 s at A2 (`SymbolModelBuilder.Build` alone; metadata read and discovery excluded); ~2.9 s since A3 added constants (~40 ms) and field layout (~0.25 s) |
+| Images / types / methods / fields / parameters | 162 / 20,999 / 135,617 / 90,220 / 142,611 — every metadata row, per type, checked by token and name |
+| Distinct ids | images 162, types 20,999, methods 135,617, fields 90,220 — all distinct; 0 stable-id collisions (IL2201), 0 declaration-order disambiguations (IL2203) |
+| Opaque `TypeRef`s | 0 |
+| Type kinds | Class 12,957 · Struct 3,965 · Enum 2,304 · Interface 941 · Delegate 832 |
+| Method kinds | Ordinary 81,477 · Getter 25,177 · Constructor 15,086 · Setter 9,297 · StaticConstructor 2,384 · Operator 1,186 · EventAccessor 1,010 |
+| Methods with an `Rva` | 119,263 (the same set M2 resolved); `MethodSymbol.Rva` matches Il2CppInspectorRedux on all 100 rows of `ethyrial-method-rvas.tsv` |
+| `RequiresRealMethodInfo` | 46,180 / 135,617 (generic method, generic declaring type, or an RVA shared with another method; the `unresolvedVirtualCallPointers` criterion is not implemented yet) |
+| `NamingPass` | ~0.9 s; 826 renames: 692 image-prefix, 134 `_`/`_N` suffix (0.054% of 246,836 symbols, under IL2241's 0.1%) |
+| `FilterPass` Full / LayoutOnly | `game` 7,343 / 768 · `minimal` 6,306 / 190 · `all` 20,999 / 0 |
+| `symbols.json` | ~196 MiB; write + read ~6 s; lossless round trip (deep-equal) |
+
+Three things this pass found in the builder, all fixed before these numbers were taken:
+
+- **Six methods were missing.** They were not dropped by the metadata walk; each was replaced by
+  a duplicate of a same-named generic overload. `void Foo()` and `void Foo<T>()` had the same
+  stable-id input, and the builder keyed symbols by that input. Example:
+  `BaseVerticalCollectionView.CreateVirtualizationController()` / `<T>()`. The id input now includes
+  generic arity, and the builder no longer keys anything by input (doc 06 §7).
+- **Every enum was a class.** An enum's `typeDefinition.parentIndex` names its underlying type,
+  not `System.Enum` (libil2cpp's `GlobalMetadata.cpp`). Kind now comes from the bitfield's
+  value-type/enum bits (doc 06 §2).
+- **`Rva` was a truncated VA.** It is now `VA - 0x180000000`.
+
+The 134 suffix renames are all member scope. 105 are methods. 69 of those are
+`op_Explicit`/`op_Implicit` overloads that differ only by return type, which doc 06 §3.3's
+parameter-only suffix cannot separate, so they fall through to `_2`, `_3`. 29 are fields, mostly
+named after a reserved member (`token`, `klass`, `M`, `Fields`, `fields`, `Self`).
+
+> **Superseded (M3, same day):** `op_Implicit`/`op_Explicit` suffixes now also encode the return
+> type (`op_Implicit__Single_to_Int32`, doc 06 §3.3). Suffix renames fell from 134 to 65 and no
+> method gets a `_N` suffix any more.
+
+### M3: field layout and constant values (I-3, default-value decoder)
+
+**2026-09-24, A3.** Computed inside `SymbolModelBuilder.Build`, so every number below is read off the
+built model (`FieldSymbol.Offset`/`Storage`/`ConstantValue`, `ParamSymbol.DefaultValue`,
+`TypeSymbol.Layout`/`InstanceSize`): `Il2Zig.Tests.Unit.Model.Layout.RealGameLayoutTests` and
+`Il2Zig.Tests.Unit.RealGameDefaultValueTests`. The build reports no `Degraded` diagnostic on this game.
+
+| Item | Value |
+|---|---|
+| Layout time | ~0.25 s for all 20,999 types (Debug), inside the ~2.9 s build |
+| `LayoutStatus` | Exact 18,819 · Approximate 2,148 · Unknown 32 (own-fields verdict, M3 coordinator decision) |
+| Guards that fire | only the overlap guard (IL2222, a Warning): 32 explicit-layout unions (`UnityEngine.Color32`, `System.Variant`, `Decimal+DecCalc+Buf12`, …); no offset below the header, past `instance_size`, inside a base type, or missing |
+| Storage | 34 thread-static fields (raw `0x80000000`–`0x80000018`, four `0xFFFFFFFF` on generic definitions), 19,637 literals |
+| Redux cross-check | all 90,220 field offsets agree (one-off full run); 508 fields of 88 types committed as `ethyrial-field-layout.tsv`, and all 20,999 instance sizes as `ethyrial-instance-sizes.tsv`, both asserted against the model |
+| `fieldDefaultValues` | 20,071 rows: 19,637 literal constants + 434 field-RVA initialiser rows; 0 failures. Every literal has exactly one row; `HasDefault` is set on exactly the literals |
+| `parameterDefaultValues` | 3,921 rows, 0 failures (926 are `dataIndex` -1: `null`, or `= default` for a value type) |
+| Redux cross-check | 23,558 decoded values agree except 7 `I4` values encoded `0xFF` (`INT32_MIN`, e.g. `RegistryHive.ClassesRoot`), where Redux's `ReadCompressedInt32` returns `int.MaxValue` and libil2cpp returns `INT32_MIN`; 275 rows committed as `ethyrial-default-values.tsv` |
+| `symbols.json` | the fully populated model round-trips deep-equal, floats bit for bit; it includes NaN, ±∞, `ulong.MaxValue`, `int.MinValue`, non-ASCII strings and the 34 thread statics. NaN/±∞ are written as the named literals `"NaN"`/`"Infinity"`/`"-Infinity"` (plain JSON numbers cannot hold them) |
+
+### M3 gate: 21-type spot check
+
+**Met 2026-09-25.** Doc 12's gate names dnSpy, but dnSpy cannot open an IL2CPP game directly: it
+would read Il2CppDumper's dummy DLLs, i.e. a third tool's opinion. The reference used instead is
+the same independent tool as M1/M2: **Il2CppInspectorRedux 2026.2**'s C# dump (`-c types.cs -e
+none`) of this game, which prints every type with its `TypeDefIndex`, field offsets, constants
+and method code ranges.
+
+`il2zig symbols --game <Ethyrial> --preset all -o ethyrial-all.json` (Release): exit 0, 7.1 s,
+198.9 MB, 0 Degraded. Then `spikes/m3-gate/spotcheck.py ethyrial-all.json types.cs <indices>`
+compared 21 hand-picked types. It checks each type's kind and name; for every field, its name,
+storage (instance/static/thread-static/literal), offset under Redux's reference point (class
+instance +16, struct instance +0, static raw, thread-static mask bit) and constant value; the
+whole set of method code addresses, including property and event accessors; and every ordinary
+method name.
+
+| Covers | Types (`TypeDefIndex`) |
+|---|---|
+| Game classes | `Item_Data` (6), `Item_Category_Data` (10), `EffectSettings` (80, events), `BeautifyEffect.Beautify` (2636, 256 fields / 445 methods) |
+| Nested / compiler-generated | `Item_Category_Data+<GetItemByLookUp>d__6` (7, struct), `MECExtensionMethods2+<CancelWith>d__6`1` (244, generic) |
+| Enum | `RPGLibrary.Rarities` (11503) |
+| Structs | `UnityEngine.Vector3` (8780, float consts + statics), `System.Guid` (3030) |
+| Explicit layout (Unknown) | `UnityEngine.Color32` (8771), `System.Decimal` (3287) |
+| Open generics | `List`1` (4411), `Dictionary`2+Entry` (4386), `Nullable`1` (3074) |
+| Engine / BCL classes | `UnityEngine.Transform` (8957), `UnityEngine.GameObject` (8881), `System.String` (2935), `System.Math` (3061) |
+| Thread static | `System.Random` (3087, `t_threadRandom`) |
+| Delegate, interface | `System.Action` (2946), `System.IDisposable` (3038) |
+
+**Result: 21 types, 382 fields, 1,097 method code addresses, 0 mismatches.** A negative control
+(one field offset in `Item_Data` changed by 4 in a copy of the JSON) was reported as a mismatch,
+so the checks are live. Redux prints no offsets for open generic types, no members for delegates,
+and no `value__` for enums; those are the only things not compared.
+
 ### Not yet established
 
-- `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded. The raw value is confirmed.
+- `Il2CppTypeDefinition.bitfield`: bits 0 (value type) and 1 (enum) are decoded (M3, see above,
+  per libil2cpp's `kBitIsValueType`/`kBitIsEnum`). The rest are not. The raw value is confirmed.
+  The 2,304 enum / 3,965 struct split has not been cross-checked against a second tool.
 
 > M1 already found one derivation that was self-consistent and wrong: the fixture forge and its
 > verifier agreed with each other about where `typeStart` lived, for as long as the only thing

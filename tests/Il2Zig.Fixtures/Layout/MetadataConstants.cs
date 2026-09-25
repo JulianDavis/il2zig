@@ -81,6 +81,8 @@ internal static class MetadataConstants
     public const uint MethodDefTableId = 0x06;
     public const uint ParamTableId = 0x08;
     public const uint AssemblyTableId = 0x20;
+    public const uint EventTableId = 0x14;
+    public const uint PropertyTableId = 0x17;
 
     /// <summary>
     /// ECMA-335 §II.22.30 (Module table, id 0x00). Confirmed empirically: every sampled image's

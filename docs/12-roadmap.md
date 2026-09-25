@@ -104,7 +104,7 @@ same file.
 **Goal:** a complete, correct `symbols.json`.
 
 - **I-1, I-2** — IR types, JSON round-trip, type-reference resolution.
-- **I-3** — field offset adjustment (needs [S-2](06-symbol-model.md#4-field-offset-adjustment)).
+- **I-3** — field offset adjustment ([S-2](spikes/S-2-valuetype-offsets.md) resolved: value-type offsets include the header).
 - **I-4, I-5** — method classification, `RequiresRealMethodInfo`.
 - **I-6, I-7** — naming, with **T-6** hostile-name corpus.
 - **I-8** — filtering and presets.
@@ -113,6 +113,11 @@ same file.
 
 **Done when:** `il2zig symbols` on a real game produces a JSON whose type/field/method names and
 offsets you can spot-check against dnSpy for 20 hand-picked types, with zero mismatches.
+
+> **Met 2026-09-25**, against Il2CppInspectorRedux rather than dnSpy (dnSpy can't read an IL2CPP
+> game without a third tool's dummy DLLs): 21 types, 382 fields, 1,097 method addresses, 0
+> mismatches, with a negative control
+> ([verified-games.md](verified-games.md#m3-gate-21-type-spot-check)).
 
 ---
 

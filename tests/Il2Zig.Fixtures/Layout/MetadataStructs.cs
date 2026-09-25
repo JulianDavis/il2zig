@@ -424,3 +424,75 @@ internal readonly record struct Il2CppGenericContainerRecord(int OwnerIndex, int
     /// <summary>4×i32 = 16 bytes, fixed — see the remarks above for why this one never varies.</summary>
     public const int Size = 16;
 }
+
+/// <summary>
+/// M3 slice A1(a): one <c>properties</c> row. Unlike every ADR-0008-compact struct above, this one
+/// is not in <c>MetadataDeserialization.cpp</c> at all — <c>GlobalMetadata.cpp</c>'s
+/// <c>GetPropertyDefinitionFromIndex</c> casts <c>properties.offset</c> directly to <c>const
+/// Il2CppPropertyDefinition*</c> and indexes by <c>sizeof(Il2CppPropertyDefinition)</c>, so it is
+/// fixed-width regardless of the file's own counts (nameIndex/get/set/attrs/token are all plain
+/// 4-byte fields; none is one of ADR-0008's four compact kinds anyway).
+/// </summary>
+internal readonly record struct Il2CppPropertyDefinitionRecord(int NameIndex, int Get, int Set, uint Attrs, uint Token)
+{
+    /// <summary>5×4 = 20 bytes, fixed.</summary>
+    public const int Size = 20;
+}
+
+/// <summary>
+/// M3 slice A1(a): one <c>events</c> row. <c>MetadataDeserialization.cpp</c>'s
+/// <c>DeserializeEventDefinition</c> reads every field with the fixed <c>Read&lt;T&gt;</c> EXCEPT
+/// <c>typeIndex</c>, which goes through <c>ReadIndex&lt;TypeIndex&gt;(sizes.typeIndex)</c> — so,
+/// unlike <see cref="Il2CppPropertyDefinitionRecord"/>, this struct's stride varies with the file's
+/// resolved compact <c>TypeIndex</c> width. Confirmed by <c>GlobalMetadata.cpp</c>'s
+/// <c>GetEventDefinitionFromIndex</c> computing <c>serializedSize = events.size / events.count</c>
+/// at runtime (a variable stride), rather than a fixed <c>sizeof()</c> cast.
+/// </summary>
+internal readonly record struct Il2CppEventDefinitionRecord(int NameIndex, int TypeIndex, int Add, int Remove, int Raise, uint Token)
+{
+    /// <summary>nameIndex(4) + TypeIndex(<paramref name="typeIndexWidth"/>) + add(4) + remove(4) +
+    /// raise(4) + token(4) = 20 + <paramref name="typeIndexWidth"/>.</summary>
+    public static int SizeFor(int typeIndexWidth) => 20 + typeIndexWidth;
+}
+
+/// <summary>
+/// M3 slice A1(a): one <c>nestedTypes</c> entry — a raw <c>TypeDefinitionIndex</c> (plain
+/// <c>int32_t</c> typedef), always fixed-width. <c>GlobalMetadata.cpp</c>'s
+/// <c>GetNestedTypeFromOffset</c>/<c>GetNestedTypes</c> cast <c>nestedTypes.offset</c> directly to
+/// <c>const TypeDefinitionIndex*</c> and index by <c>sizeof(TypeDefinitionIndex)</c> (4) — this
+/// array bypasses <c>ReadIndex</c> entirely, so it is NEVER ADR-0008-compact even though
+/// <c>TypeDefinitionIndex</c> is compact everywhere it's read through <c>Il2CppImageDefinition</c>'s
+/// <c>typeStart</c>/<c>exportedTypeStart</c>. Every entry is a real, valid index (no -1 sentinel).
+/// </summary>
+internal readonly record struct Il2CppNestedTypeIndexRecord(int Value)
+{
+    /// <summary>1×i32 = 4 bytes, fixed.</summary>
+    public const int Size = 4;
+}
+
+/// <summary>
+/// M3 slice A1(a): one <c>interfaces</c> entry — a compact <c>TypeIndex</c>, the mirror image of
+/// <see cref="Il2CppNestedTypeIndexRecord"/>. <c>GlobalMetadata.cpp</c>'s
+/// <c>GetInterfaceFromOffset</c> reads it with <c>DeserializeIndex&lt;TypeIndex&gt;(interfaceIndices
+/// + index * typeIndexSize, typeIndexSize)</c> — genuinely ADR-0008-compact, unlike nestedTypes.
+/// </summary>
+internal readonly record struct Il2CppInterfaceIndexRecord(int Value)
+{
+    /// <summary>TypeIndex(<paramref name="typeIndexWidth"/>).</summary>
+    public static int SizeFor(int typeIndexWidth) => typeIndexWidth;
+}
+
+/// <summary>
+/// M3 slice A1(b): one <c>genericParameters</c> row. <c>DeserializeGenericParameter</c> reads
+/// <c>ownerIndex</c> with <c>ReadIndex&lt;GenericContainerIndex&gt;</c> (compact) and every other
+/// field with the fixed <c>Read&lt;T&gt;</c>, including <c>constraintsStart</c> — a
+/// <c>GenericParameterConstraintIndex</c>, which <c>il2cpp-metadata.h</c> typedefs as
+/// <c>int16_t</c>, NOT the 4 bytes every other <c>*Index</c> alias in this schema defaults to.
+/// </summary>
+internal readonly record struct Il2CppGenericParameterRecord(
+    int OwnerIndex, int NameIndex, short ConstraintsStart, short ConstraintsCount, ushort Num, ushort Flags)
+{
+    /// <summary>GenericContainerIndex(<paramref name="genericContainerIndexWidth"/>) + nameIndex(4)
+    /// + constraintsStart(2) + constraintsCount(2) + num(2) + flags(2).</summary>
+    public static int SizeFor(int genericContainerIndexWidth) => genericContainerIndexWidth + 4 + 2 + 2 + 2 + 2;
+}

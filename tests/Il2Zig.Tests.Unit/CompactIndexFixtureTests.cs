@@ -12,7 +12,12 @@ namespace Il2Zig.Tests.Unit;
 /// <c>CompactIndexFixtureTests</c>' CPU-heavy boundary fixtures together so they run sequentially
 /// relative to each other, not concurrently — see the remarks on either class.
 /// </summary>
-[CollectionDefinition(Name)]
+/// <remarks>
+/// <c>DisableParallelization</c> also runs this collection after every other test, alone. M3's
+/// real-game tests (each builds Ethyrial's whole model) made the benchmark flaky again from outside
+/// this collection: 57 ms against its 50 ms budget, and a pass on re-run.
+/// </remarks>
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class CompactIndexPerfGroup
 {
     public const string Name = "compact-index-perf";

@@ -42,8 +42,25 @@ internal static class MetadataWriter
         IReadOnlyList<WriterParam> parameters,
         int typeRefCount,
         int genericContainerCount = 0,
-        int? typeIndexWidthOverride = null)
+        int? typeIndexWidthOverride = null,
+        IReadOnlyList<WriterProperty>? properties = null,
+        IReadOnlyList<WriterEvent>? events = null,
+        IReadOnlyList<int>? nestedTypeIndices = null,
+        IReadOnlyList<int>? interfaceIndices = null,
+        IReadOnlyList<string>? genericParameterNames = null,
+        IReadOnlyList<WriterFieldDefaultValue>? fieldDefaultValues = null,
+        IReadOnlyList<WriterParameterDefaultValue>? parameterDefaultValues = null,
+        byte[]? defaultValueDataBlob = null)
     {
+        properties ??= [];
+        events ??= [];
+        nestedTypeIndices ??= [];
+        interfaceIndices ??= [];
+        genericParameterNames ??= [];
+        fieldDefaultValues ??= [];
+        parameterDefaultValues ??= [];
+        defaultValueDataBlob ??= [];
+
         // ADR-0008: resolve every compact index kind's width from the same counts a real reader
         // will see, using this forge's own independently-retyped GetIndexSize (never the reader's).
         var typeDefinitionIndexWidth = CompactIndexSizing.GetIndexSize(types.Count);
@@ -87,31 +104,46 @@ internal static class MetadataWriter
             strings.Intern(param.Name);
         }
 
+        foreach (var prop in properties)
+        {
+            strings.Intern(prop.Name);
+        }
+
+        foreach (var evt in events)
+        {
+            strings.Intern(evt.Name);
+        }
+
+        foreach (var name in genericParameterNames)
+        {
+            strings.Intern(name);
+        }
+
         var sections = new Dictionary<string, (byte[] Bytes, int Count)>
         {
             ["stringLiterals"] = ([], 0),
             ["stringLiteralData"] = ([], 0),
             ["strings"] = (strings.Bytes, strings.Count),
-            ["events"] = ([], 0),
-            ["properties"] = ([], 0),
+            ["events"] = (WriteEvents(events, strings, typeIndexWidth), events.Count),
+            ["properties"] = (WriteProperties(properties, strings), properties.Count),
             ["methods"] = (WriteMethods(methods, strings, typeDefinitionIndexWidth, typeIndexWidth, parameterIndexWidth, genericContainerIndexWidth), methods.Count),
-            ["parameterDefaultValues"] = ([], 0),
-            ["fieldDefaultValues"] = ([], 0),
-            ["fieldAndParameterDefaultValueData"] = ([], 0),
+            ["parameterDefaultValues"] = (WriteParameterDefaultValues(parameterDefaultValues, parameterIndexWidth, typeIndexWidth), parameterDefaultValues.Count),
+            ["fieldDefaultValues"] = (WriteFieldDefaultValues(fieldDefaultValues, typeIndexWidth), fieldDefaultValues.Count),
+            ["fieldAndParameterDefaultValueData"] = (defaultValueDataBlob, defaultValueDataBlob.Length),
             ["fieldMarshaledSizes"] = ([], 0),
             ["parameters"] = (WriteParameters(parameters, strings, typeIndexWidth), parameters.Count),
             ["fields"] = (WriteFields(fields, strings, typeIndexWidth), fields.Count),
-            ["genericParameters"] = ([], 0),
+            ["genericParameters"] = (WriteGenericParameters(genericParameterNames, strings, genericContainerIndexWidth, genericContainerCount), genericParameterNames.Count),
             ["genericParameterConstraints"] = ([], 0),
 
             // ADR-0008: real, self-consistent Il2CppGenericContainer records — this DSL has no
             // fluent surface for declaring real generic type/method parameters, so every record is
             // the same trivial (zero-type-argument, unowned) shape, but the table's size/count/
             // stride genuinely agree with each other (doc 11 §2: a fixture is ground truth).
-            ["genericContainers"] = (WriteGenericContainers(genericContainerCount), genericContainerCount),
+            ["genericContainers"] = (WriteGenericContainers(genericContainerCount, genericParameterNames.Count), genericContainerCount),
 
-            ["nestedTypes"] = ([], 0),
-            ["interfaces"] = ([], 0),
+            ["nestedTypes"] = (WriteNestedTypeIndices(nestedTypeIndices), nestedTypeIndices.Count),
+            ["interfaces"] = (WriteInterfaceIndices(interfaceIndices, typeIndexWidth), interfaceIndices.Count),
             ["vtableMethods"] = ([], 0),
 
             // ADR-0008: always non-empty (exactly one dummy record) so [compact_indices].TypeIndex's
@@ -212,27 +244,27 @@ internal static class MetadataWriter
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], strings.IndexOf(t.Name)); pos += 4;
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], strings.IndexOf(t.Namespace)); pos += 4;
             WriteCompactIndex(rec[pos..], typeIndexWidth, t.ByvalTypeIndex); pos += typeIndexWidth;
-            WriteCompactIndex(rec[pos..], typeIndexWidth, MetadataConstants.InvalidIndex); pos += typeIndexWidth; // declaringTypeIndex: no nested types
+            WriteCompactIndex(rec[pos..], typeIndexWidth, t.DeclaringTypeIndex); pos += typeIndexWidth;
             WriteCompactIndex(rec[pos..], typeIndexWidth, t.ParentTypeIndex); pos += typeIndexWidth;
             WriteCompactIndex(rec[pos..], genericContainerIndexWidth, MetadataConstants.InvalidIndex); pos += genericContainerIndexWidth; // genericContainerIndex: no generics
             BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], 0x00100001); pos += 4; // flags: BeforeFieldInit|Public
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.FieldCount > 0 ? t.FieldStart : MetadataConstants.InvalidIndex); pos += 4;
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.MethodCount > 0 ? t.MethodStart : MetadataConstants.InvalidIndex); pos += 4;
-            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], MetadataConstants.InvalidIndex); pos += 4; // eventStart
-            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], MetadataConstants.InvalidIndex); pos += 4; // propertyStart
-            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], MetadataConstants.InvalidIndex); pos += 4; // nestedTypesStart
-            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], MetadataConstants.InvalidIndex); pos += 4; // interfacesStart
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.EventCount > 0 ? t.EventStart : MetadataConstants.InvalidIndex); pos += 4; // eventStart
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.PropertyCount > 0 ? t.PropertyStart : MetadataConstants.InvalidIndex); pos += 4; // propertyStart
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.NestedTypeCount > 0 ? t.NestedTypesStart : MetadataConstants.InvalidIndex); pos += 4; // nestedTypesStart
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.InterfacesCount > 0 ? t.InterfacesStart : MetadataConstants.InvalidIndex); pos += 4; // interfacesStart
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], MetadataConstants.InvalidIndex); pos += 4; // vtableStart
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], MetadataConstants.InvalidIndex); pos += 4; // interfaceOffsetsStart
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.MethodCount); pos += 2;
-            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // property_count
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.PropertyCount); pos += 2;
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.FieldCount); pos += 2;
-            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // event_count
-            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // nested_type_count
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.EventCount); pos += 2;
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.NestedTypeCount); pos += 2;
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // vtable_count
-            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // interfaces_count
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.InterfacesCount); pos += 2;
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // interface_offsets_count
-            BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], 0x00000C00); pos += 4; // bitfield
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], t.Bitfield); pos += 4; // bitfield (0x00000C00 unless AsEnum/AsStruct)
             BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], t.Token); pos += 4;
         }
 
@@ -388,22 +420,153 @@ internal static class MetadataWriter
     /// <summary>
     /// ADR-0008: <paramref name="count"/> real <c>Il2CppGenericContainer</c> records (fixed 16
     /// bytes each — see <see cref="Il2CppGenericContainerRecord"/>'s remarks for why this one struct
-    /// is never compact). Every record is the same self-consistent, trivial shape: no owner
-    /// (<c>ownerIndex = -1</c>), zero type arguments, not a method container, and no generic
-    /// parameters (<c>genericParameterStart = -1</c>) — <c>type_argc == 0</c> and an unset
-    /// <c>genericParameterStart</c> agree with each other and with this forge's own empty
-    /// <c>genericParameters</c> table, so nothing here claims parameters that don't exist.
+    /// is never compact). Every record is the same self-consistent, trivial shape (no owner, zero
+    /// type arguments, not a method container, no generic parameters) EXCEPT the last one when
+    /// <paramref name="lastContainerParamCount"/> &gt; 0 (M3 slice A1(b)'s <c>WithGenericParameters</c>
+    /// test lever) — that one gets <c>type_argc = lastContainerParamCount</c> and
+    /// <c>genericParameterStart = 0</c>, so <c>genericParameters</c>' own cross-sum has something
+    /// real to check against.
     /// </summary>
-    private static byte[] WriteGenericContainers(int count)
+    private static byte[] WriteGenericContainers(int count, int lastContainerParamCount)
     {
         var buffer = new byte[count * Il2CppGenericContainerRecord.Size];
         for (var i = 0; i < count; i++)
         {
             var rec = buffer.AsSpan(i * Il2CppGenericContainerRecord.Size, Il2CppGenericContainerRecord.Size);
+            var isLastNonTrivial = lastContainerParamCount > 0 && i == count - 1;
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x00..], MetadataConstants.InvalidIndex); // ownerIndex: unowned
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], 0); // type_argc: none
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], isLastNonTrivial ? lastContainerParamCount : 0); // type_argc
             BinaryPrimitives.WriteInt32LittleEndian(rec[0x08..], 0); // is_method: a type container
-            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], MetadataConstants.InvalidIndex); // genericParameterStart: none
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x0C..], isLastNonTrivial ? 0 : MetadataConstants.InvalidIndex); // genericParameterStart
+        }
+
+        return buffer;
+    }
+
+    /// <summary>M3 slice A1(b): one row per <paramref name="names"/> entry, all owned by the last
+    /// (index <paramref name="genericContainerCount"/> - 1) container — see
+    /// <see cref="WriteGenericContainers"/>. <c>constraintsStart</c>/<c>constraintsCount</c> are
+    /// always empty (no constraint-decoding in this slice); <c>num</c> is the parameter's own
+    /// position (0, 1, 2, ...), matching real IL2CPP's convention for <c>List&lt;T&gt;</c>'s single
+    /// parameter always being <c>num = 0</c>.</summary>
+    private static byte[] WriteGenericParameters(
+        IReadOnlyList<string> names, StringTable strings, int genericContainerIndexWidth, int genericContainerCount)
+    {
+        var recordSize = Il2CppGenericParameterRecord.SizeFor(genericContainerIndexWidth);
+        var buffer = new byte[names.Count * recordSize];
+        var ownerIndex = genericContainerCount - 1;
+        for (var i = 0; i < names.Count; i++)
+        {
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            WriteCompactIndex(rec[pos..], genericContainerIndexWidth, ownerIndex); pos += genericContainerIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], strings.IndexOf(names[i])); pos += 4;
+            BinaryPrimitives.WriteInt16LittleEndian(rec[pos..], -1); pos += 2; // constraintsStart: none
+            BinaryPrimitives.WriteInt16LittleEndian(rec[pos..], 0); pos += 2; // constraintsCount
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)i); pos += 2; // num
+            BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // flags
+        }
+
+        return buffer;
+    }
+
+    // Il2CppPropertyDefinitionRecord — always fixed 20 bytes, no compact fields (see Layout file).
+    private static byte[] WriteProperties(IReadOnlyList<WriterProperty> properties, StringTable strings)
+    {
+        var buffer = new byte[properties.Count * Il2CppPropertyDefinitionRecord.Size];
+        for (var i = 0; i < properties.Count; i++)
+        {
+            var p = properties[i];
+            var rec = buffer.AsSpan(i * Il2CppPropertyDefinitionRecord.Size, Il2CppPropertyDefinitionRecord.Size);
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x00..], strings.IndexOf(p.Name));
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x04..], p.GetMethodIndex);
+            BinaryPrimitives.WriteInt32LittleEndian(rec[0x08..], p.SetMethodIndex);
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[0x0C..], 0); // attrs
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[0x10..], p.Token);
+        }
+
+        return buffer;
+    }
+
+    // Il2CppEventDefinitionRecord — fixed except typeIndex, which is compact TypeIndex-width.
+    private static byte[] WriteEvents(IReadOnlyList<WriterEvent> events, StringTable strings, int typeIndexWidth)
+    {
+        var recordSize = Il2CppEventDefinitionRecord.SizeFor(typeIndexWidth);
+        var buffer = new byte[events.Count * recordSize];
+        for (var i = 0; i < events.Count; i++)
+        {
+            var e = events[i];
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], strings.IndexOf(e.Name)); pos += 4;
+            WriteCompactIndex(rec[pos..], typeIndexWidth, e.TypeIndex); pos += typeIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], e.AddMethodIndex); pos += 4;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], e.RemoveMethodIndex); pos += 4;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], e.RaiseMethodIndex); pos += 4;
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], e.Token); pos += 4;
+        }
+
+        return buffer;
+    }
+
+    /// <summary>The raw <c>nestedTypes</c> array — always fixed i32 (schema remarks explain why:
+    /// GlobalMetadata.cpp casts this section directly to <c>const TypeDefinitionIndex*</c>, bypassing
+    /// <c>ReadIndex</c> entirely).</summary>
+    private static byte[] WriteNestedTypeIndices(IReadOnlyList<int> nestedTypeIndices)
+    {
+        var buffer = new byte[nestedTypeIndices.Count * Il2CppNestedTypeIndexRecord.Size];
+        for (var i = 0; i < nestedTypeIndices.Count; i++)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(i * Il2CppNestedTypeIndexRecord.Size, 4), nestedTypeIndices[i]);
+        }
+
+        return buffer;
+    }
+
+    /// <summary>The raw <c>interfaces</c> array — ADR-0008 compact <c>TypeIndex</c> width, unlike
+    /// <see cref="WriteNestedTypeIndices"/>.</summary>
+    private static byte[] WriteInterfaceIndices(IReadOnlyList<int> interfaceIndices, int typeIndexWidth)
+    {
+        var buffer = new byte[interfaceIndices.Count * typeIndexWidth];
+        for (var i = 0; i < interfaceIndices.Count; i++)
+        {
+            WriteCompactIndex(buffer.AsSpan(i * typeIndexWidth, typeIndexWidth), typeIndexWidth, interfaceIndices[i]);
+        }
+
+        return buffer;
+    }
+
+    // Il2CppFieldDefaultValueRecord — fieldIndex/dataIndex fixed, typeIndex compact.
+    private static byte[] WriteFieldDefaultValues(IReadOnlyList<WriterFieldDefaultValue> values, int typeIndexWidth)
+    {
+        var recordSize = 4 + typeIndexWidth + 4;
+        var buffer = new byte[values.Count * recordSize];
+        for (var i = 0; i < values.Count; i++)
+        {
+            var v = values[i];
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], v.FieldIndex); pos += 4;
+            WriteCompactIndex(rec[pos..], typeIndexWidth, v.TypeIndex); pos += typeIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], v.DataIndex); pos += 4;
+        }
+
+        return buffer;
+    }
+
+    // Il2CppParameterDefaultValueRecord — parameterIndex AND typeIndex both compact, dataIndex fixed.
+    private static byte[] WriteParameterDefaultValues(IReadOnlyList<WriterParameterDefaultValue> values, int parameterIndexWidth, int typeIndexWidth)
+    {
+        var recordSize = parameterIndexWidth + typeIndexWidth + 4;
+        var buffer = new byte[values.Count * recordSize];
+        for (var i = 0; i < values.Count; i++)
+        {
+            var v = values[i];
+            var rec = buffer.AsSpan(i * recordSize, recordSize);
+            var pos = 0;
+            WriteCompactIndex(rec[pos..], parameterIndexWidth, v.ParameterIndex); pos += parameterIndexWidth;
+            WriteCompactIndex(rec[pos..], typeIndexWidth, v.TypeIndex); pos += typeIndexWidth;
+            BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], v.DataIndex); pos += 4;
         }
 
         return buffer;

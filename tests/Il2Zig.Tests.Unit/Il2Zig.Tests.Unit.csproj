@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Il2Zig.Core\Il2Zig.Core.csproj" />
+    <!-- CLI commands (SymbolsCommand) are tested in-process, with their stdout/stderr captured. -->
+    <ProjectReference Include="..\..\src\Il2Zig.Cli\Il2Zig.Cli.csproj" />
     <ProjectReference Include="..\Il2Zig.Fixtures\Il2Zig.Fixtures.csproj" />
   </ItemGroup>
 
