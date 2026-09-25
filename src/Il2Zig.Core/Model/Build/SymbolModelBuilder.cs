@@ -7,26 +7,28 @@ using Il2Zig.Core.Resolve;
 namespace Il2Zig.Core.Model.Build;
 
 /// <summary>
-/// I-2/I-3(partial)/I-4/I-5/I-9: turns a <see cref="ResolvedImage"/> plus a caller-supplied
+/// I-2/I-3/I-4/I-5/I-9: turns a <see cref="ResolvedImage"/> plus a caller-supplied
 /// <see cref="Provenance"/> into a complete <see cref="SymbolModel"/> (doc 06 §2). Follows the
-/// order doc 06 §2 fixes: index everything, resolve type references, (offsets — deferred, see the
-/// remarks below), classify methods, compute <see cref="MethodSymbol.RequiresRealMethodInfo"/>,
-/// assign stable ids. Naming and filtering are a separate track (<c>Model/Naming/**</c>,
+/// order doc 06 §2 fixes: index everything, resolve type references, decode constants and default
+/// values, classify methods, compute <see cref="MethodSymbol.RequiresRealMethodInfo"/>, assign stable
+/// ids, then lay out fields. Naming and filtering are a separate track (<c>Model/Naming/**</c>,
 /// <c>Model/Select/**</c>) and are not run here — every <c>FlatName</c>/<c>EmitName</c> is
 /// <see langword="null"/> and every <see cref="TypeSymbol.Emit"/> is <see cref="Emission.Full"/>,
 /// exactly as <see cref="SymbolModel"/>'s own remarks describe the pre-naming/pre-filtering state.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Staged honestly (coordinator direction, M3 slice A2):</b> field layout (offsets,
-/// <see cref="TypeSymbol.Layout"/>) and constant-value decoding
-/// (<see cref="FieldSymbol.ConstantValue"/>, <see cref="ParamSymbol.DefaultValue"/>) are NOT
-/// computed here. Every <see cref="FieldSymbol.Offset"/> is <see langword="null"/>, every
-/// <see cref="TypeSymbol.Layout"/> is <see cref="LayoutStatus.Unknown"/>, and every constant/default
-/// is <see langword="null"/> — a separate track owns the field-offset calculator
-/// (<c>Model/Layout/</c>) and the default-value blob decoder (<c>Resolve/DefaultValueDecoder.cs</c>).
-/// <see cref="BuildFieldSymbol"/> and <see cref="BuildParamSymbol"/> are the two single, obvious
-/// places that track's wiring plugs into — each has a <c>TODO</c> marking exactly where.
+/// <b>Constants</b> (<see cref="FieldSymbol.ConstantValue"/> for literal fields,
+/// <see cref="ParamSymbol.DefaultValue"/>) come from one <see cref="DefaultValueDecoder.DecodeAll"/>
+/// pass up front. Each is typed by its own row's type, which for an enum member is the enum's
+/// underlying primitive.
+/// </para>
+/// <para>
+/// <b>Layout</b> (<see cref="FieldSymbol.Offset"/>, <see cref="FieldSymbol.Storage"/>'s
+/// <see cref="FieldStorage.ThreadStatic"/>, <see cref="TypeSymbol.Layout"/>) is the last pass,
+/// <see cref="LayOutFields"/>: <see cref="Layout.FieldLayoutCalculator"/> sizes a by-value field from
+/// the <i>other</i> type's <see cref="TypeSymbol"/>, so it needs every type built first. Offsets are
+/// header-adjusted there, once (doc 06 §4).
 /// </para>
 /// <para>
 /// <see cref="MethodSymbol.RequiresRealMethodInfo"/> (I-5, doc 06 §5) implements two of its three
@@ -61,6 +63,10 @@ public static class SymbolModelBuilder
         }
 
         var decodedTypes = decodeResult.Types;
+
+        // --- Constants and default values: every fieldDefaultValues/parameterDefaultValues row,
+        // decoded once, keyed by global field/parameter index. ---
+        var defaults = DefaultValueDecoder.DecodeAll(metadata, decodedTypes, bag);
 
         int? KlassIndexOf(int typeIndex) =>
             typeIndex >= 0 && typeIndex < decodedTypes.Length && decodedTypes[typeIndex].Payload is Il2CppTypePayload.Klass k
@@ -148,7 +154,7 @@ public static class SymbolModelBuilder
         // --- One grouping pass for I-5's RVA-sharing criterion, before building any MethodSymbol. ---
         var sharedRvas = BuildSharedRvaSet(resolved, metadata);
 
-        // --- Steps 3-5 (offsets deferred; classify methods; RequiresRealMethodInfo) + per-type
+        // --- Steps 4-5 (classify methods; RequiresRealMethodInfo) + per-type
         // assembly of Interfaces/NestedTypes/GenericParameters, all in metadata order. Every field
         // and method is collected into a flat list in metadata order (type by type, each type's own
         // range in order) together with its stable-id input; round 2 below turns the inputs into
@@ -246,15 +252,14 @@ public static class SymbolModelBuilder
                 flags |= TypeFlags.CompilerGenerated;
             }
 
-            // --- Fields: doc 06 §1.2. Offset/ConstantValue are staged null — see this class's
-            // remarks and BuildFieldSymbol's TODO. ---
+            // --- Fields: doc 06 §1.2. Offsets are filled in by the layout pass at the end. ---
             fieldRangeOfType[i] = (pendingFields.Count, t.FieldCount);
             for (var j = 0; j < t.FieldCount; j++)
             {
                 var f = metadata.Fields[t.FieldStart + j];
                 var fieldName = metadata.GetString(f.NameIndex);
                 pendingFields.Add(new PendingField(
-                    i, f, fieldName, typeRefResolver.Resolve(f.TypeIndex), typeRefResolver.DecodeAt(f.TypeIndex),
+                    i, t.FieldStart + j, f, fieldName, typeRefResolver.Resolve(f.TypeIndex), typeRefResolver.DecodeAt(f.TypeIndex),
                     StableIdInputs.Field(typeIds[i], fieldName)));
             }
 
@@ -274,7 +279,7 @@ public static class SymbolModelBuilder
                 var @params = ImmutableArray.CreateBuilder<ParamSymbol>(m.ParameterCount);
                 for (var p = 0; p < m.ParameterCount; p++)
                 {
-                    @params.Add(BuildParamSymbol(metadata, typeRefResolver, m.ParameterStart + p));
+                    @params.Add(BuildParamSymbol(metadata, typeRefResolver, defaults, m.ParameterStart + p));
                 }
 
                 var paramList = @params.MoveToImmutable();
@@ -364,7 +369,7 @@ public static class SymbolModelBuilder
                 GenericParameters: genericParams,
                 Enum: enumInfo,
                 Token: t.Token,
-                Layout: LayoutStatus.Unknown, // TODO(track B / A3): Model/Layout/ fills this in.
+                Layout: LayoutStatus.Unknown, // until LayOutFields runs, below.
                 Emit: Emission.Full);
         }
 
@@ -402,7 +407,8 @@ public static class SymbolModelBuilder
         {
             var pf = pendingFields[k];
             allFieldSymbols.Add(BuildFieldSymbol(
-                typeIds[pf.TypeDefIndex], new FieldId(round2[fieldInputs[k]]), pf.Row, pf.Name, pf.Type, pf.Decoded));
+                typeIds[pf.TypeDefIndex], new FieldId(round2[fieldInputs[k]]), pf.Row, pf.Name, pf.Type, pf.Decoded,
+                defaults.FieldConstants.GetValueOrDefault(pf.GlobalIndex)));
         }
 
         var allMethodSymbols = ImmutableArray.CreateBuilder<MethodSymbol>(pendingMethods.Count);
@@ -432,6 +438,9 @@ public static class SymbolModelBuilder
 
             finalTypes.Add(typeSymbols[i] with { Fields = fieldIds.MoveToImmutable(), Methods = methodIds.MoveToImmutable() });
         }
+
+        // --- Step 3 (doc 06 §2, §4): field layout, now that every type exists. ---
+        LayOutFields(resolved, finalTypes, allFieldSymbols, fieldRangeOfType, bag);
 
         var imageSymbols = ImmutableArray.CreateBuilder<ImageSymbol>(metadata.Images.Length);
         for (var i = 0; i < metadata.Images.Length; i++)
@@ -485,8 +494,55 @@ public static class SymbolModelBuilder
         return true;
     }
 
+    /// <summary>One field awaiting its id. <paramref name="GlobalIndex"/> is its index in the
+    /// metadata <c>fields</c> table (<c>typeDef.fieldStart + j</c>) — not its position in the flat
+    /// list, since member ranges are not laid out in type-definition order.</summary>
     private readonly record struct PendingField(
-        int TypeDefIndex, Il2CppFieldDefinition Row, string Name, TypeRef Type, DecodedIl2CppType? Decoded, string Input);
+        int TypeDefIndex, int GlobalIndex, Il2CppFieldDefinition Row, string Name, TypeRef Type, DecodedIl2CppType? Decoded, string Input);
+
+    /// <summary>
+    /// Doc 06 §4: runs <see cref="Layout.FieldLayoutCalculator"/> over every type (raw offsets from
+    /// <see cref="ResolvedImage.GetFieldOffset"/>) and patches, in place, each field's
+    /// <see cref="FieldSymbol.Offset"/> and <see cref="FieldSymbol.Storage"/> (thread-statics are
+    /// recognised by the calculator) and each type's <see cref="TypeSymbol.Layout"/>. Both builders
+    /// are in type-definition order, each type's fields its <paramref name="fieldRangeOfType"/> slice.
+    /// </summary>
+    private static void LayOutFields(
+        ResolvedImage resolved,
+        ImmutableArray<TypeSymbol>.Builder types,
+        ImmutableArray<FieldSymbol>.Builder fields,
+        (int Start, int Count)[] fieldRangeOfType,
+        DiagnosticBag bag)
+    {
+        var inputs = new List<Layout.LayoutTypeInput>(types.Count);
+        for (var i = 0; i < types.Count; i++)
+        {
+            var (start, count) = fieldRangeOfType[i];
+            var own = new FieldSymbol[count];
+            var raw = new int?[count];
+            for (var j = 0; j < count; j++)
+            {
+                own[j] = fields[start + j];
+                raw[j] = resolved.GetFieldOffset(i, j);
+            }
+
+            inputs.Add(Layout.LayoutTypeInput.From(types[i], own, raw));
+        }
+
+        var layouts = Layout.FieldLayoutCalculator.Compute(inputs, bag);
+
+        for (var i = 0; i < types.Count; i++)
+        {
+            var layout = layouts[types[i].Id];
+            types[i] = types[i] with { Layout = layout.Status };
+            var start = fieldRangeOfType[i].Start;
+            for (var j = 0; j < layout.Fields.Length; j++)
+            {
+                var f = layout.Fields[j];
+                fields[start + j] = fields[start + j] with { Offset = f.Offset, Storage = f.Storage };
+            }
+        }
+    }
 
     private readonly record struct PendingMethod(MethodSymbol Symbol, string Input);
 
@@ -582,32 +638,28 @@ public static class SymbolModelBuilder
         return builder.ToImmutable();
     }
 
-    /// <summary>Field construction — the single obvious place track B's <c>Model/Layout/</c> and
-    /// default-value-decoding work plug in.</summary>
+    /// <summary>Field construction. <see cref="FieldSymbol.Offset"/> is left null and
+    /// <see cref="FieldSymbol.Storage"/> provisional (no thread-static yet): <see cref="LayOutFields"/>
+    /// sets both once every type exists. <paramref name="constant"/> is the field's decoded
+    /// <c>fieldDefaultValues</c> row, kept only for a literal.</summary>
     private static FieldSymbol BuildFieldSymbol(
-        TypeId declaringType, FieldId id, Il2CppFieldDefinition row, string name, TypeRef type, DecodedIl2CppType? decoded)
+        TypeId declaringType, FieldId id, Il2CppFieldDefinition row, string name, TypeRef type, DecodedIl2CppType? decoded,
+        ConstantValue? constant)
     {
         // Field attributes live on the field's OWN Il2CppType.attrs, not on Il2CppFieldDefinition
         // (which carries no flags field at all) — same convention Il2CppTypeBits already used for
         // M2's field-offset validation (doc 05 §7.3).
         var attrs = decoded is { } d ? (FieldAttributes)d.Attrs : default;
-        var storage = (attrs & FieldAttributes.Literal) != 0 ? FieldStorage.Literal
-            : (attrs & FieldAttributes.Static) != 0 ? FieldStorage.Static
-            : FieldStorage.Instance;
+        var storage = Layout.FieldOffsetRules.ClassifyStorage(attrs, rawOffset: null);
 
-        // TODO(track B / A3): Model/Layout/ resolves the real per-instance/per-static byte offset
-        // (header-adjusted, doc 06 §4) and may upgrade FieldStorage.Static to .ThreadStatic on the
-        // -1 offset sentinel; Resolve/DefaultValueDecoder.cs decodes ConstantValue for a Literal
-        // field from fieldDefaultValues/DefaultValueData. Both stay null/Static here on purpose —
-        // see this file's class-level remarks.
         return new FieldSymbol(
             id, declaringType, name, EmitName: null, type,
-            Offset: null, storage, ConstantValue: null, attrs, row.Token);
+            Offset: null, storage, ConstantValue: storage == FieldStorage.Literal ? constant : null, attrs, row.Token);
     }
 
-    /// <summary>Parameter construction — the other place track B's default-value decoding plugs in
-    /// (<see cref="ParamSymbol.DefaultValue"/>).</summary>
-    private static ParamSymbol BuildParamSymbol(MetadataFile metadata, TypeRefResolver resolver, int parameterIndex)
+    /// <summary>Parameter construction, with its decoded <c>parameterDefaultValues</c> row, if any,
+    /// as <see cref="ParamSymbol.DefaultValue"/>.</summary>
+    private static ParamSymbol BuildParamSymbol(MetadataFile metadata, TypeRefResolver resolver, DefaultValueTable defaults, int parameterIndex)
     {
         var p = metadata.Parameters[parameterIndex];
         var type = resolver.Resolve(p.TypeIndex);
@@ -622,10 +674,7 @@ public static class SymbolModelBuilder
                 : ParamModifier.Ref;
         }
 
-        // TODO(track B / A3): Resolve/DefaultValueDecoder.cs decodes DefaultValue from
-        // parameterDefaultValues/DefaultValueData when this parameter has a default. Stays null
-        // here on purpose — see this file's class-level remarks.
-        return new ParamSymbol(metadata.GetString(p.NameIndex), type, modifier, DefaultValue: null);
+        return new ParamSymbol(metadata.GetString(p.NameIndex), type, modifier, defaults.ParameterDefaults.GetValueOrDefault(parameterIndex));
     }
 
     /// <summary>I-5's RVA-sharing criterion: one pass over every method with code, grouping by RVA

@@ -115,7 +115,8 @@ public sealed class MetadataFile
 
     /// <summary>Every <c>fieldDefaultValues</c> row (M3 slice A1(c)) — one per field that has a
     /// compile-time default/const value. <c>DataIndex</c> is a raw offset into
-    /// <see cref="DefaultValueData"/>; decoding it into a typed value is item 8, not this reader.</summary>
+    /// <see cref="DefaultValueData"/>; decoding it into a typed value is
+    /// <see cref="Resolve.DefaultValueDecoder"/>'s job, not this reader's.</summary>
     public ImmutableArray<Il2CppFieldDefaultValue> FieldDefaultValues { get; }
 
     /// <summary>Every <c>parameterDefaultValues</c> row (M3 slice A1(c)) — one per optional
@@ -126,7 +127,7 @@ public sealed class MetadataFile
     /// <summary>The raw <c>fieldAndParameterDefaultValueData</c> blob (M3 slice A1(c)) —
     /// <see cref="FieldDefaultValues"/>/<see cref="ParameterDefaultValues"/>' <c>DataIndex</c>
     /// values are byte offsets into this array. Exposed as raw bytes only; decoding per libil2cpp's
-    /// <c>BlobReader</c> compressed-integer encoding into a typed constant is item 8's job.</summary>
+    /// <c>BlobReader</c> encoding into a typed constant is <see cref="Resolve.DefaultValueDecoder"/>'s job.</summary>
     public byte[] DefaultValueData { get; }
 
     /// <summary>Reads a NUL-terminated UTF-8 string from the string blob at

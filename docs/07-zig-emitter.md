@@ -291,6 +291,14 @@ pub const Fields = extern struct {
 };
 ```
 
+> **Note (M3 decision):** a by-value field whose struct type is not `Exact` (e.g. the
+> explicit-layout union `UnityEngine.Color32`, which is `Unknown`) is emitted as an opaque byte
+> array of its exact size (`InstanceSize - 16`, `Model/Layout/FieldSizes`), never as the struct.
+> Its container stays `Exact`: `LayoutStatus` says whether the type's own offsets and sizes are
+> known (doc 06 §1.1), not whether every field's type can be rendered as a struct. Likewise
+> `Layout` covers only a type's own fields; a flattened `Fields` struct needs every type on the base
+> chain to be `Exact`, and composing that is this emitter's job.
+
 ### 4.5 Field encoding rules
 
 | C# | Zig |
