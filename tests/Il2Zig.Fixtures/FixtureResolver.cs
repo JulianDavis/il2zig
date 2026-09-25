@@ -347,7 +347,7 @@ internal static class FixtureResolver
                 fieldStart, spec.Fields.Count, methodStart, spec.Methods.Count,
                 propertyStart, spec.Properties.Count, eventStart, spec.Events.Count,
                 nestedTypesStart, nestedChildren.Count, interfacesStart, ifaceTypeIndices.Count,
-                typeToken));
+                typeToken, spec.Bitfield));
             publicTypes.Add(new FixtureType(
                 typeDefIndex, spec.Namespace, spec.Name, imageIndex, IsExternalStub: false,
                 typeToken, fieldStart, spec.Fields.Count, methodStart, spec.Methods.Count, byvalTypeIndex));
@@ -446,7 +446,7 @@ internal sealed record WriterType(
     int FieldStart, int FieldCount, int MethodStart, int MethodCount,
     int PropertyStart, int PropertyCount, int EventStart, int EventCount,
     int NestedTypesStart, int NestedTypeCount, int InterfacesStart, int InterfacesCount,
-    uint Token);
+    uint Token, uint Bitfield = TypeSpec.DefaultBitfield);
 
 /// <summary>M3 slice A1(a). <c>attrs</c> is always 0 — this DSL has no fluent surface for property
 /// attribute bits (not needed to exercise the reader).</summary>

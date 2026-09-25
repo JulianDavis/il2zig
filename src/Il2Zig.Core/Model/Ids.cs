@@ -19,7 +19,9 @@ public readonly record struct TypeId(string Value)
 }
 
 /// <summary>Stable id of a <see cref="MethodSymbol"/>: <c>sha256("M|" + TypeId + "|" + name + "|"
-/// + returnTypeFullName + "|" + paramTypeFullNames joined by ",")</c>.</summary>
+/// + genericArity + "|" + returnTypeFullName + "|" + paramTypeFullNames joined by ",")</c>. The exact
+/// formulas live in <see cref="Build.StableIdInputs"/>, including how duplicate inputs among distinct
+/// symbols are disambiguated.</summary>
 public readonly record struct MethodId(string Value)
 {
     public override string ToString() => Value;

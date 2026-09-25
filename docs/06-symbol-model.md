@@ -171,6 +171,13 @@ abstract record TypeRef {
    resolution.
 8. **Assign stable ids** (§7).
 
+> **Type kind comes from the bitfield, and an enum's `parentIndex` is not its base type** (found
+> in M3). `Il2CppTypeDefinition.bitfield` bit 0 is value type and bit 1 is enum (libil2cpp's
+> `kBitIsValueType`/`kBitIsEnum`, `GlobalMetadata.cpp`). For an enum, `parentIndex` names the
+> **underlying** type (`I4` for most). libil2cpp reads it as the element class and substitutes
+> `System.Enum` as the runtime parent. The model does the same: `Kind = Enum`,
+> `BaseType = System.Enum`, `Enum.UnderlyingType` from `parentIndex`.
+
 Order matters: 6 before 7 keeps names stable when a user adjusts an unrelated filter... **no** —
 re-read that. Filtering *before* naming means names depend on the filter set, so two different
 filters give different names for the same method. That is the wrong trade.
@@ -521,19 +528,53 @@ the drift report can diff the whole app regardless of filter changes.
 Needed for: the drift report, `symbols.json` diffs, and user-maintained "pin this method" files.
 
 ```
+ImageId  = sha256("I|" + image.Name)[0..8]
 TypeId   = sha256("T|" + image.Name + "|" + type.FullName)[0..8]
-MethodId = sha256("M|" + TypeId + "|" + method.Name + "|" + returnTypeFullName
-                       + "|" + string.Join(",", paramTypeFullNames))[0..8]
+MethodId = sha256("M|" + TypeId + "|" + method.Name + "|" + genericArity
+                       + "|" + typeName(returnType)
+                       + "|" + string.Join(",", parameters.Select(p => typeName(p.Type))))[0..8]
 FieldId  = sha256("F|" + TypeId + "|" + field.Name)[0..8]
 ```
+
+As implemented (`Model/Build/StableIdInputs.cs`, `StableIdAssigner.cs`,
+`CanonicalTypeRefName.cs`; these are the contract, and changing any of them changes ids):
+
+- The hash input is UTF-8; the id is the first 8 bytes of the SHA-256 as lowercase hex.
+- `TypeId` inside a method/field input is the declaring type's final id string. A type with no
+  owning image uses `<unowned>` as its image name.
+- `genericArity` is the method's own generic parameter count, in decimal (`0` for a non-generic
+  method). Without it, `void Foo()` and `void Foo<T>()` hash the same string. Ethyrial has six such
+  pairs.
+- `typeName(t)` is `CanonicalTypeRefName.Format`:
+  - Definition: the type's `FullName` (`Game.Outer+Inner`, ``System.Collections.Generic.List`1``).
+  - Primitive: the BCL full name (`System.Int32`, `System.Void`, `System.IntPtr`).
+  - `T[]`: `typeName(T) + "[]"`. Rank-n array: `typeName(T) + "[" + (n−1 commas) + "]"`.
+  - Pointer: `typeName(T) + "*"`. ByRef: `typeName(T) + "&"`, so `ref`, `out` and `in` all render
+    the same, as C# cannot overload on them.
+  - Generic instance: `FullName(open) + "<" + args joined by "," + ">"`, with no spaces
+    (``System.Collections.Generic.List`1<System.Int32>``). The open type's **full** name, so
+    ``M(A.List`1<int>)`` and ``M(B.List`1<int>)`` differ.
+  - Generic parameter: positional, never by name: `!n` for a type parameter and `!!n` for a
+    method parameter.
+  - Opaque: its `OriginalName`.
+- **Duplicate inputs among distinct symbols.** The formulas are unique for anything a C# compiler
+  emits, but IL is not. Obfuscators emit two fields with one name, and two methods can differ only
+  in a `modreq`/`modopt` that IL2CPP's metadata does not keep. Within each kind (images, types,
+  fields, methods), in metadata order, the first symbol with a given input keeps it. The k-th
+  (k ≥ 2) gets `"|#" + k` appended, and k is bumped again if that string is already some other
+  symbol's input. Such ids are only as stable as declaration order, so this raises `IL2203`
+  (Warning). Ethyrial has none.
 
 Deliberately **derived from names and signatures, not from indices, tokens or RVAs** — those all
 change between game builds, which is exactly when we need the ids to be stable. A method that
 keeps its signature keeps its id across updates even if its token and address move; that is what
-makes "moved" distinguishable from "removed + added" in the drift report.
+makes "moved" distinguishable from "removed + added" in the drift report. The `|#k` suffix is the
+one exception, and it only applies where names and signatures cannot tell symbols apart.
 
-Collision probability at 8 bytes over 200k symbols is ~10⁻⁹. Detect collisions anyway and extend
-to 12 bytes for the colliding pair.
+Collision probability at 8 bytes over 200k symbols is ~10⁻⁹. Detect collisions anyway: ids are
+assigned in two batches (images + types, then fields + methods). Within a batch, every input
+whose first 8 bytes collide with another input's is extended to 12 bytes, and `IL2201` (Info) is
+reported once per colliding group. Ethyrial has none.
 
 ## 8. Work breakdown
 

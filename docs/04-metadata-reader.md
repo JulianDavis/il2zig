@@ -273,6 +273,20 @@ Performance rules (this is called ~10⁷ times):
 - Invalid UTF-8 happens (obfuscators). Decode with a replacement-char fallback and emit
   `IL2020 non-UTF8 identifier at string index N` once per 100 occurrences, not once each.
 
+### 3.2 Tables bound since M1 (M3 slice A1)
+
+M1 bound the six core tables (`typeDefinitions`, `methods`, `fields`, `parameters`, `images`,
+`assemblies`). M3 slice A1 added the rest of the tables the symbol model needs:
+`properties`/`events` (§ "the two tables look alike but are not" in
+`schemas/v39.toml`'s remarks — one is fixed-width, the other ADR-0008-compact, and a property's
+`get`/`set` and an event's `add`/`remove`/`raise` are indices **relative to the declaring type's own
+`methodStart`**, not absolute `methods` indices — this cost a real bug once, see
+`src/Il2Zig.Core/Metadata/MetadataReader.cs`'s `ValidateNewTables` remarks), `nestedTypes`/
+`interfaces` (raw index arrays — see §4.1's wrapper-struct convention note above),
+`genericContainers`/`genericParameters`, and `fieldDefaultValues`/`parameterDefaultValues` plus the
+raw `fieldAndParameterDefaultValueData` blob (rows and bytes only — decoding a `dataIndex` into a
+typed constant is a separate track).
+
 ## 4. Structures on the binary side
 
 `Il2CppCodeRegistration`, `Il2CppMetadataRegistration`, `Il2CppCodeGenModule`, `Il2CppType`,
@@ -308,6 +322,26 @@ and faster than a general bit-slicing mini-language.
 `_SZARRAY = 0x1d`, `_VAR = 0x13`, `_MVAR = 0x1e`, `_GENERICINST = 0x15`, …) are the ECMA-335
 `ELEMENT_TYPE_*` values and are **stable across every version**. Hard-code them in one enum; they
 do not belong in the schema.
+
+**M-7 implemented this** (`Il2Zig.Core.Resolve.Il2CppTypeDecoder`, M3 slice A2.0): decodes every
+`metadataRegistration.types[]` entry into a `DecodedIl2CppType` (kind, byref/pinned/valuetype,
+attrs, and a resolved union payload — klass index, pointee VA, array shape, generic instantiation,
+or generic parameter index). One finding worth recording here because it isn't obvious from the
+header alone: the ~18 primitive-shorthand tags (`STRING`, `I4`, `OBJECT`, `VOID`, ...) carry a real,
+correct `TypeDefinitionIndex` in `data.__klassIndex` too, even though `vm/Class.cpp`'s
+`FromIl2CppTypeEnum` resolves them via well-known globals (`il2cpp_defaults.string_class` etc.)
+without ever reading it back. Confirmed exhaustively against Ethyrial (every primitive-tagged
+`types[]` entry's klassIndex resolves to the correct ECMA type, not a sample) — this project's
+symbol model needs `System.String`'s real `TypeDefinitionIndex` the way the runtime's fast path
+doesn't, so the decoder exposes it for these tags too, not just `CLASS`/`VALUETYPE`.
+
+**Convention for a raw index array that isn't a real Unity struct** (`nestedTypes`, `interfaces`):
+give it a synthetic one-field `[struct.*]` block (e.g. `[struct.Il2CppNestedTypeIndex]` with a
+single `value` field) purely so `StructReader` has something to bind — the field name is this
+schema's own invention, not a name Unity uses anywhere. State the struct's true on-disk width
+(fixed vs. ADR-0008 compact) in its remarks, since the two raw arrays this project has bound so far
+disagree with each other on exactly that point (`schemas/v39.toml`'s `[struct.Il2CppNestedTypeIndex]`/
+`[struct.Il2CppInterfaceIndex]` remarks have the full derivation).
 
 ## 5. Minor version inference
 

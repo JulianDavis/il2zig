@@ -266,9 +266,49 @@ This meets doc 12's M1 gate. It also settles the old "placed by position only" c
 `Il2CppAssemblyNameDefinition`'s version and hash fields: Redux derives them from Unity's source,
 and the two agree on every assembly.
 
+### M3: the symbol model (slice A2)
+
+**2026-09-24.** `SymbolModelBuilder.Build` over this file's `ResolvedImage`, then track B's
+`NamingPass`, `FilterPass` and `symbols.json` over the result — see
+`Il2Zig.Tests.Unit.Model.Build.RealGameSymbolModelBuilderTests`. Times are a Debug build on the
+development machine.
+
+| Item | Value |
+|---|---|
+| Build time | ~2.4 s (`SymbolModelBuilder.Build` alone; metadata read and discovery excluded) |
+| Images / types / methods / fields / parameters | 162 / 20,999 / 135,617 / 90,220 / 142,611 — every metadata row, per type, checked by token and name |
+| Distinct ids | images 162, types 20,999, methods 135,617, fields 90,220 — all distinct; 0 stable-id collisions (IL2201), 0 declaration-order disambiguations (IL2203) |
+| Opaque `TypeRef`s | 0 |
+| Type kinds | Class 12,957 · Struct 3,965 · Enum 2,304 · Interface 941 · Delegate 832 |
+| Method kinds | Ordinary 81,477 · Getter 25,177 · Constructor 15,086 · Setter 9,297 · StaticConstructor 2,384 · Operator 1,186 · EventAccessor 1,010 |
+| Methods with an `Rva` | 119,263 (the same set M2 resolved); `MethodSymbol.Rva` matches Il2CppInspectorRedux on all 100 rows of `ethyrial-method-rvas.tsv` |
+| `RequiresRealMethodInfo` | 46,180 / 135,617 (generic method, generic declaring type, or an RVA shared with another method; the `unresolvedVirtualCallPointers` criterion is not implemented yet) |
+| `NamingPass` | ~0.9 s; 826 renames: 692 image-prefix, 134 `_`/`_N` suffix (0.054% of 246,836 symbols, under IL2241's 0.1%) |
+| `FilterPass` Full / LayoutOnly | `game` 7,343 / 768 · `minimal` 6,306 / 190 · `all` 20,999 / 0 |
+| `symbols.json` | ~196 MiB; write + read ~6 s; lossless round trip (deep-equal) |
+
+Three things this pass found in the builder, all fixed before these numbers were taken:
+
+- **Six methods were missing.** They were not dropped by the metadata walk; each was replaced by
+  a duplicate of a same-named generic overload. `void Foo()` and `void Foo<T>()` had the same
+  stable-id input, and the builder keyed symbols by that input. Example:
+  `BaseVerticalCollectionView.CreateVirtualizationController()` / `<T>()`. The id input now includes
+  generic arity, and the builder no longer keys anything by input (doc 06 §7).
+- **Every enum was a class.** An enum's `typeDefinition.parentIndex` names its underlying type,
+  not `System.Enum` (libil2cpp's `GlobalMetadata.cpp`). Kind now comes from the bitfield's
+  value-type/enum bits (doc 06 §2).
+- **`Rva` was a truncated VA.** It is now `VA - 0x180000000`.
+
+The 134 suffix renames are all member scope. 105 are methods. 69 of those are
+`op_Explicit`/`op_Implicit` overloads that differ only by return type, which doc 06 §3.3's
+parameter-only suffix cannot separate, so they fall through to `_2`, `_3`. 29 are fields, mostly
+named after a reserved member (`token`, `klass`, `M`, `Fields`, `fields`, `Self`).
+
 ### Not yet established
 
-- `Il2CppTypeDefinition.bitfield`'s individual bits are not decoded. The raw value is confirmed.
+- `Il2CppTypeDefinition.bitfield`: bits 0 (value type) and 1 (enum) are decoded (M3, see above,
+  per libil2cpp's `kBitIsValueType`/`kBitIsEnum`). The rest are not. The raw value is confirmed.
+  The 2,304 enum / 3,965 struct split has not been cross-checked against a second tool.
 
 > M1 already found one derivation that was self-consistent and wrong: the fixture forge and its
 > verifier agreed with each other about where `typeStart` lived, for as long as the only thing

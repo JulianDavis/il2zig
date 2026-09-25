@@ -264,7 +264,7 @@ internal static class MetadataWriter
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // vtable_count
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], (ushort)t.InterfacesCount); pos += 2;
             BinaryPrimitives.WriteUInt16LittleEndian(rec[pos..], 0); pos += 2; // interface_offsets_count
-            BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], 0x00000C00); pos += 4; // bitfield
+            BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], t.Bitfield); pos += 4; // bitfield (0x00000C00 unless AsEnum/AsStruct)
             BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], t.Token); pos += 4;
         }
 
