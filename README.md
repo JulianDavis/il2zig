@@ -25,8 +25,7 @@ every decision here is downstream of. Changing a design decision wants an
 
 ## Status
 
-M0–M2 are done. **M3 (symbol model)** is in progress: `il2zig symbols` runs end to end, and the
-dnSpy spot-check gate is still to do. M4 is partly done. See
+M0–M3 are done. M4 is partly done and is next. See
 [`docs/12-roadmap.md`](docs/12-roadmap.md) for the milestones,
 [`docs/verified-games.md`](docs/verified-games.md) for what has been checked against a real game,
 and [`docs/spikes/`](docs/spikes/) for what has been measured.
@@ -36,7 +35,7 @@ and [`docs/spikes/`](docs/spikes/) for what has been measured.
 | M0 — foundations, fixture forge, spikes | Done |
 | M1 — metadata reader (v39) | Done. Every row of the six bound tables matches Il2CppInspectorRedux on Ethyrial |
 | M2 — binary discovery and method RVAs | Done. All 119,263 method code addresses match Il2CppInspectorRedux |
-| M3 — symbol model | Model, naming, filtering, field layout and `il2zig symbols` are done. Ethyrial's whole model (20,999 types, 135,617 methods, 90,220 fields) is written in about 8 s. The gate, a 20-type spot check against dnSpy, is not done yet |
+| M3 — symbol model | Done. `il2zig symbols` writes Ethyrial's whole model (20,999 types, 135,617 methods, 90,220 fields) in about 7 s. A 21-type spot check against Il2CppInspectorRedux found 0 mismatches over 382 fields and 1,097 method addresses |
 | M4 — first working DLL | Runtime library, templates, injector and compile gate are done. The emitter and `generate` are not |
 
 What runs today is `il2zig inspect --metadata <global-metadata.dat>` and `il2zig inspect --game

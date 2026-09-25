@@ -22,7 +22,7 @@ public static partial class DiagnosticCodes
     public const string LayoutFieldExceedsInstanceSize = "IL2221";
 
     /// <summary>Doc 06 §4 guard: two instance fields overlap — <c>[FieldOffset]</c> explicit layout
-    /// (a union). Legal, but not representable yet (M7), so the type degrades to
+    /// (a union). Legal, but not representable yet (M8), so the type degrades to
     /// <see cref="LayoutStatus.Unknown"/>. Each field's own offset is still correct and kept. A
     /// <c>Warning</c>, not <c>Degraded</c>: an expected, known-unsupported feature, not a data problem.</summary>
     public const string LayoutFieldsOverlap = "IL2222";

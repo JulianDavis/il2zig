@@ -323,7 +323,7 @@ public static class FieldLayoutCalculator
                 "an instance field ends past instance_size; these types are emitted opaque",
                 "the offsets and sizes are inconsistent. If many types are affected, the field-offset mode or registration structs are probably wrong: try --field-offset-mode pointers|values."),
             (DiagnosticCodes.LayoutFieldsOverlap, Severity.Warning,
-                "instance fields overlap ([FieldOffset] explicit layout); these types are emitted opaque until union support (M7)",
+                "instance fields overlap ([FieldOffset] explicit layout); these types are emitted opaque until union support (M8)",
                 "read these fields at runtime through il2cpp_field_get_value, or by the per-field offsets in symbols.json."),
             (DiagnosticCodes.LayoutStaticOutOfRange, Severity.Degraded,
                 "a static field lies outside static_fields_size; those fields get no offset",

@@ -409,7 +409,7 @@ diagnostic (`IL2220`–`IL2227`, one per code per run) — except overlapping fi
   laid-out definition (MSVC never reuses a base class's tail padding; Ethyrial: 36,911 fields, no
   violation). A generic-instance base has no fixed size, so there is nothing to check.
 - no overlaps within a type after sorting (overlaps mean `[FieldOffset]` explicit layout — legal,
-  but we must emit a `union`-ish representation or degrade; degrade for now and revisit in M7).
+  but we must emit a `union`-ish representation or degrade; degrade for now and revisit in M8, doc 12).
   Each overlapping field keeps its own, correct, offset. Explicit layout *without* overlaps
   (padding gaps only, like `PaddedHeadAndTail`) is `Exact`.
 - a usable size record and an offset for every instance field; no inheritance cycle; a resolvable

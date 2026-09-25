@@ -304,6 +304,10 @@ The 134 suffix renames are all member scope. 105 are methods. 69 of those are
 parameter-only suffix cannot separate, so they fall through to `_2`, `_3`. 29 are fields, mostly
 named after a reserved member (`token`, `klass`, `M`, `Fields`, `fields`, `Self`).
 
+> **Superseded (M3, same day):** `op_Implicit`/`op_Explicit` suffixes now also encode the return
+> type (`op_Implicit__Single_to_Int32`, doc 06 §3.3). Suffix renames fell from 134 to 65 and no
+> method gets a `_N` suffix any more.
+
 ### M3: field layout and constant values (I-3, default-value decoder)
 
 **2026-09-24, A3.** Computed inside `SymbolModelBuilder.Build`, so every number below is read off the
@@ -322,6 +326,39 @@ built model (`FieldSymbol.Offset`/`Storage`/`ConstantValue`, `ParamSymbol.Defaul
 | `parameterDefaultValues` | 3,921 rows, 0 failures (926 are `dataIndex` -1: `null`, or `= default` for a value type) |
 | Redux cross-check | 23,558 decoded values agree except 7 `I4` values encoded `0xFF` (`INT32_MIN`, e.g. `RegistryHive.ClassesRoot`), where Redux's `ReadCompressedInt32` returns `int.MaxValue` and libil2cpp returns `INT32_MIN`; 275 rows committed as `ethyrial-default-values.tsv` |
 | `symbols.json` | the fully populated model round-trips deep-equal, floats bit for bit; it includes NaN, ±∞, `ulong.MaxValue`, `int.MinValue`, non-ASCII strings and the 34 thread statics. NaN/±∞ are written as the named literals `"NaN"`/`"Infinity"`/`"-Infinity"` (plain JSON numbers cannot hold them) |
+
+### M3 gate: 21-type spot check
+
+**Met 2026-09-25.** Doc 12's gate names dnSpy, but dnSpy cannot open an IL2CPP game directly: it
+would read Il2CppDumper's dummy DLLs, i.e. a third tool's opinion. The reference used instead is
+the same independent tool as M1/M2: **Il2CppInspectorRedux 2026.2**'s C# dump (`-c types.cs -e
+none`) of this game, which prints every type with its `TypeDefIndex`, field offsets, constants
+and method code ranges.
+
+`il2zig symbols --game <Ethyrial> --preset all -o ethyrial-all.json` (Release): exit 0, 7.1 s,
+198.9 MB, 0 Degraded. Then `spikes/m3-gate/spotcheck.py ethyrial-all.json types.cs <indices>`
+compared 21 hand-picked types. It checks each type's kind and name; for every field, its name,
+storage (instance/static/thread-static/literal), offset under Redux's reference point (class
+instance +16, struct instance +0, static raw, thread-static mask bit) and constant value; the
+whole set of method code addresses, including property and event accessors; and every ordinary
+method name.
+
+| Covers | Types (`TypeDefIndex`) |
+|---|---|
+| Game classes | `Item_Data` (6), `Item_Category_Data` (10), `EffectSettings` (80, events), `BeautifyEffect.Beautify` (2636, 256 fields / 445 methods) |
+| Nested / compiler-generated | `Item_Category_Data+<GetItemByLookUp>d__6` (7, struct), `MECExtensionMethods2+<CancelWith>d__6`1` (244, generic) |
+| Enum | `RPGLibrary.Rarities` (11503) |
+| Structs | `UnityEngine.Vector3` (8780, float consts + statics), `System.Guid` (3030) |
+| Explicit layout (Unknown) | `UnityEngine.Color32` (8771), `System.Decimal` (3287) |
+| Open generics | `List`1` (4411), `Dictionary`2+Entry` (4386), `Nullable`1` (3074) |
+| Engine / BCL classes | `UnityEngine.Transform` (8957), `UnityEngine.GameObject` (8881), `System.String` (2935), `System.Math` (3061) |
+| Thread static | `System.Random` (3087, `t_threadRandom`) |
+| Delegate, interface | `System.Action` (2946), `System.IDisposable` (3038) |
+
+**Result: 21 types, 382 fields, 1,097 method code addresses, 0 mismatches.** A negative control
+(one field offset in `Item_Data` changed by 4 in a copy of the JSON) was reported as a mismatch,
+so the checks are live. Redux prints no offsets for open generic types, no members for delegates,
+and no `value__` for enums; those are the only things not compared.
 
 ### Not yet established
 

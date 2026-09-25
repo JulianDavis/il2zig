@@ -114,6 +114,11 @@ same file.
 **Done when:** `il2zig symbols` on a real game produces a JSON whose type/field/method names and
 offsets you can spot-check against dnSpy for 20 hand-picked types, with zero mismatches.
 
+> **Met 2026-09-25**, against Il2CppInspectorRedux rather than dnSpy (dnSpy can't read an IL2CPP
+> game without a third tool's dummy DLLs): 21 types, 382 fields, 1,097 method addresses, 0
+> mismatches, with a negative control
+> ([verified-games.md](verified-games.md#m3-gate-21-type-spot-check)).
+
 ---
 
 ## M4 — First working DLL 🎯
