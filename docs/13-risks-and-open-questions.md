@@ -106,12 +106,19 @@ Open generic types have no single layout; IL2CPP computes instantiation layouts 
 - **Accept:** this is a real limitation shared by every tool in this space. Don't burn a milestone
   on it.
 
-### R9 — Value-type offset convention is wrong
+### R9 — Value-type offset convention is wrong (resolved by S-2)
 
 One subtraction ([doc 06 §4](06-symbol-model.md#4-field-offset-adjustment)) affects every struct in
 every game.
 
 - **Mitigation:** [SPIKE S-2](06-symbol-model.md#4-field-offset-adjustment), resolved before M4.
+- **Status after [S-2](spikes/S-2-valuetype-offsets.md) (2026-09-24): resolved — the risk did not
+  materialise.** Value-type offsets and `instance_size` are in the boxed convention, exactly as doc
+  06 §4 assumed, so the single `- 16` is right for structs too. Confirmed on Ethyrial's metadata
+  (every concrete value type's first field at raw 16, save one explicit-layout type at 16 + 128),
+  in libil2cpp's own source (it subtracts `sizeof(Il2CppObject)` to address unboxed struct fields),
+  and against Il2CppInspectorRedux for all 90,220 fields. Measured from the binary only, not in a
+  running process; `verify.zig` and `il2cpp.verifyOffsets` (R2) remain the runtime check.
 
 ---
 
@@ -142,7 +149,7 @@ what it is tends to be the first thing forgotten.
 | ID | Question | Doc | Status |
 |---|---|---|---|
 | S-1 | Zig/ZLS scalability at 150k declarations | [spike](spikes/S-1-sharding.md) | ☑ resolved — build: laziness holds, 12–14 s cold vs a 120 s budget. ZLS (2026-09-24): member completion < 1 ms; `app.` p95 ~127 ms at a default-preset barrel, 449–475 ms unfiltered, vs a 500 ms budget |
-| S-2 | Value-type field offset convention | [06 §4](06-symbol-model.md#4-field-offset-adjustment) | ☐ open — before M4 |
+| S-2 | Value-type field offset convention | [spike](spikes/S-2-valuetype-offsets.md) | ☑ resolved — value-type offsets and `instance_size` include the 16-byte header; doc 06 §4's formula unchanged. Outlier explained (`PaddedHeadAndTail`, explicit layout). All 90,220 Ethyrial fields agree with Redux |
 | S-3 | MSVC target → VS-debuggable PDBs | [spike](spikes/S-3-pdb-debugging.md) | ◐ PDB emission confirmed for `-gnu`; VS resolution needs a human. Deferred — blocks nothing |
 | S-4 | `il2cpp_class_get_static_field_data` availability | [07 §11](07-zig-emitter.md#11-spikes) | ☐ open — M5 |
 | S-5 | `align(1)` on `extern struct` fields | [spike](spikes/S-5-align1.md) | ☑ resolved — `align(1)` works; `packed struct` ruled out |
@@ -161,7 +168,10 @@ afternoon-costing gotchas worth knowing in advance.
    useless inside the runtime.
 3. **`LoadLibrary` on an already-loaded DLL doesn't reload it** — it bumps a refcount. Your "fix"
    didn't apply; restart the game.
-4. **Thread-static fields report offset `-1`**, not 0. Treat as a sentinel, never as an offset.
+4. **Thread-static fields have a sentinel offset**, not a real one. In the binary it is the sign
+   bit: `0x80000000 | offsetInThreadStaticBlock` (`0xFFFFFFFF` on open generic definitions); the
+   runtime turns it into `-1` in `FieldInfo.offset`. Treat any negative raw offset on a static as
+   the sentinel, never as an offset (doc 06 §4.1).
 5. **Method pointer arrays contain nulls** for abstract/interface/icall/stripped methods. Normal,
    not an error.
 6. **`ImageBase` in the PE header is a preference.** ASLR moves the module. Always work in RVAs

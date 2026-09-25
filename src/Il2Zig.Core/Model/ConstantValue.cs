@@ -27,6 +27,9 @@ public abstract record ConstantValue
 
     public sealed record String(string Value) : ConstantValue;
 
-    /// <summary>The <c>null</c> reference (a reference-typed default parameter value).</summary>
+    /// <summary>The <c>null</c> reference (a reference-typed default parameter value, or a
+    /// <c>const string</c> declared <c>null</c>). On a value-type or generic-parameter parameter it
+    /// means <c>= default</c>: ECMA-335 encodes that as a null-reference constant, and the metadata
+    /// carries no data for it (<c>dataIndex</c> -1).</summary>
     public sealed record Null : ConstantValue;
 }

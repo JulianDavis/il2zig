@@ -304,6 +304,23 @@ The 134 suffix renames are all member scope. 105 are methods. 69 of those are
 parameter-only suffix cannot separate, so they fall through to `_2`, `_3`. 29 are fields, mostly
 named after a reserved member (`token`, `klass`, `M`, `Fields`, `fields`, `Self`).
 
+### M3: field layout and constant values (I-3, default-value decoder)
+
+**2026-09-24.** `FieldLayoutCalculator` over the builder's model plus raw `fieldOffsets`
+(`Il2Zig.Tests.Unit.Model.Layout.RealGameLayoutTests`), and `DefaultValueDecoder.DecodeAll`
+(`Il2Zig.Tests.Unit.RealGameDefaultValueTests`). Not yet wired into `SymbolModelBuilder` (A3).
+
+| Item | Value |
+|---|---|
+| Layout time | ~0.3 s for all 20,999 types |
+| `LayoutStatus` | Exact 17,433 · Approximate 3,534 · Unknown 32 |
+| Guards that fire | only the overlap guard (IL2222): 32 explicit-layout unions (`UnityEngine.Color32`, `System.Variant`, `Decimal+DecCalc+Buf12`, …); no offset below the header, past `instance_size`, inside a base type, or missing |
+| Storage | 34 thread-static fields (raw `0x80000000`–`0x80000018`, four `0xFFFFFFFF` on generic definitions), 19,637 literals |
+| Redux cross-check | all 90,220 field offsets and 20,999 instance sizes agree (one-off full run); 508 fields of 88 types committed as `ethyrial-field-layout.tsv` |
+| `fieldDefaultValues` | 20,071 rows: 19,637 literal constants + 434 field-RVA initialiser rows; 0 failures. Every literal has exactly one row; `HasDefault` is set on exactly the literals |
+| `parameterDefaultValues` | 3,921 rows, 0 failures (926 are `dataIndex` -1: `null`, or `= default` for a value type) |
+| Redux cross-check | 23,558 decoded values agree except 7 `I4` values encoded `0xFF` (`INT32_MIN`, e.g. `RegistryHive.ClassesRoot`), where Redux's `ReadCompressedInt32` returns `int.MaxValue` and libil2cpp returns `INT32_MIN`; 275 rows committed as `ethyrial-default-values.tsv` |
+
 ### Not yet established
 
 - `Il2CppTypeDefinition.bitfield`: bits 0 (value type) and 1 (enum) are decoded (M3, see above,

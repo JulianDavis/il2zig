@@ -44,7 +44,7 @@ spike). The throwaway measurement program lived at
    header in isolation) but **a class's fields as absolute offsets from the object's own start**
    (header included, since that is what real object memory looks like) — two different, equally
    legitimate reference points, neither of which is "the" answer to this spike's question on its
-   own; what matters is whether they's consistent with raw-minus-16 for structs.
+   own; what matters is whether they're consistent with raw-minus-16 for structs.
 5. One class holding a struct-typed field (`Item_Data.Rarity : Rarities`), to confirm the field's
    own offset (a class-field offset, never in question) points at the *unboxed* start of the
    embedded struct, not a second, redundant header.
@@ -59,7 +59,7 @@ spike). The throwaway measurement program lived at
 |---:|---:|---|
 | 16 | 5,343 (93.5%) | matches the boxed-header hypothesis exactly |
 | 0 | 373 (6.5%) | **open generic type definitions** (see below) |
-| 144 | 1 | single unexplained outlier, not investigated further (0.02% of the set; see Caveats) |
+| 144 | 1 | `System.Collections.Concurrent.PaddedHeadAndTail` — explicit layout, first field at `[FieldOffset(128)]` (see below) |
 
 All 373 "offset 0" cases inspected are open generic definitions with no concrete instantiation of
 their own — `Set\`1`, `ArraySegment\`1`, `Memory\`1`, `ReadOnlySpan\`1`, `Span\`1`, `ValueTuple\`1`
@@ -67,6 +67,17 @@ through `` ValueTuple`5``, `ByReference\`1`, `Enumerator`, and similar BCL ref-s
 These have no real field layout — a generic parameter (`Il2CppTypeEnum.Var`) has no fixed size —
 and the metadata reports placeholder offset 0 for such fields rather than a real number. This is
 not a counter-example to the header convention; it is IL2CPP simply having nothing to report.
+(Re-checked in the second pass: all 373 have a generic container **and** `instance_size` 0. Across
+all 1,383 generic type definitions, reference types included, no instance field has a non-zero
+offset and every static offset is 0 too.)
+
+**The 144 outlier is `System.Collections.Concurrent.PaddedHeadAndTail`** (mscorlib, type
+definition 4364, flags `0x100110` = `ExplicitLayout | Sealed | BeforeFieldInit`). Its two fields
+are `Head` at raw 144 and `Tail` at raw 272, and `instance_size` is 400. In the BCL source it is
+`[StructLayout(LayoutKind.Explicit, Size = 3 * PaddingHelpers.CACHE_LINE_SIZE)]` with
+`[FieldOffset(1 * CACHE_LINE_SIZE)] Head` and `[FieldOffset(2 * CACHE_LINE_SIZE)] Tail`, and
+`CACHE_LINE_SIZE` is 128. So: 144 = 16 + 128, 272 = 16 + 256, 400 = 16 + 384. It is the header
+convention again, applied to an explicit layout that pads each field onto its own cache line.
 
 ### 2. `instance_size` vs. computed end
 
@@ -81,7 +92,7 @@ reference-ish kinds):
 | `instance_size` **smaller** than computed (a real violation, if any existed) | **0** among concrete types |
 | (of the "mismatch" bucket) `instance_size == 0` — the same open-generic-definition types as
   above, both offset and size are placeholder zeros | 184 |
-| skipped: a field's own size isn't staticaly known (nested struct, generic parameter) | 1,737 |
+| skipped: a field's own size isn't statically known (nested struct, generic parameter) | 1,737 |
 
 Excluding the open-generic placeholders (184 of the 694 "mismatches"), every remaining discrepancy
 (510) has `instance_size` *larger* than the computed end, consistent with ordinary trailing/
@@ -109,7 +120,7 @@ standalone-struct dump shows for `UnityEngine.Vector3` (`x` at `0x00`, `y` at `0
 
 ### 4. A class holding a struct field
 
-`Item_Data` (class) `.Rarity : Rarities` (an enum/struct) — raw offset **76**. Redux's dump of
+`Item_Data` (class) `.Rarity : Rarities` (an enum) — raw offset **76**. Redux's dump of
 `Item_Data` shows the same field at `// 0x4C` (76 decimal) — Redux prints a class's field offsets
 as absolute-from-object-start (header included), which is the natural way to read a class layout
 and needs no adjustment on its own; il2zig's plan (doc 06 §4) is to shift *both* class and struct
@@ -141,32 +152,50 @@ for a static field:             fieldsStructOffset = metadataOffset          (no
 Value-type instance field offsets, as reported by the binary, use the identical boxed/header-
 inclusive convention as reference-type fields, and `instance_size` for a value type is the boxed
 size (header + unboxed fields + padding). The one subtraction doc 06 §4 assumed is correct as
-written. Doc 06 §4's `[SPIKE S-2]` callout is removed; doc 13's R9 and S-2 row are marked resolved
-(see those docs' diffs in this commit).
+written. The first write-up was cut off before it touched the other docs; the follow-up that
+finished this spike removed doc 06 §4's `[SPIKE S-2]` callout (replacing it with this result) and
+marked doc 13's R9 and S-2 row resolved.
 
-**Implementation note for I-2's `Model/Layout` calculator (item 2 of this track):** open generic
-type definitions (`Var`/`MVar`-kinded fields, or any type whose `instance_size` reports 0) must not
-be run through this arithmetic at all — their offsets and sizes are placeholder zeros, not real
-data, and the calculator's size oracle already returns `null` for an open generic parameter (doc
-06 §1.1's `LayoutStatus.Approximate`/`Unknown` already exists for exactly this case).
+**Implementation note (now done: `Model/Layout/FieldLayoutCalculator`, I-3):** open generic type
+definitions (any type with a generic container — their `instance_size` is 0) are not run through
+this arithmetic at all. Their instance and static offsets are placeholder zeros, so every one comes
+out `null`, and the type is `LayoutStatus.Approximate`. The size oracle returns "unknown" for a
+generic parameter and for a generic instance of a struct.
+
+## Second pass (2026-09-24): re-verification
+
+The first pass's key numbers were re-measured independently, with a fresh program, against the
+same two files:
+
+- **Histogram:** identical — 5,717 value types with an instance field; 5,343 at 16, 373 at 0, 1 at
+  144. Now committed as a regression test (`RealGameLayoutTests.S2_ValueTypeOffsetsIncludeTheHeader`).
+- **Named structs and §4/§5's examples:** identical raw offsets for `Vector3`, `Quaternion`,
+  `Color`, `Guid`, `Item_Data.Rarity` (76) and `<GetItemByLookUp>d__6.<>u__1` (64, outer size 72).
+  They are rows of `tests/Il2Zig.Tests.Unit/RealGame/ethyrial-field-layout.tsv`.
+- **`instance_size` vs. computed end, recursively.** §2's table was not reproduced line for line.
+  It is superseded by the layout calculator, which sizes nested structs recursively
+  (`instance_size - 16`, `Class::GetValueSize`) and enums by their underlying type instead of
+  skipping them. Of the 2,385 value types with instance fields that come out `Exact`, the last
+  field ends exactly at `instance_size` in 1,819 and short of it (padding) in 566. **None** ends
+  past it, and across the whole game no instance field of any type trips the
+  `offset + size <= instance_size` guard.
+- **libil2cpp itself (6000.3.11f1).** The runtime reads these same numbers and subtracts the
+  header wherever it touches an unboxed struct. `Class::GetValueSize` returns
+  `instance_size - sizeof(Il2CppObject)`. `LayoutFieldsLocked` sets a value type's `stack_slot_size`
+  to `instance_size - sizeof(Il2CppObject)`. `il2cpp-mono-api.cpp` addresses a field of an unboxed
+  value type as `vtype + field->offset - sizeof(Il2CppObject)`. `Class.cpp`'s GC bitmap code notes
+  that a "nested field offset includes padding for boxed structure". This closes most of the
+  runtime-memory caveat below, though still without running a process.
+- **Il2CppInspectorRedux, every field.** With Redux's reference point applied (a struct's
+  instance fields `raw - 16`, a class's absolute, statics raw), all 90,220 field offsets and 20,999
+  instance sizes agree with il2zig's.
 
 ## Caveats
 
-- The single `minOffset=144` outlier was not individually investigated — at 1 in 5,717 (0.02%) it
-  does not change the decision, but if the by-value layout closure (M3 review fix #1) or the
-  `Model/Layout` calculator ever produces a suspicious result for that specific type, it is worth
-  a second look. Not identified by name in this pass (the histogram was built as a pure count; a
-  follow-up run would need to print the offending type explicitly).
 - This spike measured **raw metadata offsets only**, never actual runtime memory (no process was
-  launched, no `il2cpp_field_get_value`/pointer dereference was performed) — it confirms the
-  metadata's own reporting convention, which is what doc 06 §4 needs, not independently whether
-  IL2CPP's runtime *also* uses this convention when actually boxing (extremely likely given the
-  metadata is what the runtime itself reads, but not directly observed here).
-- The `instance_size`-vs-computed-end check only covers value types where every field's size is
-  statically known from its `Il2CppTypeEnum` alone (primitives and 8-byte reference-ish kinds);
-  1,737 value types with a nested-struct or open-generic-parameter field were skipped rather than
-  resolved recursively — doable, but unnecessary once the named-struct and bulk-histogram evidence
-  already agreed this clearly.
+  launched, no `il2cpp_field_get_value`/pointer dereference was performed). The second pass's
+  libil2cpp source reading shows the runtime applies the same convention, but that was not
+  observed in a running game. `verify.zig`/`il2cpp.verifyOffsets` (doc 13 R2) are the runtime check.
 - Padding behaviour itself (*why* a given struct needs exactly N bytes of trailing padding) was
   not modelled or verified against x64 natural alignment rules — only that `instance_size` is
-  never smaller than the naive computed end, which is what this spike needed to know.
+  never smaller than the computed end, which is what this spike needed to know.

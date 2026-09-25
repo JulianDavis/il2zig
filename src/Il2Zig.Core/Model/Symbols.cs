@@ -171,8 +171,9 @@ public enum FieldStorage
     Instance,
     Static,
 
-    /// <summary><c>[ThreadStatic]</c>: the metadata reports offset -1. Accessed through
-    /// <c>il2cpp_field_get_value</c>, never by offset (doc 06 §4).</summary>
+    /// <summary><c>[ThreadStatic]</c>: a static whose raw <c>fieldOffsets</c> entry has the sign bit
+    /// set (<c>0x80000000 | offsetInThreadStaticBlock</c>; the runtime turns it into -1). Accessed
+    /// through <c>il2cpp_field_get_value</c>, never by offset (doc 06 §4.1).</summary>
     ThreadStatic,
 
     /// <summary>A compile-time constant (C# <c>const</c>, and enum members). No storage at all.</summary>

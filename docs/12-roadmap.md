@@ -104,7 +104,7 @@ same file.
 **Goal:** a complete, correct `symbols.json`.
 
 - **I-1, I-2** — IR types, JSON round-trip, type-reference resolution.
-- **I-3** — field offset adjustment (needs [S-2](06-symbol-model.md#4-field-offset-adjustment)).
+- **I-3** — field offset adjustment ([S-2](spikes/S-2-valuetype-offsets.md) resolved: value-type offsets include the header).
 - **I-4, I-5** — method classification, `RequiresRealMethodInfo`.
 - **I-6, I-7** — naming, with **T-6** hostile-name corpus.
 - **I-8** — filtering and presets.

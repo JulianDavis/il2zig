@@ -87,11 +87,13 @@ enum LayoutStatus { Exact, Approximate, Unknown }
 
 `LayoutStatus` drives a critical emitter decision (doc 07 §4.4):
 
-- **`Exact`** — all field offsets known and consistent with `InstanceSize`. Emit a real
-  `extern struct` with padding.
-- **`Approximate`** — an open generic type, or a type with fields whose types are unknown-size.
-  Emit fields we're sure of and stop at the first uncertainty, with an explicit
-  `_unknown_tail: [N]u8`.
+- **`Exact`** — all field offsets known and consistent with `InstanceSize`, **inherited fields
+  included** (the base type chain is `Exact` too; see §4.2). Emit a real `extern struct` with
+  padding.
+- **`Approximate`** — an open generic type, a type with fields whose types are unknown-size, a type
+  embedding a struct by value whose own layout is not `Exact`, or a type whose base is not `Exact`
+  (including any generic-instance base, `class Foo : Bar<int>`). Emit fields we're sure of and stop
+  at the first uncertainty, with an explicit `_unknown_tail: [N]u8`.
 - **`Unknown`** — emit `opaque {}`. Never guess.
 
 ### 1.2 Fields
@@ -324,7 +326,7 @@ BCL generics you rarely name explicitly — game types like `Game_PlayerControll
 
 ## 4. Field offset adjustment
 
-Done exactly once, here.
+Done exactly once, here: `Model/Layout/FieldLayoutCalculator`.
 
 ```
 HEADER = 16                                 // Il2CppObject{ klass, monitor } — x64, always
@@ -340,23 +342,72 @@ for a value type (struct/enum):
 for a static field:
     fieldsStructOffset = metadataOffset                   // offsets into the static storage block;
                                                           // NO header adjustment
+
+literal, thread-static, and any field of an open generic type definition:
+    Offset = null                                         // no storage / not by offset / placeholder
 ```
 
-**[SPIKE S-2]** The value-type convention above matches how Il2CppInspector emits `T` and
-`T__Boxed`, but confirm it empirically before M4 ships. Experiment: build a Unity sample with
-`struct V { int a; float b; }` and a class holding a `V`, generate, and assert
-`@offsetOf(V.Fields, "b") == 4` and that the containing class's field offset points at the unboxed
-`V`. It decides one subtraction that affects every struct in every game.
+**Confirmed ([S-2](spikes/S-2-valuetype-offsets.md), 2026-09-24).** On Ethyrial, 5,343 of 5,717
+value types with instance fields report their first field at raw offset 16; the other 374 are the
+373 open generic definitions (placeholder offsets and `instance_size` 0) and
+`System.Collections.Concurrent.PaddedHeadAndTail`, whose `[FieldOffset(128)]` puts it at 16 + 128.
+A value type's `instance_size` is its boxed size, and libil2cpp itself subtracts
+`sizeof(Il2CppObject)` both to get a struct's embedded size (`Class::GetValueSize`) and to address a
+field of an unboxed struct (`il2cpp-mono-api.cpp`, `RuntimeFieldInfo.cpp`). All 90,220 fields agree
+with Il2CppInspectorRedux under this rule.
 
-Guards (any failure → `LayoutStatus.Unknown` and a `Degraded` diagnostic):
-- `metadataOffset >= HEADER` for instance fields of reference types
-- `metadataOffset + sizeof(fieldType) <= InstanceSize`
-- offsets strictly increasing within a type after sorting (overlaps mean `[FieldOffset]`
-  explicit layout — legal, but we must emit a `union`-ish representation or degrade; degrade for
-  now and revisit in M7)
-- `Offset == -1` / `0xFFFFFFFF` sentinels → `ThreadStatic` storage, not offset 0. **This one has
-  bitten every tool in this space.** Thread-static fields must be accessed via
-  `il2cpp_field_get_value`, never by offset.
+### 4.1 Guards
+
+Any failure → `LayoutStatus.Unknown`, the offending field's `Offset` null, and a `Degraded`
+diagnostic (`IL2220`–`IL2227`, one per code per run):
+- `metadataOffset >= HEADER` for instance fields — of classes **and** value types (both are in the
+  boxed convention, so a smaller value is negative once adjusted)
+- `metadataOffset + sizeof(fieldType) <= InstanceSize` (and a field of unknown size must at least
+  start inside it)
+- an instance field must start at or after its base type's `InstanceSize` (MSVC never reuses a base
+  class's tail padding; Ethyrial: 36,911 fields, no violation)
+- no overlaps within a type after sorting (overlaps mean `[FieldOffset]` explicit layout — legal,
+  but we must emit a `union`-ish representation or degrade; degrade for now and revisit in M7).
+  Each overlapping field keeps its own, correct, offset. Explicit layout *without* overlaps
+  (padding gaps only, like `PaddedHeadAndTail`) is `Exact`.
+- a usable size record and an offset for every instance field; no by-value or inheritance cycle; a
+  resolvable base type.
+
+A static whose offset lies outside `static_fields_size` loses its offset (`IL2225`); statics don't
+affect `LayoutStatus`, which describes the instance `Fields` struct.
+
+**Thread statics.** The binary does **not** use `-1` as the sentinel. A thread-static field's
+`fieldOffsets` entry is `0x80000000 | offsetInThreadStaticBlock` (libil2cpp's
+`THREAD_LOCAL_STATIC_MASK`); `MetadataCache::GetFieldOffsetFromIndexLocked` tests `offset < 0`,
+records the low 31 bits privately and stores `THREAD_STATIC_FIELD_OFFSET` (-1) in the runtime
+`FieldInfo` — so `-1` is what you see *at runtime*, and in the binary only on open generic
+definitions. Ethyrial has 34 thread statics: `0x80000000`/`…08`/`…10`/`…18`, plus four `0xFFFFFFFF`
+on generic definitions. So: a **static** field with a negative raw offset → `ThreadStatic`, offset
+null. **This one has bitten every tool in this space** (Il2CppInspectorRedux reads the offsets as
+`uint` and never flags them). Thread-static fields must be accessed via `il2cpp_field_get_value`,
+never by offset.
+
+### 4.2 Sizes, and how status propagates
+
+Field sizes follow libil2cpp's `FieldLayout::GetTypeSizeAndAlignment` (`Model/Layout/FieldSizes`,
+public so the emitter can reuse it): primitives by kind; references, pointers, arrays and byrefs 8;
+an enum its underlying primitive (also as a generic instance, for an enum nested in a generic type);
+a by-value struct `InstanceSize - 16`. Unknown — and so `Approximate` — for a generic parameter, a
+generic instance of a struct (`Nullable<int>`, `KeyValuePair<K,V>`: its size depends on its
+arguments), an open generic struct, or anything opaque.
+
+A type's own verdict is the worst of its fields'. A by-value struct field whose struct is not
+`Exact` makes the container at best `Approximate` (the struct's size is still exact, but it can't be
+embedded as an exact struct). Then `TypeSymbol.Layout` = worst(own verdict, base type's `Layout`):
+instance offsets are absolute from the object's start, so a flattened `Fields` struct (doc 13 Q1's
+leaning) is only exact if every inherited field is. The calculator also returns the own verdict
+alone (`TypeLayout.OwnStatus`) for M4, in case Q1 is decided the other way.
+
+Ethyrial (all 20,999 types): 17,433 `Exact`; 3,534 `Approximate` — 1,383 open generic
+definitions, 931 with a field of unknown size (mostly generic struct instances) or a non-`Exact`
+by-value struct, and 1,220 whose own fields are exact but whose base type is not (mostly
+generic-instance bases); 32 `Unknown`, every one an explicit-layout union such as
+`UnityEngine.Color32`.
 
 ## 5. `RequiresRealMethodInfo`
 
@@ -582,7 +633,7 @@ reported once per colliding group. Ethyrial has none.
 |---|---|---|---|
 | I-1 IR record types + `symbols.json` writer/reader | M | — | Round-trips losslessly; schema versioned |
 | I-2 Indices + type-reference resolution | M | doc 05 | Resolves every `Il2CppType` in a fixture with no `Opaque` fallbacks |
-| I-3 Field offset adjustment + guards | M | I-2, **S-2** | Offsets match a known-good dump for 500 sampled fields |
+| I-3 Field offset adjustment + guards | M | I-2, **S-2** | Offsets match a known-good dump for 500 sampled fields (met on Ethyrial, M3: 508 sampled fields in `tests/Il2Zig.Tests.Unit/RealGame/ethyrial-field-layout.tsv`, and all 90,220 fields in a one-off full comparison, agree with Il2CppInspectorRedux) |
 | I-4 Method kind classification | S | I-2 | Getters/setters/ctors/operators classified correctly on a fixture |
 | I-5 `RequiresRealMethodInfo` | S | I-4 | Shared-code detection finds the known shared groups in a fixture |
 | I-6 Naming: sanitisation + escaping | M | — | Nasty-name corpus (100 hand-picked obfuscated names) round-trips through `zig fmt` |
