@@ -224,6 +224,121 @@ public class CSharpSignaturesTests
         Assert.Equal("public float health", CSharpSignatures.OfField(f, ctx));
     }
 
+    // ---- coordinator review (M4 track B, 94d27f6), item 2: modifier bugs -----------------------
+
+    [Fact]
+    public void ImplicitInterfaceImplementation_VirtualNewSlotFinal_PrintsNoModifier()
+    {
+        // public void Dispose() implementing IDisposable implicitly compiles to
+        // Virtual|NewSlot|Final with no Abstract -- C# source has no keyword for this at all.
+        var type = Type("Game.dll", "Game", "Foo", "Game_Foo");
+        var m = Method(type.Id, "Dispose", "Dispose", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Final);
+        var withM = type.WithMethods(m.Id);
+        var ctx = ContextOf(BuildModel(Img, withM), [m]);
+
+        Assert.Equal("public void Dispose()", CSharpSignatures.OfMethod(m, ctx));
+    }
+
+    [Fact]
+    public void GenuineVirtual_NewSlot_PrintsVirtual()
+    {
+        var type = Type("Game.dll", "Game", "Foo", "Game_Foo");
+        var m = Method(type.Id, "Attack", "Attack", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot);
+        var withM = type.WithMethods(m.Id);
+        var ctx = ContextOf(BuildModel(Img, withM), [m]);
+
+        Assert.Equal("public virtual void Attack()", CSharpSignatures.OfMethod(m, ctx));
+    }
+
+    [Fact]
+    public void Override_ReusesSlot_PrintsOverride_AndSealedOverride()
+    {
+        var type = Type("Game.dll", "Game", "Foo", "Game_Foo");
+        var plain = Method(type.Id, "Attack", "Attack", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual, disambiguator: 1);
+        var sealedOverride = Method(type.Id, "Defend", "Defend", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final, disambiguator: 2);
+        var withM = type.WithMethods(plain.Id, sealedOverride.Id);
+        var ctx = ContextOf(BuildModel(Img, withM), [plain, sealedOverride]);
+
+        Assert.Equal("public override void Attack()", CSharpSignatures.OfMethod(plain, ctx));
+        Assert.Equal("public sealed override void Defend()", CSharpSignatures.OfMethod(sealedOverride, ctx));
+    }
+
+    [Fact]
+    public void InterfaceMethod_PrintsNoAccessModifier_NoAbstractOrVirtual()
+    {
+        var iface = Type("Game.dll", "Game", "IFoo", "Game_IFoo", kind: TypeKind.Interface,
+            attributes: TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
+        var m = Method(iface.Id, "DoThing", "DoThing", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Abstract);
+        var withM = iface.WithMethods(m.Id);
+        var ctx = ContextOf(BuildModel(Img, withM), [m]);
+
+        Assert.Equal("void DoThing()", CSharpSignatures.OfMethod(m, ctx));
+    }
+
+    [Fact]
+    public void InterfaceStaticMethod_KeepsStaticKeyword()
+    {
+        var iface = Type("Game.dll", "Game", "IFoo", "Game_IFoo", kind: TypeKind.Interface,
+            attributes: TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
+        var m = Method(iface.Id, "Create", "Create", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Static);
+        var withM = iface.WithMethods(m.Id);
+        var ctx = ContextOf(BuildModel(Img, withM), [m]);
+
+        Assert.Equal("static void Create()", CSharpSignatures.OfMethod(m, ctx));
+    }
+
+    [Fact]
+    public void ExplicitInterfaceImplementation_PrintsInterfaceQualifiedName_NoAccessModifier()
+    {
+        var type = Type("Game.dll", "Game", "Foo", "Game_Foo");
+        var m = Method(type.Id, "System.IDisposable.Dispose", "System_IDisposable_Dispose", VoidT, [],
+            attributes: MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Final);
+        var withM = type.WithMethods(m.Id);
+        var ctx = ContextOf(BuildModel(Img, withM), [m]);
+
+        Assert.Equal("void IDisposable.Dispose()", CSharpSignatures.OfMethod(m, ctx));
+    }
+
+    [Fact]
+    public void ExplicitInterfacePropertyImplementation_PrintsInterfaceQualifiedPropertyName()
+    {
+        var type = Type("Game.dll", "Game", "Foo", "Game_Foo");
+        var m = Method(type.Id, "System.Collections.IEnumerator.get_Current", "System_Collections_IEnumerator_get_Current",
+            new TypeRef.Definition(TypeId("mscorlib.dll", "System.Object")), [],
+            kind: MethodKind.Getter,
+            attributes: MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Final);
+        var objType = Type("mscorlib.dll", "System", "Object", "System_Object");
+        var withM = type.WithMethods(m.Id);
+        var ctx = ContextOf(BuildModel(Img, withM, objType), [m]);
+
+        Assert.Equal("object IEnumerator.Current { get; }", CSharpSignatures.OfMethod(m, ctx));
+    }
+
+    [Fact]
+    public void NewVirtual_HidingBaseMember_PrintsNewVirtual()
+    {
+        var baseType = Type("Game.dll", "Game", "Base", "Game_Base");
+        var baseMethod = Method(baseType.Id, "Attack", "Attack", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot, disambiguator: 1);
+        var withBaseM = baseType.WithMethods(baseMethod.Id);
+
+        var derivedType = Type("Game.dll", "Game", "Derived", "Game_Derived", baseType: new TypeRef.Definition(baseType.Id));
+        var hiding = Method(derivedType.Id, "Attack", "Attack", VoidT, [],
+            attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot, disambiguator: 2);
+        var withDerivedM = derivedType.WithMethods(hiding.Id);
+
+        var model = BuildModel(Img, withBaseM, withDerivedM);
+        var ctx = ContextOf(model, [baseMethod, hiding]);
+
+        Assert.Equal("public new virtual void Attack()", CSharpSignatures.OfMethod(hiding, ctx));
+    }
+
     [Fact]
     public void Delegate_UsesInvokeSignature()
     {

@@ -189,10 +189,23 @@ public static class CSharpSignatures
             return "static " + (declaringType is null ? method.Name : SimpleTypeName(declaringType)) + "()";
         }
 
+        // Coordinator review (M4 track B, 94d27f6), item 2c: an explicit interface implementation
+        // (`void IDisposable.Dispose()`) is private, final, newslot and virtual in metadata, and its
+        // Name is the compiler-synthesised "Namespace.Interface.Member" form — never a valid C#
+        // identifier on its own (it contains dots). C# source shows no access modifier at all for
+        // these, only the interface-qualified member name.
+        var (explicitIface, explicitMember) = SplitExplicitInterfaceMember(method.Name);
+        var isExplicitImpl = !isInterface && explicitIface is not null
+            && method.Kind is not (MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.Operator);
+
         var sb = new StringBuilder();
-        if (!isInterface)
+        if (isExplicitImpl)
         {
-            AppendMethodModifiers(sb, method);
+            // no modifier at all
+        }
+        else if (!isInterface)
+        {
+            AppendMethodModifiers(sb, method, declaringType, ctx);
         }
         else if ((method.Attributes & MethodAttributes.Static) != 0)
         {
@@ -228,10 +241,48 @@ public static class CSharpSignatures
             }
         }
 
-        sb.Append(TypeName(method.ReturnType, ctx)).Append(' ').Append(method.Name);
+        sb.Append(TypeName(method.ReturnType, ctx)).Append(' ');
+        if (isExplicitImpl)
+        {
+            sb.Append(explicitIface).Append('.').Append(explicitMember);
+        }
+        else
+        {
+            sb.Append(method.Name);
+        }
+
         AppendGenericParams(sb, method.GenericParameters);
         AppendParameterList(sb, method.Parameters, ctx);
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Splits a compiler-synthesised explicit-interface-implementation method name
+    /// (<c>"System.IDisposable.Dispose"</c>) into the interface's short name (<c>"IDisposable"</c> —
+    /// the last dot-separated segment before the member) and the member name (<c>"Dispose"</c>).
+    /// Returns <see langword="null"/> for the interface half when <paramref name="rawName"/> has no
+    /// dot — every ordinary C# member name (including operators, property/event accessors, and
+    /// <c>.ctor</c>/<c>.cctor</c>, which are handled before this is ever consulted).
+    /// </summary>
+    /// <remarks>
+    /// Heuristic, not a model lookup: this only has the raw dotted string to work with, not the
+    /// declaring type's resolved <c>Interfaces</c> list, so a namespace that itself contains a `.`-free
+    /// segment structure ambiguous with a nested-interface name could misparse. Good enough for a doc
+    /// comment (never affects codegen correctness) and matches doc 07 §8's own worked example.
+    /// </remarks>
+    private static (string? Interface, string Member) SplitExplicitInterfaceMember(string rawName)
+    {
+        var lastDot = rawName.LastIndexOf('.');
+        if (lastDot < 0)
+        {
+            return (null, rawName);
+        }
+
+        var member = rawName[(lastDot + 1)..];
+        var beforeLastDot = rawName[..lastDot];
+        var secondLastDot = beforeLastDot.LastIndexOf('.');
+        var ifaceSimple = secondLastDot < 0 ? beforeLastDot : beforeLastDot[(secondLastDot + 1)..];
+        return (ifaceSimple, member);
     }
 
     /// <summary>A type as C# spells it at a use site: <c>List&lt;int&gt;</c>, <c>ref int</c>, <c>string[]</c>.</summary>
@@ -306,22 +357,34 @@ public static class CSharpSignatures
     private static string OfPropertyAccessor(MethodSymbol method, EmitContext ctx, bool isInterface)
     {
         var isGetter = method.Kind == MethodKind.Getter;
-        var propertyName = method.Name.Length > 4 ? method.Name[4..] : method.Name;
+        var (explicitIface, rawAccessorName) = SplitExplicitInterfaceMember(method.Name);
+        var isExplicitImpl = !isInterface && explicitIface is not null;
+        var propertyName = rawAccessorName.Length > 4 ? rawAccessorName[4..] : rawAccessorName;
         var propertyType = isGetter
             ? method.ReturnType
             : method.Parameters.Length > 0 ? method.Parameters[^1].Type : method.ReturnType;
 
         var sb = new StringBuilder();
-        if (!isInterface)
+        if (isExplicitImpl)
         {
-            AppendMethodModifiers(sb, method);
+            // no modifier at all — same rationale as OfMethod's explicit-interface-implementation case.
+        }
+        else if (!isInterface)
+        {
+            AppendMethodModifiers(sb, method, ctx.TryType(method.DeclaringType), ctx);
         }
         else if ((method.Attributes & MethodAttributes.Static) != 0)
         {
             sb.Append("static ");
         }
 
-        sb.Append(TypeName(propertyType, ctx)).Append(' ').Append(propertyName);
+        sb.Append(TypeName(propertyType, ctx)).Append(' ');
+        if (isExplicitImpl)
+        {
+            sb.Append(explicitIface).Append('.');
+        }
+
+        sb.Append(propertyName);
         sb.Append(isGetter ? " { get; }" : " { set; }");
         return sb.ToString();
     }
@@ -351,7 +414,7 @@ public static class CSharpSignatures
         }
     }
 
-    private static void AppendMethodModifiers(StringBuilder sb, MethodSymbol method)
+    private static void AppendMethodModifiers(StringBuilder sb, MethodSymbol method, TypeSymbol? declaringType, EmitContext ctx)
     {
         var visibility = method.Attributes & MethodAttributes.MemberAccessMask;
         if (MethodVisibility(visibility) is { Length: > 0 } mv)
@@ -372,12 +435,43 @@ public static class CSharpSignatures
 
         if (isAbstract)
         {
+            // Coordinator review (M4 track B, 94d27f6), item 2c: NewSlot on an abstract method means
+            // it takes a fresh vtable slot — i.e. it is not overriding anything. If a same-named,
+            // same-arity instance member already exists somewhere up the base-type chain, that fresh
+            // slot is C#'s `new` (hiding, not overriding): `public new abstract void Foo();`.
+            if (isNewSlot && HidesBaseMember(method, declaringType, ctx))
+            {
+                sb.Append("new ");
+            }
+
             sb.Append("abstract ");
         }
         else if (isVirtual)
         {
-            if (isNewSlot)
+            if (isNewSlot && isFinal)
             {
+                // Coordinator review (M4 track B, 94d27f6): Virtual|NewSlot|Final with no Abstract
+                // is how the C# compiler emits an *ordinary*, non-virtual method that happens to
+                // implicitly implement an interface member (`public void Dispose()` on a type that
+                // implements IDisposable) — the CLR requires every interface method to occupy a
+                // vtable slot, so the compiler adds these three flags invisibly. C# source has no
+                // keyword for this at all; printing "virtual" here would be a lie the user cannot
+                // see in their own source. The other three NewSlot/Virtual/Final combinations really
+                // are what they say: `virtual` (NewSlot only), `sealed override` (Final only, no
+                // NewSlot — reusing the base slot but forbidding further overrides), and `override`
+                // (neither — reusing the base slot, still overridable).
+            }
+            else if (isNewSlot)
+            {
+                // A first-time `virtual` introduction and a `new virtual` (hiding a same-named base
+                // member instead of overriding it) are both NewSlot|Virtual in IL — the only way to
+                // tell them apart is whether the base type chain actually declares a same-named,
+                // same-arity instance member.
+                if (HidesBaseMember(method, declaringType, ctx))
+                {
+                    sb.Append("new ");
+                }
+
                 sb.Append("virtual ");
             }
             else if (isFinal)
@@ -389,6 +483,49 @@ public static class CSharpSignatures
                 sb.Append("override ");
             }
         }
+    }
+
+    /// <summary>
+    /// True when some type in <paramref name="declaringType"/>'s base-type chain declares an
+    /// instance member with the same name and parameter count as <paramref name="method"/> — the
+    /// signal C# source uses the <c>new</c> keyword for (hiding rather than overriding). A
+    /// name/arity match, not full parameter-type equality: good enough to decide whether <c>new</c>
+    /// belongs in a doc comment, never used for codegen. Only <see cref="TypeRef.Definition"/> and
+    /// <see cref="TypeRef.GenericInstance"/> base types are walked (an unresolved/opaque base type
+    /// stops the walk rather than guessing).
+    /// </summary>
+    private static bool HidesBaseMember(MethodSymbol method, TypeSymbol? declaringType, EmitContext ctx)
+    {
+        var baseRef = declaringType?.BaseType;
+        for (var guard = 0; baseRef is not null && guard < 64; guard++)
+        {
+            var baseId = baseRef switch
+            {
+                TypeRef.Definition d => d.Id,
+                TypeRef.GenericInstance gi => gi.Open,
+                _ => (TypeId?)null,
+            };
+
+            if (baseId is not { } id || ctx.TryType(id) is not { } baseType)
+            {
+                return false;
+            }
+
+            foreach (var mid in baseType.Methods)
+            {
+                var m = ctx.Method(mid);
+                if (string.Equals(m.Name, method.Name, StringComparison.Ordinal)
+                    && m.Parameters.Length == method.Parameters.Length
+                    && (m.Attributes & MethodAttributes.Static) == 0)
+                {
+                    return true;
+                }
+            }
+
+            baseRef = baseType.BaseType;
+        }
+
+        return false;
     }
 
     private static string? FieldVisibility(FieldAttributes mask) => mask switch
