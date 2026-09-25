@@ -50,4 +50,21 @@ internal static class TestPaths
     /// </summary>
     public static string RealEthyrialMetadataRowsPath =>
         Path.Combine(RepoRoot, "tests", "Il2Zig.Tests.Unit", "RealGame", "ethyrial-metadata-rows.tsv");
+
+    /// <summary>
+    /// 508 fields of 88 Ethyrial types (classes, structs, enums, statics, thread statics, literals,
+    /// nested structs, an explicit-layout union, open generics) with Il2CppInspectorRedux 2026.2's
+    /// independently computed offsets and instance sizes — I-3's acceptance sample (doc 06 §8). The
+    /// header comment states Redux's reference point for each storage class.
+    /// </summary>
+    public static string RealEthyrialFieldLayoutPath =>
+        Path.Combine(RepoRoot, "tests", "Il2Zig.Tests.Unit", "RealGame", "ethyrial-field-layout.tsv");
+
+    /// <summary>
+    /// 275 decoded <c>fieldDefaultValues</c>/<c>parameterDefaultValues</c> rows from Ethyrial, each
+    /// cross-checked against Il2CppInspectorRedux 2026.2 (see the file's header for the one documented
+    /// disagreement, where libil2cpp's reading is used).
+    /// </summary>
+    public static string RealEthyrialDefaultValuesPath =>
+        Path.Combine(RepoRoot, "tests", "Il2Zig.Tests.Unit", "RealGame", "ethyrial-default-values.tsv");
 }
