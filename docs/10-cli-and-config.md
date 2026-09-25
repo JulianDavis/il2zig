@@ -9,7 +9,7 @@
 ```
 il2zig generate   [inputs] [filters] [output]    generate or regenerate a project
 il2zig inspect    [inputs]                       identify, validate, report — write nothing
-il2zig symbols    [inputs] [filters] -o x.json   emit symbols.json only
+il2zig symbols    [inputs] [filters] -o x.json   emit symbols.json only (§2a)
 il2zig diff       a.json b.json                  drift report between two symbol models
 il2zig schema import --unity <dir>               derive a version schema from a Unity install
 il2zig schema list                               known schemas + what verified them
@@ -68,6 +68,48 @@ one because none of them are set in that example; every field is `null`/absent w
 
 All of these are persisted to `il2zig.toml` on first generation, so subsequent runs are just
 `il2zig generate` in the project directory.
+
+**`--preset` supplies `include`/`exclude`/`depth`** (decided M3). Each preset's values are in
+[doc 06 §6.1](06-symbol-model.md#61-presets-and-q4s-decision), e.g. `all` means `depth transitive` and
+no excludes. An explicit `--include`/`--exclude`/`--depth` wins, whatever order the flags are in.
+`--images` replaces only the preset's image rule. `--preset custom` is legal only with `--images`
+(`IL2243` otherwise).
+
+## 2a. `symbols`
+
+```
+il2zig symbols --game "C:\Steam\steamapps\common\SomeGame" -o symbols.json
+il2zig symbols --binary GameAssembly.dll --metadata global-metadata.dat --preset all -o all.json
+```
+
+Runs ingest → metadata → resolve → model → naming (over the unfiltered model) → filter, and
+writes `symbols.json` (lossless, `SymbolsJson`). Written in M3. What the doc left open, decided
+then:
+
+- **Flags.** It accepts the §2 inputs, the version/discovery overrides, the filters,
+  `--overload-naming` (it changes the names in the JSON), and `-o <file>` / `--out <file>` for the
+  output **file**. The project-only output flags (`--name`, `--process`, `--max-decls-per-file`,
+  `--no-hooks`, `--zhook`, `--keep-lib`, `--dry-run`) are rejected with `IL2261`. `symbols` does
+  not read or write `il2zig.toml`.
+- **Overrides that do nothing yet are refused, not ignored.** `--decrypt`, `--force-version`,
+  `--code-registration` and `--metadata-registration` are refused with `IL2000` (exit 1), because
+  nothing downstream implements them. `--field-offset-mode` is passed to discovery.
+  `--allow-low-confidence` is accepted, but discovery either validates a candidate or fails, so it
+  has nothing to let through yet.
+- **Inputs.** It needs `-o` and both files: `--game`, or `--binary` together with `--metadata`
+  (`IL2263`). `--binary` together with `--metadata` is used as given. `--game` with only one of
+  them overrides that one: `--metadata` is paired with the directory's `GameAssembly.dll`, and
+  `--binary` with the metadata the scan finds.
+- **Output.** The JSON's `diagnostics` holds every diagnostic of the run (metadata, resolve,
+  build, naming), not only the model builder's. The file is written to a temp file beside the
+  target and renamed over it, so a failed run leaves no partial file and keeps a previous one
+  (`IL2300`, exit 6).
+- **Console.** Diagnostics at `Warning` and above go to stderr in §6's format. `Info` is counted
+  but not printed (doc 03 §4.1, and there is no `-v` yet). A summary goes to stdout: inputs with
+  hashes, registration, model counts, `LayoutStatus` counts, per-`Emission` type counts, output
+  path and size, and elapsed time.
+- **Exit codes** are §5's. Any stage-3 failure is 5, as it is for `inspect`, including `IL2150`
+  (ambiguous field-offset mode) and `IL2151` (TypeIndex width mismatch).
 
 ## 3. `il2zig.toml`
 
@@ -183,6 +225,14 @@ Code ranges, fixed:
 | `IL2200`–`IL2299` | Symbol model / naming |
 | `IL2300`–`IL2399` | Emit |
 | `IL2400`–`IL2499` | Regeneration / drift |
+
+There is no range for the CLI itself. `IL2000` (a command or flag this build cannot honour yet, or
+an unknown command) sits just below the metadata range and lives in `Il2Zig.Cli/CliDiagnosticCodes.cs`.
+Argument errors use the config codes in the symbol-model block: `IL2243`/`IL2244` for a bad
+preset or depth, and `IL2261`–`IL2263` for an unknown flag, a bad value, or a missing argument.
+
+`inspect` still prints `Diagnostic.ToString()` (`IL2020 message [context]`) rather than the
+format above; `symbols` uses the format above.
 
 Rules: every code appears in exactly one place in the source; every code has a test that triggers
 it; every `Error` and `Degraded` code has a **suggestion line** telling you what to do next. A

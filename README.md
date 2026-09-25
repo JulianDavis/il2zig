@@ -25,7 +25,8 @@ every decision here is downstream of. Changing a design decision wants an
 
 ## Status
 
-M0–M2 are done. M4 is partly done. The next milestone is **M3 (symbol model)**. See
+M0–M2 are done. **M3 (symbol model)** is in progress: `il2zig symbols` runs end to end, and the
+dnSpy spot-check gate is still to do. M4 is partly done. See
 [`docs/12-roadmap.md`](docs/12-roadmap.md) for the milestones,
 [`docs/verified-games.md`](docs/verified-games.md) for what has been checked against a real game,
 and [`docs/spikes/`](docs/spikes/) for what has been measured.
@@ -35,13 +36,17 @@ and [`docs/spikes/`](docs/spikes/) for what has been measured.
 | M0 — foundations, fixture forge, spikes | Done |
 | M1 — metadata reader (v39) | Done. Every row of the six bound tables matches Il2CppInspectorRedux on Ethyrial |
 | M2 — binary discovery and method RVAs | Done. All 119,263 method code addresses match Il2CppInspectorRedux |
-| M3 — symbol model | Not started |
+| M3 — symbol model | Model, naming, filtering, field layout and `il2zig symbols` are done. Ethyrial's whole model (20,999 types, 135,617 methods, 90,220 fields) is written in about 8 s. The gate, a 20-type spot check against dnSpy, is not done yet |
 | M4 — first working DLL | Runtime library, templates, injector and compile gate are done. The emitter and `generate` are not |
 
 What runs today is `il2zig inspect --metadata <global-metadata.dat>` and `il2zig inspect --game
 <dir>` (or `--binary`). Together they report inputs, schema, resolved index widths, table counts,
-registration discovery and method resolution. `generate` and the other commands still report
-`IL2000 not implemented`.
+registration discovery and method resolution.
+
+`il2zig symbols --game <dir> -o symbols.json` (or `--binary` with `--metadata`) builds the whole
+symbol model and writes it as `symbols.json`, with the filter flags `--preset`, `--images`,
+`--include`, `--exclude`, `--depth` and `--overload-naming` (doc 10 §2a). `generate`, `diff` and
+`schema` still report `IL2000 not implemented`.
 
 ## Layout
 
