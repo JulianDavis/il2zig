@@ -23,7 +23,8 @@ public static partial class DiagnosticCodes
 
     /// <summary>Doc 06 §4 guard: two instance fields overlap — <c>[FieldOffset]</c> explicit layout
     /// (a union). Legal, but not representable yet (M7), so the type degrades to
-    /// <see cref="LayoutStatus.Unknown"/>. Each field's own offset is still correct and kept.</summary>
+    /// <see cref="LayoutStatus.Unknown"/>. Each field's own offset is still correct and kept. A
+    /// <c>Warning</c>, not <c>Degraded</c>: an expected, known-unsupported feature, not a data problem.</summary>
     public const string LayoutFieldsOverlap = "IL2222";
 
     /// <summary>An instance field starts before its base type's <c>instance_size</c> ends — it would
@@ -42,8 +43,8 @@ public static partial class DiagnosticCodes
     /// instance <c>Fields</c> struct).</summary>
     public const string LayoutStaticOutOfRange = "IL2225";
 
-    /// <summary>A by-value struct cycle (<c>struct A { B b; } struct B { A a; }</c>) or an
-    /// inheritance cycle. IL2CPP itself refuses to load such a type, so seeing one means the input is
+    /// <summary>An inheritance cycle (<c>class A : B</c>, <c>class B : A</c>). IL2CPP itself
+    /// refuses to load such a type, so seeing one means the input is
     /// corrupt. Every type on the cycle is <see cref="LayoutStatus.Unknown"/>.</summary>
     public const string LayoutCycle = "IL2226";
 

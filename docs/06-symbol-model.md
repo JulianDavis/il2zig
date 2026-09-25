@@ -87,14 +87,22 @@ enum LayoutStatus { Exact, Approximate, Unknown }
 
 `LayoutStatus` drives a critical emitter decision (doc 07 §4.4):
 
-- **`Exact`** — all field offsets known and consistent with `InstanceSize`, **inherited fields
-  included** (the base type chain is `Exact` too; see §4.2). Emit a real `extern struct` with
-  padding.
-- **`Approximate`** — an open generic type, a type with fields whose types are unknown-size, a type
-  embedding a struct by value whose own layout is not `Exact`, or a type whose base is not `Exact`
-  (including any generic-instance base, `class Foo : Bar<int>`). Emit fields we're sure of and stop
-  at the first uncertainty, with an explicit `_unknown_tail: [N]u8`.
-- **`Unknown`** — emit `opaque {}`. Never guess.
+`Layout` is the verdict on the type's **own** declared instance fields (decided M3, coordinator
+review): are their offsets and sizes all known and consistent with `InstanceSize`? Instance offsets
+are absolute from the object's start, so a type's own offsets are exact whatever its base is, and
+the base's status does not propagate — not even from a generic-instance base (`class Foo :
+Bar<int>`), whose own size is unknown but whose region simply ends where `Foo`'s first field starts.
+A **flattened** `Fields` struct (doc 13 Q1's leaning) needs every type on the base chain to be
+`Exact`; composing that along the chain is the emitter's job (M4), which can also pad an unknown
+inherited region up to the first own field / the base's `InstanceSize`.
+
+- **`Exact`** — all own field offsets and sizes known and consistent with `InstanceSize`. Emit a
+  real `extern struct` with padding. A by-value field whose struct type is itself not `Exact` still
+  has an exact size, so it does not demote its container (doc 07 §4.4 says how it is rendered).
+- **`Approximate`** — an open generic type, or a type with fields whose types are unknown-size
+  (generic parameters, generic struct instances). Emit fields we're sure of and stop at the first
+  uncertainty, with an explicit `_unknown_tail: [N]u8`.
+- **`Unknown`** — emit `opaque {}`. Never guess. (A guard failed — §4.1.)
 
 ### 1.2 Fields
 
@@ -359,19 +367,22 @@ with Il2CppInspectorRedux under this rule.
 ### 4.1 Guards
 
 Any failure → `LayoutStatus.Unknown`, the offending field's `Offset` null, and a `Degraded`
-diagnostic (`IL2220`–`IL2227`, one per code per run):
+diagnostic (`IL2220`–`IL2227`, one per code per run) — except overlapping fields, which are a
+`Warning` (`IL2222`): explicit layout is an expected, known-unsupported feature, and `Degraded`
+(exit code 3) must keep meaning "something went wrong":
 - `metadataOffset >= HEADER` for instance fields — of classes **and** value types (both are in the
   boxed convention, so a smaller value is negative once adjusted)
 - `metadataOffset + sizeof(fieldType) <= InstanceSize` (and a field of unknown size must at least
   start inside it)
-- an instance field must start at or after its base type's `InstanceSize` (MSVC never reuses a base
-  class's tail padding; Ethyrial: 36,911 fields, no violation)
+- an instance field must start at or after its base type's `InstanceSize`, when the base is a
+  laid-out definition (MSVC never reuses a base class's tail padding; Ethyrial: 36,911 fields, no
+  violation). A generic-instance base has no fixed size, so there is nothing to check.
 - no overlaps within a type after sorting (overlaps mean `[FieldOffset]` explicit layout — legal,
   but we must emit a `union`-ish representation or degrade; degrade for now and revisit in M7).
   Each overlapping field keeps its own, correct, offset. Explicit layout *without* overlaps
   (padding gaps only, like `PaddedHeadAndTail`) is `Exact`.
-- a usable size record and an offset for every instance field; no by-value or inheritance cycle; a
-  resolvable base type.
+- a usable size record and an offset for every instance field; no inheritance cycle; a resolvable
+  base type.
 
 A static whose offset lies outside `static_fields_size` loses its offset (`IL2225`); statics don't
 affect `LayoutStatus`, which describes the instance `Fields` struct.
@@ -396,18 +407,15 @@ a by-value struct `InstanceSize - 16`. Unknown — and so `Approximate` — for 
 generic instance of a struct (`Nullable<int>`, `KeyValuePair<K,V>`: its size depends on its
 arguments), an open generic struct, or anything opaque.
 
-A type's own verdict is the worst of its fields'. A by-value struct field whose struct is not
-`Exact` makes the container at best `Approximate` (the struct's size is still exact, but it can't be
-embedded as an exact struct). Then `TypeSymbol.Layout` = worst(own verdict, base type's `Layout`):
-instance offsets are absolute from the object's start, so a flattened `Fields` struct (doc 13 Q1's
-leaning) is only exact if every inherited field is. The calculator also returns the own verdict
-alone (`TypeLayout.OwnStatus`) for M4, in case Q1 is decided the other way.
+`TypeSymbol.Layout` is the worst of the type's own fields' verdicts (§1.1). Only an unknown field
+**size** demotes to `Approximate`; a by-value struct whose own layout is not `Exact` has an exact
+size, so its container is unaffected, and the base type's status never propagates.
 
-Ethyrial (all 20,999 types): 17,433 `Exact`; 3,534 `Approximate` — 1,383 open generic
-definitions, 931 with a field of unknown size (mostly generic struct instances) or a non-`Exact`
-by-value struct, and 1,220 whose own fields are exact but whose base type is not (mostly
-generic-instance bases); 32 `Unknown`, every one an explicit-layout union such as
-`UnityEngine.Color32`.
+Ethyrial (all 20,999 types): 18,819 `Exact`; 2,148 `Approximate` — 1,383 open generic
+definitions and 765 types with a field of unknown size (almost all generic struct instances such as
+`Nullable<T>`); 32 `Unknown`, every one an explicit-layout union such as `UnityEngine.Color32`.
+(Before the coordinator's M3 decisions, with nested-struct and base-chain propagation, it was
+17,433 / 3,534 / 32.)
 
 ## 5. `RequiresRealMethodInfo`
 

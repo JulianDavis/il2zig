@@ -90,12 +90,9 @@ public sealed record LayoutTypeInput(
 public sealed record FieldLayout(FieldStorage Storage, int? Offset, int? Size);
 
 /// <summary>The calculator's verdict on one type.</summary>
-/// <param name="Status">What goes into <see cref="TypeSymbol.Layout"/>: the worse of
-/// <paramref name="OwnStatus"/> and the base type's <see cref="Status"/>, so <c>Exact</c> promises that
-/// the <b>whole</b> instance, inherited fields included, is known (doc 13 Q1 leans towards
-/// flattening inherited fields into one <c>Fields</c> struct).</param>
-/// <param name="OwnStatus">The same verdict for this type's declared instance fields alone, ignoring
-/// the base type. Its offsets are absolute, so they stay correct whatever the base is; an emitter
-/// that nests or pads the inherited region instead of flattening it could use this.</param>
+/// <param name="Status">What goes into <see cref="TypeSymbol.Layout"/>: the verdict on this type's
+/// <b>own</b> declared instance fields. Their offsets are absolute, so they are exact whatever the
+/// base type is; the base's status does not propagate. A flattened <c>Fields</c> struct needs every
+/// type on the base chain to be <c>Exact</c>, which the emitter composes (doc 06 §1.1).</param>
 /// <param name="Fields">Parallel to <see cref="LayoutTypeInput.Fields"/>.</param>
-public sealed record TypeLayout(LayoutStatus Status, LayoutStatus OwnStatus, ImmutableArray<FieldLayout> Fields);
+public sealed record TypeLayout(LayoutStatus Status, ImmutableArray<FieldLayout> Fields);

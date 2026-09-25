@@ -313,8 +313,8 @@ named after a reserved member (`token`, `klass`, `M`, `Fields`, `fields`, `Self`
 | Item | Value |
 |---|---|
 | Layout time | ~0.3 s for all 20,999 types |
-| `LayoutStatus` | Exact 17,433 · Approximate 3,534 · Unknown 32 |
-| Guards that fire | only the overlap guard (IL2222): 32 explicit-layout unions (`UnityEngine.Color32`, `System.Variant`, `Decimal+DecCalc+Buf12`, …); no offset below the header, past `instance_size`, inside a base type, or missing |
+| `LayoutStatus` | Exact 18,819 · Approximate 2,148 · Unknown 32 (own-fields verdict, M3 coordinator decision) |
+| Guards that fire | only the overlap guard (IL2222, a Warning): 32 explicit-layout unions (`UnityEngine.Color32`, `System.Variant`, `Decimal+DecCalc+Buf12`, …); no offset below the header, past `instance_size`, inside a base type, or missing |
 | Storage | 34 thread-static fields (raw `0x80000000`–`0x80000018`, four `0xFFFFFFFF` on generic definitions), 19,637 literals |
 | Redux cross-check | all 90,220 field offsets and 20,999 instance sizes agree (one-off full run); 508 fields of 88 types committed as `ethyrial-field-layout.tsv` |
 | `fieldDefaultValues` | 20,071 rows: 19,637 literal constants + 434 field-RVA initialiser rows; 0 failures. Every literal has exactly one row; `HasDefault` is set on exactly the literals |

@@ -195,10 +195,11 @@ public class FieldLayoutCalculatorTests
         Assert.Equal(12, mover.Fields[0].Size);
     }
 
-    /// <summary>UnityEngine.Color32 is an explicit-layout union (rgba overlaps r/g/b/a). Its size is
-    /// still exact, but a container can't embed it as an exact struct.</summary>
+    /// <summary>UnityEngine.Color32 is an explicit-layout union (rgba overlaps r/g/b/a), so it is
+    /// Unknown itself. Its size is still exact, so a container's offsets and sizes are all known and
+    /// the container stays Exact; the emitter renders the field as bytes (doc 07 §4.4).</summary>
     [Fact]
-    public void ByValueStruct_ThatIsNotExact_MakesTheContainerAtBestApproximate()
+    public void ByValueStruct_ThatIsNotExact_DoesNotDemoteTheContainer()
     {
         var (layouts, _) = Compute(
             Struct("UnityEngine.Color32", 20, Inst("rgba", I32, 16), Inst("r", I8, 16), Inst("g", I8, 17), Inst("b", I8, 18), Inst("a", I8, 19)),
@@ -206,7 +207,7 @@ public class FieldLayoutCalculatorTests
 
         Assert.Equal(LayoutStatus.Unknown, layouts[Id("UnityEngine.Color32")].Status);
         var tint = layouts[Id("Game.Tint")];
-        Assert.Equal(LayoutStatus.Approximate, tint.Status);
+        Assert.Equal(LayoutStatus.Exact, tint.Status);
         Assert.Equal(4, tint.Fields[0].Size);
         Assert.Equal(0, tint.Fields[0].Offset);
     }
@@ -237,7 +238,7 @@ public class FieldLayoutCalculatorTests
     }
 
     [Fact]
-    public void Inheritance_DerivedFieldsFollowTheBase_AndStatusIsTheWorseOfOwnAndBase()
+    public void Inheritance_StatusIsTheTypesOwnVerdict_TheBaseDoesNotPropagate()
     {
         var nullableInt = new TypeRef.GenericInstance(Id("System.Nullable`1"), [I32]);
         var (layouts, bag) = Compute(
@@ -245,15 +246,26 @@ public class FieldLayoutCalculatorTests
             Class("Game.Base", 32, Inst("maybe", nullableInt, 16), Inst("id", I32, 24)),
             Type("Game.Derived", TypeKind.Class, 40, Def("Game.Base"), fields: [Inst("extra", I64, 32)]));
 
+        Assert.Equal(LayoutStatus.Approximate, layouts[Id("Game.Base")].Status);
         var derived = layouts[Id("Game.Derived")];
-        Assert.Equal(LayoutStatus.Exact, derived.OwnStatus);
-        Assert.Equal(LayoutStatus.Approximate, derived.Status);
+        Assert.Equal(LayoutStatus.Exact, derived.Status);
         Assert.Equal(16, derived.Fields[0].Offset);
         Assert.Empty(DegradedCodes(bag));
     }
 
     [Fact]
-    public void GenericInstanceBase_MakesTheDerivedTypeApproximate()
+    public void Inheritance_AnUnknownBaseDoesNotPropagateEither()
+    {
+        var (layouts, _) = Compute(
+            Class("Game.Base", 24, Inst("a", I32, 8)), // below the header: Unknown
+            Type("Game.Derived", TypeKind.Class, 32, Def("Game.Base"), fields: [Inst("b", I64, 24)]));
+
+        Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.Base")].Status);
+        Assert.Equal(LayoutStatus.Exact, layouts[Id("Game.Derived")].Status);
+    }
+
+    [Fact]
+    public void GenericInstanceBase_DoesNotDemote()
     {
         var (layouts, bag) = Compute(
             Type("Game.Singleton`1", TypeKind.Class, 0, Def("System.Object"), generic: true),
@@ -261,8 +273,7 @@ public class FieldLayoutCalculatorTests
                 fields: [Inst("state", I32, 16)]));
 
         var manager = layouts[Id("Game.Manager")];
-        Assert.Equal(LayoutStatus.Exact, manager.OwnStatus);
-        Assert.Equal(LayoutStatus.Approximate, manager.Status);
+        Assert.Equal(LayoutStatus.Exact, manager.Status);
         Assert.Equal(0, manager.Fields[0].Offset);
         Assert.Empty(DegradedCodes(bag));
     }
@@ -322,8 +333,9 @@ public class FieldLayoutCalculatorTests
         Assert.Equal(LayoutStatus.Unknown, variant.Status);
         Assert.Equal([8, 8, 8], variant.Fields.Select(f => f.Offset));
         var d = Assert.Single(bag, x => x.Code == DiagnosticCodes.LayoutFieldsOverlap);
-        Assert.Equal(Severity.Degraded, d.Severity);
+        Assert.Equal(Severity.Warning, d.Severity);
         Assert.NotNull(d.Suggestion);
+        Assert.Empty(DegradedCodes(bag)); // explicit layout is expected, not a degradation
     }
 
     [Fact]
@@ -394,11 +406,11 @@ public class FieldLayoutCalculatorTests
     }
 
     [Fact]
-    public void Guard_ByValueStructCycle_IsUnknown_IL2226()
+    public void Guard_InheritanceCycle_IsUnknown_IL2226()
     {
         var (layouts, bag) = Compute(
-            Struct("Game.A", 24, Inst("b", Def("Game.B"), 16)),
-            Struct("Game.B", 24, Inst("a", Def("Game.A"), 16)));
+            Type("Game.A", TypeKind.Class, 16, Def("Game.B")),
+            Type("Game.B", TypeKind.Class, 16, Def("Game.A")));
 
         Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.A")].Status);
         Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.B")].Status);
@@ -408,15 +420,14 @@ public class FieldLayoutCalculatorTests
     }
 
     [Fact]
-    public void Guard_InheritanceCycle_IsUnknown_IL2226()
+    public void Guard_InheritanceCycle_OnlyTheTypesOnTheCycleAreUnknown()
     {
-        var (layouts, bag) = Compute(
+        var (layouts, _) = Compute(
             Type("Game.A", TypeKind.Class, 16, Def("Game.B")),
-            Type("Game.B", TypeKind.Class, 16, Def("Game.A")));
+            Type("Game.B", TypeKind.Class, 16, Def("Game.A")),
+            Type("Game.C", TypeKind.Class, 24, Def("Game.A"), fields: [Inst("x", I32, 16)]));
 
-        Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.A")].Status);
-        Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.B")].Status);
-        Assert.Contains(bag, d => d.Code == DiagnosticCodes.LayoutCycle);
+        Assert.Equal(LayoutStatus.Exact, layouts[Id("Game.C")].Status);
     }
 
     [Fact]
@@ -427,7 +438,6 @@ public class FieldLayoutCalculatorTests
             Type("Game.Lost", TypeKind.Class, 24, Def("Not.In.Model"), fields: [Inst("a", I32, 16)]));
 
         Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.Orphan")].Status);
-        Assert.Equal(LayoutStatus.Exact, layouts[Id("Game.Orphan")].OwnStatus);
         Assert.Equal(LayoutStatus.Unknown, layouts[Id("Game.Lost")].Status);
         var d = Assert.Single(bag, x => x.Code == DiagnosticCodes.LayoutBaseUnresolvable);
         Assert.Equal(Severity.Degraded, d.Severity);

@@ -109,7 +109,7 @@ public class RealGameLayoutTests(EthyrialModelFixture fixture, ITestOutputHelper
     /// the ones recorded in docs/verified-games.md. Pinned to this game build.
     /// </summary>
     [SkippableFact]
-    public void WholeGame_OnlyExplicitLayoutUnionsDegrade()
+    public void WholeGame_NoDegradation_OnlyExplicitLayoutUnionsAreUnknown()
     {
         SkipIfRealGameMissing();
         var (inputs, layouts, bag) = Compute();
@@ -119,12 +119,13 @@ public class RealGameLayoutTests(EthyrialModelFixture fixture, ITestOutputHelper
             output.WriteLine(d.ToString());
         }
 
-        Assert.Equal([DiagnosticCodes.LayoutFieldsOverlap], bag.Where(d => d.Severity == Severity.Degraded).Select(d => d.Code));
+        Assert.DoesNotContain(bag, d => d.Severity >= Severity.Degraded);
+        Assert.Equal(Severity.Warning, Assert.Single(bag, d => d.Code == DiagnosticCodes.LayoutFieldsOverlap).Severity);
         Assert.All(layouts.Values.SelectMany(l => l.Fields), f => Assert.True(f.Offset is null or >= 0));
 
         var byStatus = inputs.GroupBy(i => layouts[i.Id].Status).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(17_433, byStatus[LayoutStatus.Exact]);
-        Assert.Equal(3_534, byStatus[LayoutStatus.Approximate]);
+        Assert.Equal(18_819, byStatus[LayoutStatus.Exact]);
+        Assert.Equal(2_148, byStatus[LayoutStatus.Approximate]);
         Assert.Equal(32, byStatus[LayoutStatus.Unknown]);
         Assert.All(inputs.Where(i => layouts[i.Id].Status == LayoutStatus.Unknown), i => Assert.Equal(TypeKind.Struct, i.Shape.Kind));
 
