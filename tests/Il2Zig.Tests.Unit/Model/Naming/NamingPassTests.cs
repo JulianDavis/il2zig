@@ -375,6 +375,88 @@ public class NamingPassTests
             r2.Model.Methods.Select(x => x.EmitName));
     }
 
+    // ---- doc 06 §3.3: conversion operators encode their return type ------------------------------
+
+    private static TypeRef.Primitive Prim(PrimitiveKind kind) => new(kind);
+
+    [Theory]
+    [InlineData("op_Implicit")]
+    [InlineData("op_Explicit")]
+    public void ConversionOperators_DifferingOnlyByReturnType_GetDistinctNames_NotCollisionSuffixes(string op)
+    {
+        var model = SingleTypeModel("T", out var typeId);
+        var toInt = MB.Method(typeId, "System.Int32", op, Prim(PrimitiveKind.I32), [MB.Param("v", Prim(PrimitiveKind.F32))]);
+        var toLong = MB.Method(typeId, "System.Int64", op, Prim(PrimitiveKind.I64), [MB.Param("v", Prim(PrimitiveKind.F32))]);
+        model = model with { Methods = [toInt, toLong] };
+
+        var result = RunNaming(model);
+
+        var names = result.Model.Methods.ToDictionary(x => x.Id, x => x.EmitName);
+        Assert.Equal(op + "__Single_to_Int32", names[toInt.Id]);
+        Assert.Equal(op + "__Single_to_Int64", names[toLong.Id]);
+        Assert.Empty(result.SymbolsMap); // an overload suffix, not a collision rename
+    }
+
+    [Fact]
+    public void ConversionOperators_SameShortNameInTwoNamespaces_PrependNamespaceSegments_ReturnTypeIncluded()
+    {
+        // op_Explicit(A.Foo) -> B.Foo and op_Explicit(B.Foo) -> A.Foo. With short names alone both
+        // would be op_Explicit__Foo_to_Foo; the return type is disambiguated with the parameters.
+        var model = SingleTypeModel("T", out var typeId);
+        var aFoo = MB.Type("Game.dll", "A", "Foo");
+        var bFoo = MB.Type("Game.dll", "B", "Foo");
+        var aToB = MB.Method(typeId, "B.Foo", "op_Explicit", new TypeRef.Definition(bFoo.Id), [MB.Param("v", new TypeRef.Definition(aFoo.Id))]);
+        var bToA = MB.Method(typeId, "A.Foo", "op_Explicit", new TypeRef.Definition(aFoo.Id), [MB.Param("v", new TypeRef.Definition(bFoo.Id))]);
+        model = model with { Types = [.. model.Types, aFoo, bFoo], Methods = [aToB, bToA] };
+
+        var result = RunNaming(model);
+
+        var names = result.Model.Methods.ToDictionary(x => x.Id, x => x.EmitName);
+        Assert.Equal("op_Explicit__A_Foo_to_B_Foo", names[aToB.Id]);
+        Assert.Equal("op_Explicit__B_Foo_to_A_Foo", names[bToA.Id]);
+    }
+
+    [Fact]
+    public void ConversionOperators_IdenticalSignatures_StillFallThroughToCollisionSuffix()
+    {
+        // Not expressible in C#, possible in IL (a modreq the metadata drops): the §3.5 resolver
+        // still makes them unique.
+        var model = SingleTypeModel("T", out var typeId);
+        var a = MB.Method(typeId, "System.Int32", "op_Implicit", Prim(PrimitiveKind.I32), [MB.Param("v", Prim(PrimitiveKind.F32))]);
+        var b = a with { Id = new MethodId("ffffffffffffffff") };
+        model = model with { Methods = [a, b] };
+
+        var result = RunNaming(model);
+
+        var names = result.Model.Methods.Select(x => x.EmitName!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(["op_Implicit__Single_to_Int32", "op_Implicit__Single_to_Int32_"], names); // §3.5 step 2
+        Assert.Single(result.SymbolsMap);
+    }
+
+    [Fact]
+    public void ConversionOperator_UniqueName_IsBareInAuto_AndCarriesReturnTypeInAlways()
+    {
+        var model = SingleTypeModel("T", out var typeId);
+        var m = MB.Method(typeId, "System.Int32", "op_Implicit", Prim(PrimitiveKind.I32), [MB.Param("v", Prim(PrimitiveKind.F32))]);
+        model = model with { Methods = [m] };
+
+        Assert.Equal("op_Implicit", RunNaming(model).Model.Methods[0].EmitName);
+        Assert.Equal("op_Implicit__Single_to_Int32", RunNaming(model, OverloadNaming.Always).Model.Methods[0].EmitName);
+    }
+
+    [Fact]
+    public void OtherOperators_AreUnchanged_ParametersOnly()
+    {
+        var model = SingleTypeModel("T", out var typeId);
+        var add1 = MB.Method(typeId, "System.Int32", "op_Addition", Prim(PrimitiveKind.I32), [MB.Param("a", Int32()), MB.Param("b", Int32())]);
+        var add2 = MB.Method(typeId, "System.Int64", "op_Addition", Prim(PrimitiveKind.I64), [MB.Param("a", Prim(PrimitiveKind.I64))]);
+        model = model with { Methods = [add1, add2] };
+
+        var names = RunNaming(model).Model.Methods.ToDictionary(x => x.Id, x => x.EmitName);
+        Assert.Equal("op_Addition__Int32_Int32", names[add1.Id]);
+        Assert.Equal("op_Addition__Int64", names[add2.Id]);
+    }
+
     // ---- helpers ------------------------------------------------------------------------------
 
     private static TypeRef.Primitive Void() => new(PrimitiveKind.Void);
