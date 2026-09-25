@@ -93,4 +93,10 @@ public sealed record GenerateOptions(
         Zhook: null,
         KeepLib: false,
         DryRun: false);
+
+    /// <summary>The <c>[select]</c> half of these options, as <see cref="FilterPass"/> consumes it.
+    /// <see cref="Images"/>, when set, replaces the preset's image rule (doc 06 §6.1).</summary>
+    public SelectOptions ToSelectOptions() => new(Preset, Images, Include, Exclude, Depth);
+
+    public NamingOptions ToNamingOptions() => new(OverloadNaming);
 }

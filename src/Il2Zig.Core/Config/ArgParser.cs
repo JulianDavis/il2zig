@@ -7,20 +7,49 @@ using Il2Zig.Core.Model.Select;
 
 namespace Il2Zig.Core.Config;
 
+/// <summary>Which command's flag set <see cref="ArgParser.Parse(IReadOnlyList{string}, ArgCommand)"/>
+/// accepts (doc 10 §1/§2).</summary>
+public enum ArgCommand
+{
+    /// <summary><c>il2zig generate</c>: every doc 10 §2 flag.</summary>
+    Generate,
+
+    /// <summary><c>il2zig symbols</c>: inputs, version/discovery overrides, filters,
+    /// <c>--overload-naming</c> (it changes the names written to <c>symbols.json</c>), and
+    /// <c>-o</c>/<c>--out</c> naming the output <b>file</b>. The project-only flags
+    /// (<see cref="GenerateOnlyFlags"/>) describe a generated project that <c>symbols</c> does not
+    /// write, so they are rejected rather than silently ignored.</summary>
+    Symbols,
+}
+
 /// <summary>
 /// C-1: pure parsing of doc 10 §2's <c>generate</c>/<c>symbols</c> flags into a
 /// <see cref="GenerateOptions"/>. Deliberately has no dependency on <c>Il2Zig.Cli</c> — it is a
-/// plain <c>string[] → Result&lt;GenerateOptions&gt;</c> function, unit-testable without a process,
-/// and wiring it into an actual command (choosing which flags <c>generate</c> vs <c>symbols</c>
-/// accepts, exit codes, etc.) is explicitly left to the CLI track.
+/// plain <c>string[] → Result&lt;GenerateOptions&gt;</c> function, unit-testable without a process.
+/// Exit codes and which accepted flags a command can actually honour yet are the CLI's business.
 /// </summary>
+/// <remarks>
+/// <b><c>--preset</c> supplies defaults for <c>--include</c>, <c>--exclude</c> and <c>--depth</c></b>
+/// (doc 06 §6.1: <c>all</c> means <c>depth = transitive</c> and no excludes, <c>minimal</c> means
+/// <c>depth = none</c>). An explicit <c>--include</c>/<c>--exclude</c>/<c>--depth</c> wins
+/// regardless of flag order. Before this (M3, <c>il2zig symbols</c>), <c>--preset all</c> kept
+/// <see cref="GenerateOptions.Default"/>'s <c>game</c> depth and excludes. <c>--images</c> overrides
+/// only the preset's image rule; the preset still supplies the rest.
+/// </remarks>
 public static class ArgParser
 {
-    public static Result<GenerateOptions> Parse(IReadOnlyList<string> args)
+    /// <summary>Doc 10 §2's "Output" flags that only make sense for a generated project.</summary>
+    public static readonly IReadOnlyList<string> GenerateOnlyFlags =
+        ["--name", "--process", "--max-decls-per-file", "--no-hooks", "--zhook", "--keep-lib", "--dry-run"];
+
+    public static Result<GenerateOptions> Parse(IReadOnlyList<string> args) => Parse(args, ArgCommand.Generate);
+
+    public static Result<GenerateOptions> Parse(IReadOnlyList<string> args, ArgCommand command)
     {
         ArgumentNullException.ThrowIfNull(args);
         var bag = new DiagnosticBag();
         var o = GenerateOptions.Default;
+        bool explicitInclude = false, explicitExclude = false, explicitDepth = false;
 
         var i = 0;
         while (i < args.Count)
@@ -28,8 +57,26 @@ public static class ArgParser
             var flag = args[i];
             i++;
 
+            if (command == ArgCommand.Symbols && GenerateOnlyFlags.Contains(flag))
+            {
+                bag.Add(
+                    Severity.Error,
+                    DiagnosticCodes.ConfigUnknownKey,
+                    $"'{flag}' is a 'generate' flag; 'il2zig symbols' does not accept it.",
+                    suggestion: "symbols writes one JSON file, not a project: drop the flag, or use 'il2zig generate' (doc 10 §1/§2).");
+                if (flag is "--name" or "--process" or "--max-decls-per-file" or "--zhook")
+                {
+                    i++; // skip its value so it isn't reported as a second unknown flag
+                }
+
+                continue;
+            }
+
             switch (flag)
             {
+                case "-o" when command == ArgCommand.Symbols:
+                    o = o with { Out = Value(args, ref i, flag, bag) };
+                    break;
                 case "--game":
                     o = o with { Game = Value(args, ref i, flag, bag) };
                     break;
@@ -65,12 +112,15 @@ public static class ArgParser
                     break;
                 case "--include":
                     o = o with { Include = SplitList(Value(args, ref i, flag, bag)) ?? o.Include };
+                    explicitInclude = true;
                     break;
                 case "--exclude":
                     o = o with { Exclude = SplitList(Value(args, ref i, flag, bag)) ?? o.Exclude };
+                    explicitExclude = true;
                     break;
                 case "--depth":
                     o = o with { Depth = ParseEnumFlag<SelectDepth>(Value(args, ref i, flag, bag), flag, bag) ?? o.Depth };
+                    explicitDepth = true;
                     break;
                 case "--out":
                     o = o with { Out = Value(args, ref i, flag, bag) };
@@ -104,9 +154,33 @@ public static class ArgParser
                         Severity.Error,
                         DiagnosticCodes.ConfigUnknownKey,
                         $"unrecognised flag '{flag}'.",
-                        suggestion: "check `il2zig generate --help` for the supported flags (doc 10 §2).");
+                        suggestion: command == ArgCommand.Symbols
+                            ? "'il2zig symbols' accepts the input, override and filter flags of doc 10 §2, --overload-naming, and -o <file.json>."
+                            : "check `il2zig generate --help` for the supported flags (doc 10 §2).");
                     break;
             }
+        }
+
+        if (o.Preset == SelectPreset.Custom)
+        {
+            if (o.Images is null)
+            {
+                bag.Add(
+                    Severity.Error,
+                    DiagnosticCodes.UnknownSelectPreset,
+                    "'--preset custom' has no image rule of its own; it needs '--images'.",
+                    suggestion: "pass --images <glob,...>, or use one of: game, all, minimal.");
+            }
+        }
+        else
+        {
+            var preset = SelectOptions.ForPreset(o.Preset);
+            o = o with
+            {
+                Include = explicitInclude ? o.Include : preset.Include,
+                Exclude = explicitExclude ? o.Exclude : preset.Exclude,
+                Depth = explicitDepth ? o.Depth : preset.Depth,
+            };
         }
 
         return bag.HasErrors ? Result.Failure<GenerateOptions>(bag) : Result.Success(o, bag);
