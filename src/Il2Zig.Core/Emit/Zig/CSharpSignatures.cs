@@ -182,6 +182,13 @@ public static class CSharpSignatures
             return OfPropertyAccessor(method, ctx, isInterface);
         }
 
+        if (method.Kind == MethodKind.StaticConstructor)
+        {
+            // C# forbids any access modifier on a static constructor, so this is the one case that
+            // never goes through AppendMethodModifiers.
+            return "static " + (declaringType is null ? method.Name : SimpleTypeName(declaringType)) + "()";
+        }
+
         var sb = new StringBuilder();
         if (!isInterface)
         {
@@ -190,12 +197,6 @@ public static class CSharpSignatures
         else if ((method.Attributes & MethodAttributes.Static) != 0)
         {
             sb.Append("static ");
-        }
-
-        if (method.Kind == MethodKind.StaticConstructor)
-        {
-            sb.Append("static ").Append(declaringType is null ? method.Name : SimpleTypeName(declaringType)).Append("()");
-            return sb.ToString();
         }
 
         if (method.Kind == MethodKind.Constructor)
@@ -249,6 +250,18 @@ public static class CSharpSignatures
                 if (ctx.TryType(d.Id) is not { } t)
                 {
                     return "?";
+                }
+
+                // System.String and System.Object are TypeRef.Definitions, not TypeRef.Primitives
+                // (doc 06 §1.4), but still get their C# keyword alias like any other primitive.
+                if (EmitContext.IsSystemString(t))
+                {
+                    return "string";
+                }
+
+                if (EmitContext.IsSystemObject(t))
+                {
+                    return "object";
                 }
 
                 return QualifiedTypeName(t, ctx);

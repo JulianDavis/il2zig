@@ -258,7 +258,7 @@ public static class MethodEmitter
         var declaringType = ctx.Type(method.DeclaringType);
         var image = ctx.Image(declaringType.Image).Name;
 
-        w.Doc(CSharpSignatures.OfMethod(method, ctx));
+        w.Doc($"`{CSharpSignatures.OfMethod(method, ctx)}`");
 
         var warnings = new List<string>();
         if (plan.ReturnNote is { } rn)
