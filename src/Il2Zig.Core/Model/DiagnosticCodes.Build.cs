@@ -1,9 +1,11 @@
 namespace Il2Zig.Core.Model;
 
 /// <summary>
-/// <c>IL2200</c>–<c>IL2239</c>: building the model (<see cref="Build.SymbolModelBuilder"/>) — type
-/// reference resolution, method classification, stable ids. See <see cref="DiagnosticCodes"/>'s
-/// remarks for the full range split.
+/// <c>IL2200</c>–<c>IL2219</c>: building the model (<see cref="Build.SymbolModelBuilder"/>) — type
+/// reference resolution, method classification, code addresses, stable ids. Field layout and
+/// constant decoding have their own sub-range, <c>IL2220</c>–<c>IL2239</c>, in
+/// <c>DiagnosticCodes.Layout.cs</c>. See <see cref="DiagnosticCodes"/>'s remarks for the full
+/// range split.
 /// </summary>
 public static partial class DiagnosticCodes
 {
@@ -24,4 +26,16 @@ public static partial class DiagnosticCodes
     /// per-reference diagnostic is what actually fires; this one summarises the root cause once
     /// instead of per reference).</summary>
     public const string TypeDecodeFailures = "IL2202";
+
+    /// <summary>Warning. Two or more DISTINCT symbols of one kind produced the same stable-id input
+    /// string (doc 06 §7) — obfuscated IL with duplicate field names, or method signatures that
+    /// differ only in a <c>modreq</c>/<c>modopt</c> the metadata does not carry. Disambiguated by
+    /// declaration order (<see cref="Build.StableIdInputs.Disambiguate"/>), so every symbol still
+    /// gets its own id, but those ids are only as stable as the declaration order.</summary>
+    public const string DuplicateStableIdInput = "IL2203";
+
+    /// <summary>Degraded. A method's resolved code VA is below the image base, or its offset from the
+    /// image base does not fit the 32-bit <see cref="MethodSymbol.Rva"/>. The method is given
+    /// <c>Rva = null</c> (no callable address) rather than a truncated, wrong one.</summary>
+    public const string MethodVaOutsideImage = "IL2204";
 }

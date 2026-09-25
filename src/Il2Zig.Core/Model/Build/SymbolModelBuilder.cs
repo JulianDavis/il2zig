@@ -107,20 +107,21 @@ public static class SymbolModelBuilder
         }
 
         // --- Round 1 of stable ids: images + types. A type's id input embeds its owning image's
-        // NAME (not id), so this round has no forward dependency on anything computed later. ---
-        var imageInputs = new string[metadata.Images.Length];
-        for (var i = 0; i < imageInputs.Length; i++)
-        {
-            imageInputs[i] = "I|" + imageNames[i];
-        }
+        // NAME (not id), so this round has no forward dependency on anything computed later.
+        // Inputs are disambiguated per kind first (StableIdInputs' remarks), so every distinct
+        // symbol reaches StableIdAssigner with its own input string. ---
+        var imageInputs = StableIdInputs.Disambiguate(
+            [.. imageNames.Select(StableIdInputs.Image)], "image", i => imageNames[i], bag);
 
-        var typeInputs = new string[n];
+        var rawTypeInputs = new string[n];
         for (var i = 0; i < n; i++)
         {
             var owningImage = imageIndexForTypeDef[i];
             var imageName = owningImage >= 0 ? imageNames[owningImage] : "<unowned>";
-            typeInputs[i] = "T|" + imageName + "|" + fullNameOf[i];
+            rawTypeInputs[i] = StableIdInputs.Type(imageName, fullNameOf[i]);
         }
+
+        var typeInputs = StableIdInputs.Disambiguate(rawTypeInputs, "type", i => fullNameOf[i], bag);
 
         var round1 = StableIdAssigner.Assign(imageInputs.Concat(typeInputs), bag);
 
@@ -131,41 +132,35 @@ public static class SymbolModelBuilder
         }
 
         var typeIds = new TypeId[n];
+        var typeIdByTypeDefIndex = new Dictionary<int, TypeId>(n);
+        var fullNameByTypeId = new Dictionary<TypeId, string>(n);
         for (var i = 0; i < n; i++)
         {
             typeIds[i] = new TypeId(round1[typeInputs[i]]);
-        }
-
-        var typeIdByTypeDefIndex = new Dictionary<int, TypeId>(n);
-        for (var i = 0; i < n; i++)
-        {
             typeIdByTypeDefIndex[i] = typeIds[i];
-        }
-
-        var typeInfoByTypeId = new Dictionary<TypeId, (string FullName, string Name)>(n);
-        for (var i = 0; i < n; i++)
-        {
-            typeInfoByTypeId[typeIds[i]] = (fullNameOf[i], name[i]);
+            fullNameByTypeId[typeIds[i]] = fullNameOf[i];
         }
 
         // --- Step 2: resolve type references (I-2), memoised. ---
         var typeRefResolver = new TypeRefResolver(image, metadata, decodedTypes, typeIdByTypeDefIndex, bag);
-        string CanonicalName(TypeRef r) => CanonicalTypeRefName.Format(r, id => typeInfoByTypeId[id]);
+        string CanonicalName(TypeRef r) => CanonicalTypeRefName.Format(r, id => fullNameByTypeId[id]);
 
         // --- One grouping pass for I-5's RVA-sharing criterion, before building any MethodSymbol. ---
         var sharedRvas = BuildSharedRvaSet(resolved, metadata);
 
         // --- Steps 3-5 (offsets deferred; classify methods; RequiresRealMethodInfo) + per-type
-        // assembly of Fields/Methods/NestedTypes/Interfaces/GenericParameters, all in metadata
-        // order. Method/field stable-id INPUT strings are collected here (round 2 needs every
-        // TypeId finalised first, which round 1 above already did) but not yet turned into ids. ---
-        var typeSymbols = new TypeSymbol?[n];
-        var fieldsByType = new ImmutableArray<FieldSymbol>[n];
-        var methodsByType = new ImmutableArray<MethodSymbol>[n];
-        var fieldInputs = new List<string>();
-        var methodInputs = new List<string>();
-        var allFields = new List<(int TypeDefIndex, Il2CppFieldDefinition Row, TypeRef Type, DecodedIl2CppType? Decoded, string Input)>();
-        var allMethods = new List<(int TypeDefIndex, Il2CppMethodDefinition Row, int GlobalIndex, TypeRef ReturnType, ImmutableArray<ParamSymbol> Params, string Input)>();
+        // assembly of Interfaces/NestedTypes/GenericParameters, all in metadata order. Every field
+        // and method is collected into a flat list in metadata order (type by type, each type's own
+        // range in order) together with its stable-id input; round 2 below turns the inputs into
+        // ids. Nothing is keyed by input string, so two distinct symbols can never collapse into
+        // one. ---
+        var typeSymbols = new TypeSymbol[n];
+        var pendingFields = new List<PendingField>(metadata.Fields.Length);
+        var pendingMethods = new List<PendingMethod>(metadata.Methods.Length);
+        var fieldRangeOfType = new (int Start, int Count)[n];
+        var methodRangeOfType = new (int Start, int Count)[n];
+        var imageBase = image.ImageBase;
+        var badVas = new List<(int MethodIndex, ulong Va)>();
 
         for (var i = 0; i < n; i++)
         {
@@ -225,27 +220,27 @@ public static class SymbolModelBuilder
 
             // --- Fields: doc 06 §1.2. Offset/ConstantValue are staged null — see this class's
             // remarks and BuildFieldSymbol's TODO. ---
-            var fields = ImmutableArray.CreateBuilder<FieldId>(t.FieldCount);
+            fieldRangeOfType[i] = (pendingFields.Count, t.FieldCount);
             for (var j = 0; j < t.FieldCount; j++)
             {
                 var f = metadata.Fields[t.FieldStart + j];
-                var fieldType = typeRefResolver.Resolve(f.TypeIndex);
-                var fieldDecoded = typeRefResolver.DecodeAt(f.TypeIndex);
                 var fieldName = metadata.GetString(f.NameIndex);
-                var input = "F|" + typeIds[i] + "|" + fieldName;
-                fieldInputs.Add(input);
-                allFields.Add((i, f, fieldType, fieldDecoded, input));
-                fields.Add(default); // placeholder; replaced after round 2 assigns ids.
+                pendingFields.Add(new PendingField(
+                    i, f, fieldName, typeRefResolver.Resolve(f.TypeIndex), typeRefResolver.DecodeAt(f.TypeIndex),
+                    StableIdInputs.Field(typeIds[i], fieldName)));
             }
 
-            // --- Methods: doc 06 §1.3. ---
+            // --- Methods: doc 06 §1.3. The property/event accessor lookup is built once per type
+            // (MethodClassifier's own contract), and each method is classified right here. ---
             var accessorKinds = MethodClassifier.BuildAccessorKindsByRelativeIndex(metadata, t);
-            var methods = ImmutableArray.CreateBuilder<MethodId>(t.MethodCount);
+            var declaringTypeIsGeneric = t.GenericContainerIndex != -1;
+            methodRangeOfType[i] = (pendingMethods.Count, t.MethodCount);
             for (var j = 0; j < t.MethodCount; j++)
             {
                 var globalIndex = t.MethodStart + j;
                 var m = metadata.Methods[globalIndex];
                 var methodName = metadata.GetString(m.NameIndex);
+                var methodAttrs = (MethodAttributes)m.Flags;
                 var returnType = typeRefResolver.Resolve(m.ReturnType);
 
                 var @params = ImmutableArray.CreateBuilder<ParamSymbol>(m.ParameterCount);
@@ -255,11 +250,47 @@ public static class SymbolModelBuilder
                 }
 
                 var paramList = @params.MoveToImmutable();
-                var input = "M|" + typeIds[i] + "|" + methodName + "|" + CanonicalName(returnType) + "|"
-                    + string.Join(",", paramList.Select(p => CanonicalName(p.Type)));
-                methodInputs.Add(input);
-                allMethods.Add((i, m, globalIndex, returnType, paramList, input));
-                methods.Add(default); // placeholder; replaced after round 2.
+                var methodGenericParams = BuildGenericParams(metadata, m.GenericContainerIndex);
+
+                var va = resolved.GetMethodVa(globalIndex);
+                uint? rva = null;
+                if (va is ulong vaValue)
+                {
+                    if (TryVaToRva(vaValue, imageBase, out var r))
+                    {
+                        rva = r;
+                    }
+                    else
+                    {
+                        badVas.Add((globalIndex, vaValue));
+                    }
+                }
+
+                var requiresRealMethodInfo = m.GenericContainerIndex != -1
+                    || declaringTypeIsGeneric
+                    || (va is ulong sharedVa && sharedRvas.Contains(sharedVa));
+
+                var symbol = new MethodSymbol(
+                    Id: default, // assigned in round 2 below.
+                    DeclaringType: typeIds[i],
+                    Name: methodName,
+                    EmitName: null,
+                    ReturnType: returnType,
+                    Parameters: paramList,
+                    Kind: MethodClassifier.Classify(methodName, methodAttrs, j, accessorKinds),
+                    Rva: rva,
+                    AdjustorThunkRva: null,
+                    RequiresRealMethodInfo: requiresRealMethodInfo,
+                    GenericParameters: methodGenericParams,
+                    Attributes: methodAttrs,
+                    ImplAttributes: (MethodImplAttributes)m.Iflags,
+                    Token: m.Token,
+                    VTableSlot: m.Slot == ushort.MaxValue ? -1 : m.Slot);
+
+                var input = StableIdInputs.Method(
+                    typeIds[i], methodName, methodGenericParams.Length,
+                    CanonicalName(returnType), paramList.Select(p => CanonicalName(p.Type)));
+                pendingMethods.Add(new PendingMethod(symbol, input));
             }
 
             EnumInfo? enumInfo = null;
@@ -297,8 +328,8 @@ public static class SymbolModelBuilder
                 Attributes: attrs,
                 InstanceSize: resolved.GetTypeSize(i),
                 StaticSize: resolved.GetStaticFieldsSize(i),
-                Fields: fields.MoveToImmutable(), // placeholders — patched below.
-                Methods: methods.MoveToImmutable(), // placeholders — patched below.
+                Fields: [], // filled in after round 2 assigns field ids.
+                Methods: [], // filled in after round 2 assigns method ids.
                 NestedTypes: nestedTypes.MoveToImmutable(),
                 GenericParameters: genericParams,
                 Enum: enumInfo,
@@ -307,93 +338,73 @@ public static class SymbolModelBuilder
                 Emit: Emission.Full);
         }
 
+        if (badVas.Count > 0)
+        {
+            bag.Add(Severity.Degraded, DiagnosticCodes.MethodVaOutsideImage,
+                $"{badVas.Count} method code address(es) are below the image base (0x{imageBase:X}) or more than 4 GiB above it; "
+                + "those methods get Rva = null instead of a truncated address",
+                context: string.Join("; ", badVas.Take(5).Select(b => $"methods[{b.MethodIndex}] VA=0x{b.Va:X}")),
+                suggestion: "the codeGenModules method-pointer table is probably misread for this binary (packed, relocated, or a stale "
+                    + "Il2CppCodeGenModule layout in the schema) — compare a few addresses against another dumper before trusting any RVA.");
+        }
+
         // --- Round 2 of stable ids: fields + methods, now that every TypeId is final. ---
+        var fieldInputs = StableIdInputs.Disambiguate(
+            [.. pendingFields.Select(f => f.Input)], "field",
+            k => fullNameOf[pendingFields[k].TypeDefIndex] + "::" + pendingFields[k].Name, bag);
+        var methodInputs = StableIdInputs.Disambiguate(
+            [.. pendingMethods.Select(m => m.Input)], "method",
+            k => fullNameByTypeId[pendingMethods[k].Symbol.DeclaringType] + "::" + pendingMethods[k].Symbol.Name, bag);
+
         var round2 = StableIdAssigner.Assign(fieldInputs.Concat(methodInputs), bag);
 
-        var fieldSymbolByInput = new Dictionary<string, FieldSymbol>(allFields.Count);
-        var fieldsByTypeBuilders = new Dictionary<int, ImmutableArray<FieldId>.Builder>();
-        foreach (var (typeDefIndex, row, fieldType, decoded, input) in allFields)
+        var allFieldSymbols = ImmutableArray.CreateBuilder<FieldSymbol>(pendingFields.Count);
+        for (var k = 0; k < pendingFields.Count; k++)
         {
-            var fieldId = new FieldId(round2[input]);
-            var symbol = BuildFieldSymbol(metadata, typeIds[typeDefIndex], fieldId, row, fieldType, decoded);
-            fieldSymbolByInput[input] = symbol;
-            if (!fieldsByTypeBuilders.TryGetValue(typeDefIndex, out var b))
-            {
-                fieldsByTypeBuilders[typeDefIndex] = b = ImmutableArray.CreateBuilder<FieldId>();
-            }
-
-            b.Add(fieldId);
+            var pf = pendingFields[k];
+            allFieldSymbols.Add(BuildFieldSymbol(
+                typeIds[pf.TypeDefIndex], new FieldId(round2[fieldInputs[k]]), pf.Row, pf.Name, pf.Type, pf.Decoded));
         }
 
-        var methodSymbolByInput = new Dictionary<string, MethodSymbol>(allMethods.Count);
-        var methodsByTypeBuilders = new Dictionary<int, ImmutableArray<MethodId>.Builder>();
-        foreach (var (typeDefIndex, row, globalIndex, returnType, paramList, input) in allMethods)
+        var allMethodSymbols = ImmutableArray.CreateBuilder<MethodSymbol>(pendingMethods.Count);
+        for (var k = 0; k < pendingMethods.Count; k++)
         {
-            var methodId = new MethodId(round2[input]);
-            var kindKey = typeDefIndex;
-            var relativeIndex = globalIndex - typeDefs[typeDefIndex].MethodStart;
-            var accessorKinds = MethodClassifier.BuildAccessorKindsByRelativeIndex(metadata, typeDefs[typeDefIndex]);
-            var methodKind = MethodClassifier.Classify(metadata.GetString(row.NameIndex), (MethodAttributes)row.Flags, relativeIndex, accessorKinds);
-            var rva = resolved.GetMethodVa(globalIndex);
-            var requiresRealMethodInfo = row.GenericContainerIndex != -1
-                || typeDefs[typeDefIndex].GenericContainerIndex != -1
-                || (rva is ulong rvaValue && sharedRvas.Contains(rvaValue));
-
-            var symbol = new MethodSymbol(
-                Id: methodId,
-                DeclaringType: typeIds[typeDefIndex],
-                Name: metadata.GetString(row.NameIndex),
-                EmitName: null,
-                ReturnType: returnType,
-                Parameters: paramList,
-                Kind: methodKind,
-                Rva: rva.HasValue ? (uint)rva.Value : null,
-                AdjustorThunkRva: null,
-                RequiresRealMethodInfo: requiresRealMethodInfo,
-                GenericParameters: BuildGenericParams(metadata, row.GenericContainerIndex),
-                Attributes: (MethodAttributes)row.Flags,
-                ImplAttributes: (MethodImplAttributes)row.Iflags,
-                Token: row.Token,
-                VTableSlot: row.Slot == ushort.MaxValue ? -1 : row.Slot);
-
-            methodSymbolByInput[input] = symbol;
-            if (!methodsByTypeBuilders.TryGetValue(typeDefIndex, out var b))
-            {
-                methodsByTypeBuilders[typeDefIndex] = b = ImmutableArray.CreateBuilder<MethodId>();
-            }
-
-            b.Add(methodId);
+            allMethodSymbols.Add(pendingMethods[k].Symbol with { Id = new MethodId(round2[methodInputs[k]]) });
         }
 
-        // Patch each TypeSymbol's Fields/Methods arrays (built as placeholders above, in metadata
-        // order — ImmutableArray.CreateBuilder preserves insertion order, so the builders above are
-        // already in the right order; no re-sort needed).
+        // Each type's Fields/Methods are its own contiguous range of the flat lists above (they
+        // were appended type by type, in metadata order).
         var finalTypes = ImmutableArray.CreateBuilder<TypeSymbol>(n);
         for (var i = 0; i < n; i++)
         {
-            var t = typeSymbols[i]!;
-            var finalFields = fieldsByTypeBuilders.TryGetValue(i, out var fb) ? fb.ToImmutable() : ImmutableArray<FieldId>.Empty;
-            var finalMethods = methodsByTypeBuilders.TryGetValue(i, out var mb) ? mb.ToImmutable() : ImmutableArray<MethodId>.Empty;
-            finalTypes.Add(t with { Fields = finalFields, Methods = finalMethods });
-        }
+            var (fieldStart, fieldCount) = fieldRangeOfType[i];
+            var (methodStart, methodCount) = methodRangeOfType[i];
+            var fieldIds = ImmutableArray.CreateBuilder<FieldId>(fieldCount);
+            for (var k = 0; k < fieldCount; k++)
+            {
+                fieldIds.Add(allFieldSymbols[fieldStart + k].Id);
+            }
 
-        var allFieldSymbols = ImmutableArray.CreateBuilder<FieldSymbol>(allFields.Count);
-        foreach (var (_, _, _, _, input) in allFields)
-        {
-            allFieldSymbols.Add(fieldSymbolByInput[input]);
-        }
+            var methodIds = ImmutableArray.CreateBuilder<MethodId>(methodCount);
+            for (var k = 0; k < methodCount; k++)
+            {
+                methodIds.Add(allMethodSymbols[methodStart + k].Id);
+            }
 
-        var allMethodSymbols = ImmutableArray.CreateBuilder<MethodSymbol>(allMethods.Count);
-        foreach (var (_, _, _, _, _, input) in allMethods)
-        {
-            allMethodSymbols.Add(methodSymbolByInput[input]);
+            finalTypes.Add(typeSymbols[i] with { Fields = fieldIds.MoveToImmutable(), Methods = methodIds.MoveToImmutable() });
         }
 
         var imageSymbols = ImmutableArray.CreateBuilder<ImageSymbol>(metadata.Images.Length);
         for (var i = 0; i < metadata.Images.Length; i++)
         {
-            var types = ImmutableArray.CreateBuilder<TypeId>();
-            for (var t = 0; t < n; t++)
+            // The image's own typeStart/typeCount range, clipped exactly as
+            // BuildImageIndexForTypeDef clipped it, keeping only the types that range actually
+            // assigned to this image (so ImageSymbol.Types and TypeSymbol.Image always agree).
+            var img = metadata.Images[i];
+            var start = Math.Max(img.TypeStart, 0);
+            var end = Math.Min(img.TypeStart + (int)img.TypeCount, n);
+            var types = ImmutableArray.CreateBuilder<TypeId>(Math.Max(end - start, 0));
+            for (var t = start; t < end; t++)
             {
                 if (imageIndexForTypeDef[t] == i)
                 {
@@ -401,7 +412,6 @@ public static class SymbolModelBuilder
                 }
             }
 
-            var img = metadata.Images[i];
             var assemblyName = assemblyIndexForImage.TryGetValue(i, out var asmIndex)
                 ? metadata.GetString(metadata.Assemblies[asmIndex].Name.NameIndex)
                 : imageNames[i];
@@ -411,12 +421,35 @@ public static class SymbolModelBuilder
         return new SymbolModel(
             provenance,
             imageSymbols.ToImmutable(),
-            finalTypes.ToImmutable(),
-            allMethodSymbols.ToImmutable(),
-            allFieldSymbols.ToImmutable(),
+            finalTypes.MoveToImmutable(),
+            allMethodSymbols.MoveToImmutable(),
+            allFieldSymbols.MoveToImmutable(),
             ImmutableArray<GenericInstanceSymbol>.Empty, // M5 (B-9), always empty before then.
             [.. bag]);
     }
+
+    /// <summary>
+    /// <see cref="MethodSymbol.Rva"/> is relative to the image base: <c>va - imageBase</c>, and only
+    /// when that is non-negative and fits in 32 bits. Returns <see langword="false"/> otherwise —
+    /// never a truncated value (the builder reports those as
+    /// <see cref="DiagnosticCodes.MethodVaOutsideImage"/>).
+    /// </summary>
+    public static bool TryVaToRva(ulong va, ulong imageBase, out uint rva)
+    {
+        if (va < imageBase || va - imageBase > uint.MaxValue)
+        {
+            rva = 0;
+            return false;
+        }
+
+        rva = (uint)(va - imageBase);
+        return true;
+    }
+
+    private readonly record struct PendingField(
+        int TypeDefIndex, Il2CppFieldDefinition Row, string Name, TypeRef Type, DecodedIl2CppType? Decoded, string Input);
+
+    private readonly record struct PendingMethod(MethodSymbol Symbol, string Input);
 
     private static TypeKind ClassifyTypeKind(TypeAttributes attrs, string? parentFullName, string ownFullName)
     {
@@ -475,7 +508,7 @@ public static class SymbolModelBuilder
     /// <summary>Field construction — the single obvious place track B's <c>Model/Layout/</c> and
     /// default-value-decoding work plug in.</summary>
     private static FieldSymbol BuildFieldSymbol(
-        MetadataFile metadata, TypeId declaringType, FieldId id, Il2CppFieldDefinition row, TypeRef type, DecodedIl2CppType? decoded)
+        TypeId declaringType, FieldId id, Il2CppFieldDefinition row, string name, TypeRef type, DecodedIl2CppType? decoded)
     {
         // Field attributes live on the field's OWN Il2CppType.attrs, not on Il2CppFieldDefinition
         // (which carries no flags field at all) — same convention Il2CppTypeBits already used for
@@ -491,7 +524,7 @@ public static class SymbolModelBuilder
         // field from fieldDefaultValues/DefaultValueData. Both stay null/Static here on purpose —
         // see this file's class-level remarks.
         return new FieldSymbol(
-            id, declaringType, metadata.GetString(row.NameIndex), EmitName: null, type,
+            id, declaringType, name, EmitName: null, type,
             Offset: null, storage, ConstantValue: null, attrs, row.Token);
     }
 

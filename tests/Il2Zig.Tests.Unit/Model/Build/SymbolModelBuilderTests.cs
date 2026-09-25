@@ -8,6 +8,7 @@ using Il2Zig.Core.Resolve;
 using Il2Zig.Core.Schema;
 using Il2Zig.Fixtures;
 using static Il2Zig.Fixtures.FixtureRefs;
+using DiagnosticCodes = Il2Zig.Core.Model.DiagnosticCodes;
 using ModelTypeRef = Il2Zig.Core.Model.TypeRef;
 
 namespace Il2Zig.Tests.Unit.Model.Build;
@@ -15,13 +16,17 @@ namespace Il2Zig.Tests.Unit.Model.Build;
 /// <summary>M3 slice A2: <see cref="SymbolModelBuilder"/> on synthetic (fixture-forge) data.</summary>
 public class SymbolModelBuilderTests
 {
-    private static (SymbolModel Model, ResolvedImage Resolved) BuildModel(Fixture fixture)
+    private static (SymbolModel Model, ResolvedImage Resolved) BuildModel(Fixture fixture) =>
+        BuildModel(fixture.GlobalMetadataBytes.AsSpan().ToArray(), fixture.GameAssemblyBytes.AsSpan().ToArray());
+
+    private static (SymbolModel Model, ResolvedImage Resolved) BuildModel(byte[] metadataBytes, byte[] gameAssemblyBytes)
     {
         var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
-        var metadata = MetadataReader.Read(fixture.GlobalMetadataBytes.AsSpan().ToArray(), schemas).Unwrap();
+        var metadata = MetadataReader.Read(metadataBytes, schemas).Unwrap();
 
         var dir = Path.Combine(Path.GetTempPath(), "il2zig-symbolmodel-" + Guid.NewGuid());
-        fixture.WriteTo(dir);
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "GameAssembly.dll"), gameAssemblyBytes);
         var image = PeImage.Load(Path.Combine(dir, "GameAssembly.dll")).Unwrap();
         var resolved = ImageResolver.Resolve(metadata, image).Unwrap();
 
@@ -222,5 +227,190 @@ public class SymbolModelBuilderTests
         Assert.True(model.Methods.Single(m => m.Name == "M1").RequiresRealMethodInfo);
         Assert.True(model.Methods.Single(m => m.Name == "M2").RequiresRealMethodInfo);
         Assert.False(model.Methods.Single(m => m.Name == "M3").RequiresRealMethodInfo);
+    }
+
+    [Fact]
+    public void Build_Fixture_RvaIsVaMinusImageBase_NotATruncatedVa()
+    {
+        var fx = BuildFixture();
+        var (model, resolved) = BuildModel(fx);
+
+        // The forge's image base is above 4 GiB (like a real x64 DLL's 0x180000000), so the old
+        // `(uint)va` truncation gives a wrong value here, not an accidentally right one.
+        Assert.True(fx.Binary.ImageBase > uint.MaxValue, $"fixture image base 0x{fx.Binary.ImageBase:X} no longer exercises truncation");
+
+        Assert.Equal(0x1000u, model.Methods.Single(m => m.Name == "get_Health").Rva);
+        Assert.Equal(0x1010u, model.Methods.Single(m => m.Name == "set_Health").Rva);
+        Assert.Equal(0x1020u, model.Methods.Single(m => m.Name == "TakeDamage").Rva);
+        Assert.Equal(0x1030u, model.Methods.Single(m => m.Name == ".ctor").Rva);
+        Assert.Equal(fx.Binary.ImageBase, resolved.Binary.ImageBase);
+        Assert.DoesNotContain(model.Diagnostics, d => d.Code == DiagnosticCodes.MethodVaOutsideImage);
+    }
+
+    [Theory]
+    [InlineData(0x180000000UL, 0x180000000UL, true, 0u)]
+    [InlineData(0x180001234UL, 0x180000000UL, true, 0x1234u)]
+    [InlineData(0x17FFFFFFFUL, 0x180000000UL, false, 0u)] // below the image base
+    [InlineData(0x280000000UL, 0x180000000UL, false, 0u)] // exactly 4 GiB above: does not fit u32
+    [InlineData(0x27FFFFFFFUL, 0x180000000UL, true, 0xFFFFFFFFu)] // the largest representable RVA
+    public void TryVaToRva_RangeChecksInsteadOfTruncating(ulong va, ulong imageBase, bool ok, uint expected)
+    {
+        Assert.Equal(ok, SymbolModelBuilder.TryVaToRva(va, imageBase, out var rva));
+        Assert.Equal(expected, rva);
+    }
+
+    [Fact]
+    public void Build_MethodVaOutsideImage_ReportsIL2204_AndLeavesRvaNull()
+    {
+        // 40 methods, so corrupting 2 method pointers still leaves discovery's executable-section
+        // spot check (doc 05 §5.4 check 4, >= 95%) passing — the model builder, not discovery, is
+        // what's under test.
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Many", t =>
+                {
+                    t.Field("a", Prim.Int32, offset: 0x10);
+                    for (var i = 0; i < 40; i++)
+                    {
+                        t.Method("M" + i, Prim.Void, rva: 0x1000 + (i * 0x10));
+                    }
+                }))
+            .Build();
+
+        var dll = fx.GameAssemblyBytes.AsSpan().ToArray();
+        var below = fx.Binary.ImageBase - 0x1000;               // below the image base
+        var tooFar = fx.Binary.ImageBase + 0x1_0000_0000UL + 0x10; // RVA does not fit in 32 bits
+        PatchUniqueU64(dll, fx.Binary.MethodVas[fx.Methods.Single(m => m.Name == "M3").MethodIndex], below);
+        PatchUniqueU64(dll, fx.Binary.MethodVas[fx.Methods.Single(m => m.Name == "M7").MethodIndex], tooFar);
+
+        var (model, _) = BuildModel(fx.GlobalMetadataBytes.AsSpan().ToArray(), dll);
+
+        Assert.Null(model.Methods.Single(m => m.Name == "M3").Rva);
+        Assert.Null(model.Methods.Single(m => m.Name == "M7").Rva);
+        Assert.Equal(0x1000u, model.Methods.Single(m => m.Name == "M0").Rva);
+        var d = Assert.Single(model.Diagnostics, x => x.Code == DiagnosticCodes.MethodVaOutsideImage);
+        Assert.Equal(Il2Zig.Core.Diagnostics.Severity.Degraded, d.Severity);
+        Assert.StartsWith("2 method code address(es)", d.Message);
+        Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+    }
+
+    [Fact]
+    public void Build_DuplicateNamesAmongDistinctSymbols_GetDistinctIds_AndReportIL2203()
+    {
+        // IL allows two fields with one name (differing in type), and two methods whose signatures
+        // differ only in a modreq/modopt the metadata doesn't carry. The forge can express the
+        // first directly and the second as two identical-looking "M()" methods.
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Obf", t => t
+                    .Field("x", Prim.Int32, offset: 0x10)
+                    .Field("x", Prim.Single, offset: 0x14)
+                    .Method("M", Prim.Void, rva: 0x1000)
+                    .Method("M", Prim.Void, rva: 0x1010)))
+            .Build();
+        var single = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Obf", t => t
+                    .Field("x", Prim.Int32, offset: 0x10)
+                    .Method("M", Prim.Void, rva: 0x1000)))
+            .Build();
+
+        var (model, _) = BuildModel(fx);
+        var (singleModel, _) = BuildModel(single);
+
+        var ms = model.Methods.Where(m => m.Name == "M").ToArray();
+        var fs = model.Fields.Where(f => f.Name == "x").ToArray();
+        Assert.Equal(2, ms.Length);
+        Assert.Equal(2, fs.Length);
+        Assert.NotEqual(ms[0].Id, ms[1].Id);
+        Assert.NotEqual(fs[0].Id, fs[1].Id);
+
+        // The first in declaration order keeps the plain input, so its id is the one it would
+        // have had with no duplicate at all.
+        Assert.Equal(singleModel.Methods.Single(m => m.Name == "M").Id, ms[0].Id);
+        Assert.Equal(singleModel.Fields.Single(f => f.Name == "x").Id, fs[0].Id);
+
+        var dups = model.Diagnostics.Where(d => d.Code == DiagnosticCodes.DuplicateStableIdInput).ToArray();
+        Assert.Equal(2, dups.Length); // one for fields, one for methods
+        Assert.All(dups, d => Assert.Equal(Il2Zig.Core.Diagnostics.Severity.Warning, d.Severity));
+        Assert.Contains(dups, d => d.Message.StartsWith("1 field(s)", StringComparison.Ordinal) && d.Context == "Game.Obf::x");
+        Assert.Contains(dups, d => d.Message.StartsWith("1 method(s)", StringComparison.Ordinal) && d.Context == "Game.Obf::M");
+        Assert.DoesNotContain(singleModel.Diagnostics, d => d.Code == DiagnosticCodes.DuplicateStableIdInput);
+
+        // Deterministic: a second build gives the same ids.
+        var (again, _) = BuildModel(fx);
+        Assert.Equal(model.Methods.Select(m => m.Id), again.Methods.Select(m => m.Id));
+        Assert.Equal(model.Fields.Select(f => f.Id), again.Fields.Select(f => f.Id));
+    }
+
+    [Fact]
+    public void Build_Fixture_TypeSymbolMembersAndImageTypesAreConsistent()
+    {
+        var (model, _) = BuildModel(BuildFixture());
+
+        // Every method/field appears in exactly one type's list, in the same order as the flat
+        // arrays (doc: "sorted by type-definition index, then member index").
+        Assert.Equal(model.Methods.Select(m => m.Id), model.Types.SelectMany(t => t.Methods));
+        Assert.Equal(model.Fields.Select(f => f.Id), model.Types.SelectMany(t => t.Fields));
+        Assert.All(model.Types, t => Assert.All(t.Methods, id => Assert.Equal(t.Id, model.Methods.Single(m => m.Id == id).DeclaringType)));
+
+        // Every type is listed by exactly the image its TypeSymbol.Image names.
+        Assert.Equal(model.Types.Select(t => t.Id), model.Images.SelectMany(i => i.Types));
+        Assert.All(model.Images, i => Assert.All(i.Types, id => Assert.Equal(i.Id, model.Types.Single(t => t.Id == id).Image)));
+    }
+
+    [Fact]
+    public void Build_Fixture_RoundTripsThroughSymbolsJson_BeforeAndAfterNamingAndFiltering()
+    {
+        var (model, _) = BuildModel(BuildFixture());
+
+        Il2Zig.Tests.Unit.Emit.Json.SymbolModelDeepEqual.AssertEqual(
+            model, Il2Zig.Core.Emit.Json.SymbolsJson.ReadFromString(Il2Zig.Core.Emit.Json.SymbolsJson.WriteToString(model)));
+
+        var bag = new Il2Zig.Core.Diagnostics.DiagnosticBag();
+        var named = Il2Zig.Core.Model.Naming.NamingPass.Run(model, Il2Zig.Core.Model.Naming.NamingOptions.Default, bag).Model;
+        var filtered = Il2Zig.Core.Model.Select.FilterPass.Run(named, Il2Zig.Core.Model.Select.SelectOptions.Game);
+        Assert.All(filtered.Types, t => Assert.NotNull(t.FlatName));
+        Assert.All(filtered.Methods, m => Assert.NotNull(m.EmitName));
+
+        Il2Zig.Tests.Unit.Emit.Json.SymbolModelDeepEqual.AssertEqual(
+            filtered, Il2Zig.Core.Emit.Json.SymbolsJson.ReadFromString(Il2Zig.Core.Emit.Json.SymbolsJson.WriteToString(filtered)));
+    }
+
+    [Fact]
+    public void TypeRefResolver_OutOfRangeTypeIndex_IsOpaque_AndReportsIL2200()
+    {
+        var fx = BuildFixture();
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var metadata = MetadataReader.Read(fx.GlobalMetadataBytes.AsSpan().ToArray(), schemas).Unwrap();
+        var (_, resolved) = BuildModel(fx);
+        var decoded = Il2CppTypeDecoder.DecodeAll(resolved.Binary, resolved.TypesVa, resolved.TypesCount, metadata.Schema).Types;
+
+        var bag = new Il2Zig.Core.Diagnostics.DiagnosticBag();
+        var resolver = new TypeRefResolver(resolved.Binary, metadata, decoded, new Dictionary<int, TypeId>(), bag);
+
+        var r = resolver.Resolve(decoded.Length + 7);
+
+        Assert.IsType<ModelTypeRef.Opaque>(r);
+        var d = Assert.Single(bag);
+        Assert.Equal(DiagnosticCodes.OpaqueTypeRef, d.Code);
+        Assert.Equal(Il2Zig.Core.Diagnostics.Severity.Degraded, d.Severity);
+        Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+    }
+
+    private static void PatchUniqueU64(byte[] bytes, ulong find, ulong replace)
+    {
+        var needle = BitConverter.GetBytes(find);
+        var hits = new List<int>();
+        for (var i = 0; i + 8 <= bytes.Length; i++)
+        {
+            if (bytes.AsSpan(i, 8).SequenceEqual(needle))
+            {
+                hits.Add(i);
+            }
+        }
+
+        Assert.True(hits.Count == 1, $"expected exactly one 0x{find:X} in the fixture DLL, found {hits.Count}");
+        BitConverter.GetBytes(replace).CopyTo(bytes, hits[0]);
     }
 }

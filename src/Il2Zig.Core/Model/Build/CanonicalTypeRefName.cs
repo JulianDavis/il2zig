@@ -24,11 +24,12 @@ namespace Il2Zig.Core.Model.Build;
 /// (rank 2 → one comma, <c>"T[,]"</c> — the same convention <c>System.Type.FullName</c> uses).</item>
 /// <item><see cref="TypeRef.Pointer"/>: <c>Name(Pointee) + "*"</c>.</item>
 /// <item><see cref="TypeRef.ByRef"/>: <c>Name(Referent) + "&amp;"</c>.</item>
-/// <item><see cref="TypeRef.GenericInstance"/>: <c>OpenName + "&lt;" + Name(arg0) + "," + Name(arg1)
-/// + ... + "&gt;"</c>, no spaces — <c>OpenName</c> is the open definition's bare
-/// <see cref="TypeSymbol.Name"/> (arity marker, no namespace: ``"List`1<System.Int32>"``), not its
-/// <see cref="TypeSymbol.FullName"/>. This is a deliberate asymmetry from the
-/// <see cref="TypeRef.Definition"/> case above, fixed by the contract as written.</item>
+/// <item><see cref="TypeRef.GenericInstance"/>: <c>FullName(Open) + "&lt;" + Name(arg0) + "," +
+/// Name(arg1) + ... + "&gt;"</c>, no spaces — the open definition's
+/// <see cref="TypeSymbol.FullName"/>, exactly as the <see cref="TypeRef.Definition"/> case uses
+/// (<c>"System.Collections.Generic.List`1&lt;System.Int32&gt;"</c>). An earlier draft used the bare
+/// <see cref="TypeSymbol.Name"/> here, which made <c>M(A.List`1&lt;int&gt;)</c> and
+/// <c>M(B.List`1&lt;int&gt;)</c> produce the same method id; doc 06 §7 says full names.</item>
 /// <item><see cref="TypeRef.GenericParameter"/>: positional, never by name (so renaming <c>T</c>
 /// never changes an id) — <c>"!" + Index</c> for a type-level parameter, <c>"!!" + Index</c> for a
 /// method-level one (the ECMA-335/C# reflection convention for open generic signatures).</item>
@@ -61,22 +62,22 @@ public static class CanonicalTypeRefName
 
     /// <param name="typeRef">The reference to name.</param>
     /// <param name="fullNameOf">Resolves a <see cref="TypeId"/> (from a <see cref="TypeRef.Definition"/>
-    /// or a <see cref="TypeRef.GenericInstance"/>'s <c>Open</c>) to its <see cref="TypeSymbol.FullName"/>/
-    /// <see cref="TypeSymbol.Name"/> — a lookup the builder already has, passed in rather than
-    /// captured so this stays a pure function.</param>
-    public static string Format(TypeRef typeRef, Func<TypeId, (string FullName, string Name)> fullNameOf)
+    /// or a <see cref="TypeRef.GenericInstance"/>'s <c>Open</c>) to its <see cref="TypeSymbol.FullName"/>
+    /// — a lookup the builder already has, passed in rather than captured so this stays a pure
+    /// function.</param>
+    public static string Format(TypeRef typeRef, Func<TypeId, string> fullNameOf)
     {
         var sb = new StringBuilder();
         Write(sb, typeRef, fullNameOf);
         return sb.ToString();
     }
 
-    private static void Write(StringBuilder sb, TypeRef typeRef, Func<TypeId, (string FullName, string Name)> fullNameOf)
+    private static void Write(StringBuilder sb, TypeRef typeRef, Func<TypeId, string> fullNameOf)
     {
         switch (typeRef)
         {
             case TypeRef.Definition d:
-                sb.Append(fullNameOf(d.Id).FullName);
+                sb.Append(fullNameOf(d.Id));
                 break;
 
             case TypeRef.Primitive p:
@@ -104,7 +105,7 @@ public static class CanonicalTypeRefName
                 break;
 
             case TypeRef.GenericInstance gi:
-                sb.Append(fullNameOf(gi.Open).Name).Append('<');
+                sb.Append(fullNameOf(gi.Open)).Append('<');
                 for (var i = 0; i < gi.Arguments.Length; i++)
                 {
                     if (i > 0)
