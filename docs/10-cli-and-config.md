@@ -42,11 +42,14 @@ il2zig generate --binary GameAssembly.dll --metadata global-metadata.dat --out .
 | `--field-offset-mode pointers\|values` | Override the §6 heuristic |
 | `--allow-low-confidence` | Write output even when validation is unhappy |
 
+These five persist to `il2zig.toml`'s `[override]` table (C-1) — doc 10 §3's sample doesn't show
+one because none of them are set in that example; every field is `null`/absent when unused.
+
 ### Filters ([doc 06 §6](06-symbol-model.md#6-filtering))
 | Flag | Meaning |
 |---|---|
-| `--preset game\|all\|minimal` | Default `game` |
-| `--images <glob,...>` | Assemblies to include |
+| `--preset game\|all\|minimal` | Default `game` — see [doc 06 §6.1](06-symbol-model.md#61-presets-and-q4s-decision) for exactly what each one selects |
+| `--images <glob,...>` | Assemblies to include; unset uses the preset's own image rule |
 | `--include <glob,...>` / `--exclude <glob,...>` | Type-level filters |
 | `--depth none\|signatures\|transitive` | What happens to referenced-but-excluded types |
 
@@ -83,9 +86,11 @@ metadata = 'SomeGame_Data/il2cpp_data/Metadata/global-metadata.dat'
 
 [select]
 preset  = "game"
-images  = ["Assembly-CSharp*", "UnityEngine.CoreModule"]
+# images is unset: "game" derives its image list from doc 06 §6.1/§6.2 (every non-framework
+# image + UnityEngine.CoreModule) rather than a fixed name like Assembly-CSharp*, which most
+# asmdef-split projects (e.g. Ethyrial) don't have. Set images explicitly to override the preset.
 include = ["*"]
-exclude = ["*.<>c*", "*__DisplayClass*"]
+exclude = ["*<>c*", "*__DisplayClass*"]
 depth   = "signatures"
 
 [emit]
