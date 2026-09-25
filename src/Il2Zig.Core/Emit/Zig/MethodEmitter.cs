@@ -44,18 +44,28 @@ public static class MethodEmitter
 
         w.Line();
         w.Doc("Addresses and hooks for every method on this type (doc 07 §5.3).");
-        using (w.Block("pub const M = struct {", "};"))
+        if (plans.Length == 0)
         {
-            var first = true;
-            foreach (var plan in plans)
+            // zig fmt collapses an empty struct body to one line; an empty multi-line `struct {\n};`
+            // would fail `zig fmt --check` even though it compiles (doc 07 §9's determinism/format
+            // requirement, not just style).
+            w.Line("pub const M = struct {};");
+        }
+        else
+        {
+            using (w.Block("pub const M = struct {", "};"))
             {
-                if (!first)
+                var first = true;
+                foreach (var plan in plans)
                 {
-                    w.Line();
-                }
+                    if (!first)
+                    {
+                        w.Line();
+                    }
 
-                first = false;
-                WriteMEntry(plan, w, ctx);
+                    first = false;
+                    WriteMEntry(plan, w, ctx);
+                }
             }
         }
 
