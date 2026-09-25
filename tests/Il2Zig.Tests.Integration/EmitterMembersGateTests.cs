@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Reflection;
 using Il2Zig.Core.Binary;
 using Il2Zig.Core.Diagnostics;
 using Il2Zig.Core.Emit.Project;
@@ -24,16 +25,15 @@ namespace Il2Zig.Tests.Integration;
 /// emitted <c>M</c> entry and wrapper signature.
 /// </summary>
 /// <remarks>
-/// <para><b>Why a sample, not all ~8,334 <c>game</c>-preset types.</b> Emitting and force-analysing
-/// every type would multiply this test's already multi-second <c>zig build</c> cost by roughly 30x
-/// for marginal additional coverage of <i>this track's</i> code (the member emitter's logic does not
-/// change per type; what varies is the input data, which the unit tests already sample broadly by
-/// construction). <see cref="SampleSize"/> real types, chosen deterministically by stable id across
-/// the whole filtered set (not the first N declared, which would cluster in one image), gives real
-/// coverage of every method kind, every <c>NoCode</c> reason and cross-type references while keeping
-/// the gate fast enough to run routinely. The numbers this test prints (methods emitted, NoCode by
-/// reason, RequiresRealMethodInfo count, skipped-unrepresentable and its top reasons, emit/analysis
-/// time) are the task brief's requested report, computed over this same sample.</para>
+/// <para><b>Coverage: every <c>Emission.Full</c> type in <c>--preset game</c>, not a sample.</b> An
+/// earlier version of this gate sampled 300 types for speed; senior review (coordinator, M4 track B
+/// review of 94d27f6) required the full set instead — a 300-type sample can silently miss the one
+/// obfuscated type whose member happens to break a signature or naming rule, and "wrong is worse than
+/// missing" (doc 07 §1) means this gate has to actually look at every type it claims to cover. This
+/// runs over every <c>Emission.Full</c> class/struct/enum/interface in the filtered model. It is
+/// slower than the old sampled version — see the reported "Model build"/"Member emit"/"zig build
+/// verify" timings printed by the test for current numbers on this machine — but it is the gate, not
+/// a nightly-only variant, precisely so nobody has to remember to also run the slow version.</para>
 /// <para><b>Referential closure.</b> Every type in the model that is <i>not</i> in the sample is
 /// force-set to <see cref="Emission.None"/> before building <see cref="EmitContext"/>, so a method
 /// signature referencing an unsampled type degrades to <c>?*anyopaque</c> (doc 07 §4.5) exactly as it
@@ -55,8 +55,6 @@ namespace Il2Zig.Tests.Integration;
 /// </remarks>
 public class EmitterMembersGateTests
 {
-    private const int SampleSize = 300;
-
     private static void SkipIfEnvironmentMissing()
     {
         Skip.IfNot(IntegrationTestEnvironment.PinnedZigPath is not null,
@@ -109,24 +107,14 @@ public class EmitterMembersGateTests
         return FilterPass.Run(named.Model, SelectOptions.Game);
     }
 
-    /// <summary>Picks <see cref="SampleSize"/> <see cref="Emission.Full"/> class/struct/enum types,
-    /// spread across the whole filtered set by stable id (not the first N declared, which would all
-    /// come from one image) — every 1-in-N'th type in id order.</summary>
+    /// <summary>Every <see cref="Emission.Full"/> class/struct/enum/interface type in the filtered
+    /// model, in stable-id order (deterministic; not "first N declared", which would cluster in one
+    /// image). Coordinator review (M4 track B, 94d27f6): the gate covers the whole set, not a
+    /// sample — see the class doc comment.</summary>
     private static ImmutableArray<TypeSymbol> Sample(SymbolModel model)
-    {
-        var candidates = model.Types
+        => [.. model.Types
             .Where(t => t.Emit == Emission.Full && t.Kind is TypeKind.Class or TypeKind.Struct or TypeKind.Enum or TypeKind.Interface)
-            .OrderBy(t => t.Id.Value, StringComparer.Ordinal)
-            .ToImmutableArray();
-
-        if (candidates.Length <= SampleSize)
-        {
-            return candidates;
-        }
-
-        var stride = candidates.Length / SampleSize;
-        return [.. Enumerable.Range(0, SampleSize).Select(i => candidates[i * stride])];
-    }
+            .OrderBy(t => t.Id.Value, StringComparer.Ordinal)];
 
     /// <summary>Downgrades every type not in <paramref name="sample"/> to <see cref="Emission.None"/>
     /// so a method signature referencing an unsampled-but-real type degrades to <c>?*anyopaque</c>
@@ -188,7 +176,7 @@ public class EmitterMembersGateTests
     private static IReadOnlySet<string> ScopeNames = EmitContext.ShardFileScopeNames;
 
     [SkippableFact]
-    public void RealEthyrial_SampleOfFullTypes_EmitsFormattedCode_CompilesClean_AndForceAnalyses()
+    public void RealEthyrial_AllFullTypes_EmitFormattedCode_CompileClean_AndForceAnalyze()
     {
         SkipIfEnvironmentMissing();
 
@@ -212,48 +200,13 @@ public class EmitterMembersGateTests
         var projectDir = NewTempDir("il2zig-members-gate");
         try
         {
-            var options = new ScaffoldOptions(
-                ProjectName: "MembersGate",
-                OutputDirectory: projectDir,
-                ZhookDirectory: IntegrationTestEnvironment.ZhookDirectory!);
-            var scaffold = ProjectScaffoldWriter.Write(options);
-            Assert.True(scaffold.Ok, string.Join("; ", scaffold.Diagnostics));
-
-            var genDir = Path.Combine(projectDir, "gen");
-            var typesDir = Path.Combine(genDir, "types");
-            Directory.CreateDirectory(typesDir);
-
-            foreach (var c in containers)
-            {
-                WriteZig(Path.Combine(typesDir, c.File + ".zig"), c.Text);
-            }
-
-            WriteZig(Path.Combine(genDir, "app.zig"),
-                "//! Stand-in barrel for the members-track compile gate.\n" +
-                string.Join("\n", containers.Select(c => $"pub const {c.Flat} = @import(\"types/{c.File}.zig\").{c.Flat};")));
-
-            WriteZig(Path.Combine(genDir, "verify.zig"), BuildForceAnalysisTest(containers.Select(c => c.Flat)));
-
-            var zig = IntegrationTestEnvironment.PinnedZigPath!;
-
-            var fmtResult = IntegrationTestEnvironment.Run(zig, ["fmt", "--check", "gen"], projectDir);
-            Assert.True(fmtResult.ExitCode == 0, $"zig fmt --check gen found unformatted files:\n{fmtResult.Combined}");
-
-            var buildResult = IntegrationTestEnvironment.Run(zig, ["build"], projectDir);
-            Assert.True(buildResult.ExitCode == 0, $"zig build failed:\n{buildResult.Combined}");
-            Assert.DoesNotContain("warning", buildResult.Combined, StringComparison.OrdinalIgnoreCase);
-
-            var analysisClock = Stopwatch.StartNew();
-            var verifyResult = IntegrationTestEnvironment.Run(zig, ["build", "verify"], projectDir);
-            analysisClock.Stop();
-            Assert.True(verifyResult.ExitCode == 0, $"zig build verify (force-analysis) failed:\n{verifyResult.Combined}");
+            var analysisClock = ScaffoldAndCompile("MembersGate", projectDir, containers);
 
             // --- report (task brief's acceptance section) ---------------------------------------
-            var methodsPerType = containers.Select(c => c.Type.Methods.Length);
-            Console.WriteLine($"Sampled types: {sample.Length:N0} (of {model.Types.Count(t => t.Emit == Emission.Full):N0} Full types in --preset game)");
+            Console.WriteLine($"Emitted types: {sample.Length:N0} (all Full types in --preset game)");
             Console.WriteLine($"Model build (ingest..filter): {buildClock.ElapsedMilliseconds:N0} ms");
             Console.WriteLine($"Member emit: {emitClock.ElapsedMilliseconds:N0} ms");
-            Console.WriteLine($"zig build verify (force analysis): {analysisClock.ElapsedMilliseconds:N0} ms");
+            Console.WriteLine($"zig build verify (force analysis): {analysisClock.TotalMilliseconds:N0} ms");
             Console.WriteLine($"NoCode methods: {log.CountOf(Il2Zig.Core.Emit.DiagnosticCodes.MethodNoCodeSummary):N0}");
             Console.WriteLine($"RequiresRealMethodInfo wrappers: {log.CountOf(Il2Zig.Core.Emit.DiagnosticCodes.MethodRequiresRealMethodInfoSummary):N0}");
             Console.WriteLine($"Skipped (unrepresentable signature): {log.CountOf(Il2Zig.Core.Emit.DiagnosticCodes.MethodSignatureUnrepresentable):N0}");
@@ -270,6 +223,111 @@ public class EmitterMembersGateTests
         {
             TryDelete(projectDir);
         }
+    }
+
+    /// <summary>
+    /// Coordinator review item 1 (M4 track B review of 94d27f6): the exact shadowing hazard —
+    /// <c>klassOf()</c>'s emitted locals must never be assigned to a C# member's emitted name, or a
+    /// same-named member breaks the build for that one type. This builds a small, real (naming-pass
+    /// driven, not hand-set) model for a nested type whose members are named <c>k</c>, <c>outer</c>,
+    /// <c>n1</c> and (adversarially) <c>__il2zig_k</c> — exactly the vocabulary <see cref="KlassOfEmitter"/>
+    /// itself uses for a two-level-nested type's walk locals — and proves the emitted project
+    /// actually <c>zig build</c>s.
+    /// </summary>
+    [SkippableFact]
+    public void ShadowingHazard_MembersNamedLikeGeneratedLocals_CompileClean()
+    {
+        Skip.IfNot(IntegrationTestEnvironment.PinnedZigPath is not null,
+            "pinned Zig 0.16.0 not found (checked $env:IL2ZIG_ZIG and C:\\zig-x86_64-windows-0.16.0\\zig.exe)");
+        Skip.IfNot(IntegrationTestEnvironment.ZhookDirectory is not null,
+            "zhook checkout not found (checked $env:IL2ZIG_ZHOOK and C:\\Users\\Julian\\git\\zhook)");
+
+        var model = ShadowingHazardModel.Build();
+        var named = NamingPass.Run(model, NamingOptions.Default, new DiagnosticBag());
+        var filtered = named.Model with { Types = [.. named.Model.Types.Select(t => t with { Emit = Emission.Full })] };
+        var ctx = new EmitContext(filtered, [], ZigEmitOptions.Default);
+
+        var typesByName = filtered.Types.ToDictionary(t => t.FullName, t => t);
+        var outer = typesByName["Game.Outer"];
+        var mid = typesByName["Game.Outer+Mid"];
+        var inner = typesByName["Game.Outer+Mid+Widget"]; // 2-level nested: exercises n1/k-style walk locals
+
+        ScopeNames = EmitContext.ShardFileScopeNames.Union(new[] { outer, mid, inner }.Select(EmitContext.Ident)).ToHashSet();
+
+        var log = new EmitLog();
+        var containers = new[] { outer, mid, inner }
+            .Select(t => (Type: t, Flat: EmitContext.Ident(t), File: t.Id.Value, Text: WriteContainer(t, ctx, log)))
+            .ToImmutableArray();
+
+        // None of the C# members' emitted names may have landed on the __il2zig-prefixed namespace
+        // klassOf()'s own locals use — this is the assertion that actually pins the fix, before we
+        // even ask Zig to compile it.
+        foreach (var t in new[] { outer, mid, inner })
+        {
+            foreach (var mid2 in t.Methods)
+            {
+                var emitName = filtered.Methods.Single(m => m.Id == mid2).EmitName!;
+                Assert.False(emitName.StartsWith("__il2zig", StringComparison.Ordinal),
+                    $"{t.FullName}: method emitted as '{emitName}' collides with klassOf()'s reserved locals");
+            }
+        }
+
+        var projectDir = NewTempDir("il2zig-shadowing-hazard");
+        try
+        {
+            ScaffoldAndCompile("ShadowingHazard", projectDir, containers);
+        }
+        finally
+        {
+            TryDelete(projectDir);
+        }
+    }
+
+    /// <summary>Writes a scaffold project, the sample's containers, the barrel and the
+    /// force-analysis <c>verify.zig</c>, then runs <c>zig fmt --check</c>, <c>zig build</c> (zero
+    /// warnings) and <c>zig build verify</c>. Returns the force-analysis wall-clock time.</summary>
+    private static TimeSpan ScaffoldAndCompile(
+        string projectName,
+        string projectDir,
+        IReadOnlyList<(TypeSymbol Type, string Flat, string File, string Text)> containers)
+    {
+        var options = new ScaffoldOptions(
+            ProjectName: projectName,
+            OutputDirectory: projectDir,
+            ZhookDirectory: IntegrationTestEnvironment.ZhookDirectory!);
+        var scaffold = ProjectScaffoldWriter.Write(options);
+        Assert.True(scaffold.Ok, string.Join("; ", scaffold.Diagnostics));
+
+        var genDir = Path.Combine(projectDir, "gen");
+        var typesDir = Path.Combine(genDir, "types");
+        Directory.CreateDirectory(typesDir);
+
+        foreach (var c in containers)
+        {
+            WriteZig(Path.Combine(typesDir, c.File + ".zig"), c.Text);
+        }
+
+        WriteZig(Path.Combine(genDir, "app.zig"),
+            "//! Stand-in barrel for the members-track compile gate.\n" +
+            string.Join("\n", containers.Select(c => $"pub const {c.Flat} = @import(\"types/{c.File}.zig\").{c.Flat};")));
+
+        WriteZig(Path.Combine(genDir, "verify.zig"), BuildForceAnalysisTest(containers.Select(c => c.Flat)));
+
+        var zig = IntegrationTestEnvironment.PinnedZigPath!;
+
+        var fmtResult = IntegrationTestEnvironment.Run(zig, ["fmt", "--check", "gen"], projectDir);
+        Assert.True(fmtResult.ExitCode == 0, $"zig fmt --check gen found unformatted files:\n{fmtResult.Combined}");
+
+        var buildResult = IntegrationTestEnvironment.Run(zig, ["build"], projectDir);
+        Assert.True(buildResult.ExitCode == 0, $"zig build failed:\n{buildResult.Combined}");
+        Assert.DoesNotContain("warning", buildResult.Combined, StringComparison.OrdinalIgnoreCase);
+
+        var analysisClock = Stopwatch.StartNew();
+        var verifyResult = IntegrationTestEnvironment.Run(zig, ["build", "verify"], projectDir);
+        analysisClock.Stop();
+        Assert.True(verifyResult.ExitCode == 0, $"zig build verify (force-analysis) failed:\n{verifyResult.Combined}");
+
+        return analysisClock.Elapsed;
     }
 
     private static void ReportTopReasons(string label, IEnumerable<string> texts, string pattern)
@@ -345,5 +403,81 @@ public class EmitterMembersGateTests
         {
             // best-effort cleanup, same rationale as CompileGateTests.
         }
+    }
+}
+
+/// <summary>
+/// A small, hand-built, real (naming-pass-driven) model for
+/// <see cref="EmitterMembersGateTests.ShadowingHazard_MembersNamedLikeGeneratedLocals_CompileClean"/>:
+/// a two-level-nested type <c>Game.Outer+Mid+Widget</c> whose own methods are named <c>k</c>,
+/// <c>outer</c>, <c>n1</c> and <c>__il2zig_k</c> — the exact vocabulary <see cref="KlassOfEmitter"/>
+/// uses for a two-level nested-type walk (<c>__il2zig_outer</c>, <c>__il2zig_n1</c>,
+/// <c>__il2zig_k</c>). Deliberately separate from <c>Il2Zig.Tests.Unit</c>'s own
+/// <c>MembersTestModel</c>/<c>ModelTestBuilders</c> — this repo's convention is that the two test
+/// projects don't reference each other (see <c>IntegrationTestEnvironment</c>'s own doc comment).
+/// </summary>
+internal static class ShadowingHazardModel
+{
+    public static SymbolModel Build()
+    {
+        var image = Image("Game.dll");
+
+        var outerId = TypeId("Game.dll", "Game.Outer");
+        var midId = TypeId("Game.dll", "Game.Outer+Mid");
+        var widgetId = TypeId("Game.dll", "Game.Outer+Mid+Widget");
+
+        var mK = Method(widgetId, "k", VoidT, []);
+        var mOuter = Method(widgetId, "outer", VoidT, []);
+        var mN1 = Method(widgetId, "n1", VoidT, []);
+        var mReserved = Method(widgetId, "__il2zig_k", VoidT, [Param("v", Int32T)]);
+
+        var outer = Type(image.Id, outerId, "Game", "Outer", "Game.Outer", declaringType: null, nestedTypes: [midId]);
+        var mid = Type(image.Id, midId, "Game", "Mid", "Game.Outer+Mid", declaringType: outerId, nestedTypes: [widgetId]);
+        var widget = Type(image.Id, widgetId, "Game", "Widget", "Game.Outer+Mid+Widget", declaringType: midId)
+            with
+            { Methods = [mK.Id, mOuter.Id, mN1.Id, mReserved.Id] };
+
+        image = image with { Types = [outerId, midId, widgetId] };
+
+        var provenance = new Provenance(
+            "test", "0000000000000000000000000000000000000000000000000000000000000", "GameAssembly.dll",
+            0x180000000, "1111111111111111111111111111111111111111111111111111111111111", "39", "39",
+            "test", Il2Zig.Core.Binary.Discovery.Confidence.High, DateTimeOffset.UnixEpoch, "il2zig test");
+
+        return new SymbolModel(
+            provenance, [image], [outer, mid, widget], [mK, mOuter, mN1, mReserved], [], [], []);
+    }
+
+    private static readonly TypeRef VoidT = new TypeRef.Primitive(PrimitiveKind.Void);
+    private static readonly TypeRef Int32T = new TypeRef.Primitive(PrimitiveKind.I32);
+
+    private static TypeId TypeId(string image, string fullName) => new(Hash("T|" + image + "|" + fullName));
+
+    private static ImageId ImageId(string name) => new(Hash("I|" + name));
+
+    private static MethodId MethodId(TypeId declaringType, string name) => new(Hash("M|" + declaringType.Value + "|" + name));
+
+    private static ImageSymbol Image(string name) => new(ImageId(name), name, Path.GetFileNameWithoutExtension(name), [], 1);
+
+    private static TypeSymbol Type(
+        ImageId image, TypeId id, string ns, string name, string fullName,
+        TypeId? declaringType, ImmutableArray<TypeId> nestedTypes = default)
+        => new(
+            id, image, ns, name, fullName, null, declaringType, null, [],
+            TypeKind.Class, TypeFlags.None, declaringType is null ? TypeAttributes.Public : TypeAttributes.NestedPublic, 24, 0, [],
+            [], nestedTypes.IsDefault ? [] : nestedTypes, [], null, 1, LayoutStatus.Exact, Emission.Full);
+
+    private static MethodSymbol Method(TypeId declaringType, string name, TypeRef returnType, ImmutableArray<ParamSymbol> parameters)
+        => new(
+            MethodId(declaringType, name), declaringType, name, null, returnType, parameters,
+            MethodKind.Ordinary, 0x1000, null, false, [], MethodAttributes.Public,
+            MethodImplAttributes.Managed, 1, -1);
+
+    private static ParamSymbol Param(string name, TypeRef type) => new(name, type, ParamModifier.None, null);
+
+    private static string Hash(string input)
+    {
+        var bytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes)[..16].ToLowerInvariant();
     }
 }

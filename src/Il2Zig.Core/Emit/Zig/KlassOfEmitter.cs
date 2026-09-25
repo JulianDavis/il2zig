@@ -55,26 +55,32 @@ public static class KlassOfEmitter
         w.Doc($"Resolves and caches `Il2CppClass*` for `{type.FullName}`.");
         using (w.Block("pub fn klassOf() *il2cpp.Il2CppClass {", "}"))
         {
-            w.Line("if (@atomicLoad(?*il2cpp.Il2CppClass, &__il2zig.klass, .acquire)) |k| return k;");
+            // Every local/capture here uses the `__il2zig_` prefix. Obfuscated games routinely have
+            // C# members named things like `k`, `outer`, `n1` — Zig rejects a local or capture that
+            // shadows any enclosing declaration (including a same-named method on this very type), so
+            // an unprefixed name here would break the build for that one type. `__il2zig` (and by
+            // extension `__il2zig_*`) is reserved: see ZigIdentifiers.IsReservedMemberName, which
+            // NamingPass consults so no C# member can ever be assigned a colliding emitted name.
+            w.Line("if (@atomicLoad(?*il2cpp.Il2CppClass, &__il2zig.klass, .acquire)) |__il2zig_k| return __il2zig_k;");
             w.Line();
 
-            w.Line($"const outer = il2cpp.classFromName(\"{ZigStrings.Escape(image)}\", " +
+            w.Line($"const __il2zig_outer = il2cpp.classFromName(\"{ZigStrings.Escape(image)}\", " +
                     $"\"{ZigStrings.Escape(outermost.Namespace)}\", \"{ZigStrings.Escape(outermost.Name)}\") orelse");
             w.Line($"    std.debug.panic(\"il2zig: class not found: {ZigStrings.Escape(type.FullName)} " +
                     "(game updated? regenerate)\", .{});");
 
-            var varName = "outer";
+            var varName = "__il2zig_outer";
             for (var i = 1; i < chain.Count; i++)
             {
                 var next = chain[i];
-                var nextVar = i == chain.Count - 1 ? "k" : $"n{i}";
+                var nextVar = i == chain.Count - 1 ? "__il2zig_k" : $"__il2zig_n{i}";
                 w.Line($"const {nextVar} = il2cpp.nestedClass({varName}, \"{ZigStrings.Escape(next.Name)}\") orelse");
                 w.Line($"    std.debug.panic(\"il2zig: class not found: {ZigStrings.Escape(type.FullName)} " +
                         "(game updated? regenerate)\", .{});");
                 varName = nextVar;
             }
 
-            var result = chain.Count == 1 ? "outer" : "k";
+            var result = chain.Count == 1 ? "__il2zig_outer" : "__il2zig_k";
             w.Line($"@atomicStore(?*il2cpp.Il2CppClass, &__il2zig.klass, {result}, .release);");
             w.Line($"return {result};");
         }

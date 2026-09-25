@@ -189,6 +189,51 @@ public class NamingPassTests
         Assert.True(methodName is "target" or "target_");
     }
 
+    // ---- doc 07 §6 (coordinator review): the __il2zig-prefixed namespace is reserved end to end ---
+
+    [Fact]
+    public void Method_NamedWithIl2zigPrefix_NeverKeepsThatEmittedName()
+    {
+        // klassOf() emits locals named __il2zig_k / __il2zig_outer / __il2zig_n1 (KlassOfEmitter).
+        // A C# member whose raw name happens to already be one of those must never be assigned that
+        // exact emitted name, or the emitted local inside klassOf() would shadow this member's own
+        // sibling declaration and fail to compile for that one type.
+        var model = SingleTypeModel("T", out var typeId);
+        var m = MB.Method(typeId, "System.Void", "__il2zig_k", Void(), []);
+        model = model with { Methods = [m] };
+
+        var result = RunNaming(model);
+        var name = result.Model.Methods[0].EmitName!;
+        Assert.False(name.StartsWith("__il2zig", StringComparison.Ordinal), $"got {name}");
+    }
+
+    [Fact]
+    public void MembersNamed_k_outer_n1_And_Il2zigK_AllResolveToNonReservedDistinctNames()
+    {
+        // The exact hazard the coordinator flagged: an obfuscated game with sibling members named
+        // "k", "outer", "n1", and (adversarially) "__il2zig_k" on the very type whose klassOf() we
+        // emit. None of these may end up starting with "__il2zig", and all four must be distinct
+        // members-scope names.
+        var model = SingleTypeModel("T", out var typeId);
+        var k = MB.Method(typeId, "System.Void", "k", Void(), []);
+        var outer = MB.Method(typeId, "System.Void", "outer", Void(), []);
+        var n1 = MB.Method(typeId, "System.Void", "n1", Void(), []);
+        var reserved = MB.Method(typeId, "System.Void", "__il2zig_k", Void(),
+            [MB.Param("v", Int32())]); // distinct signature so overload naming doesn't collide k vs __il2zig_k by accident
+        model = model with { Methods = [k, outer, n1, reserved] };
+
+        var result = RunNaming(model);
+        var names = result.Model.Methods.ToDictionary(x => x.Id, x => x.EmitName!);
+
+        Assert.Equal("k", names[k.Id]);
+        Assert.Equal("outer", names[outer.Id]);
+        Assert.Equal("n1", names[n1.Id]);
+        Assert.False(names[reserved.Id].StartsWith("__il2zig", StringComparison.Ordinal), $"got {names[reserved.Id]}");
+
+        var distinct = names.Values.ToHashSet(StringComparer.Ordinal);
+        Assert.Equal(names.Count, distinct.Count);
+    }
+
     // ---- doc 06 §3.5 / doc 07 §2.3: flat-scope collisions ---------------------------------------
 
     [Fact]

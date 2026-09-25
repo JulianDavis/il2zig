@@ -65,6 +65,18 @@ public static class ParameterNames
             // *source* identifier once @"…"-quoted (ZigIdentifiers.Format handles that at print
             // time), so it does not need renaming here purely for that reason — only for collision
             // with something it would actually shadow, or for being unusable syntax to begin with.
+            //
+            // The __il2zig-prefixed namespace is reserved end to end (ZigIdentifiers.GeneratedLocalPrefix)
+            // for the emitter's own generated locals (e.g. klassOf's walk locals), so a parameter is
+            // never allowed to land there either — even a C# parameter literally named "__il2zig_k".
+            // Escaping the prefix has to change the *front* of the name (appending "_" to the end
+            // never leaves the "__il2zig..." family, which would loop forever), so that one rewrite
+            // happens once, up front, before the ordinary suffix-escalation loop below.
+            if (ZigIdentifiers.HasGeneratedLocalPrefix(candidate))
+            {
+                candidate = "_" + candidate;
+            }
+
             while (avoid.Contains(candidate) || used.Contains(candidate))
             {
                 candidate += "_";

@@ -30,7 +30,7 @@ public class KlassOfEmitterTests
         Assert.Contains("@atomicLoad(?*il2cpp.Il2CppClass, &__il2zig.klass, .acquire)", text, StringComparison.Ordinal);
         Assert.Contains("il2cpp.classFromName(\"Game.dll\", \"Game\", \"PlayerController\")", text, StringComparison.Ordinal);
         Assert.DoesNotContain("nestedClass", text, StringComparison.Ordinal);
-        Assert.Contains("@atomicStore(?*il2cpp.Il2CppClass, &__il2zig.klass, outer, .release);", text, StringComparison.Ordinal);
+        Assert.Contains("@atomicStore(?*il2cpp.Il2CppClass, &__il2zig.klass, __il2zig_outer, .release);", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -50,8 +50,8 @@ public class KlassOfEmitterTests
         var text = Emit(inner, outer);
 
         Assert.Contains("il2cpp.classFromName(\"Game.dll\", \"Game\", \"Outer\")", text, StringComparison.Ordinal);
-        Assert.Contains("il2cpp.nestedClass(outer, \"Inner\")", text, StringComparison.Ordinal);
-        Assert.Contains("@atomicStore(?*il2cpp.Il2CppClass, &__il2zig.klass, k, .release);", text, StringComparison.Ordinal);
+        Assert.Contains("il2cpp.nestedClass(__il2zig_outer, \"Inner\")", text, StringComparison.Ordinal);
+        Assert.Contains("@atomicStore(?*il2cpp.Il2CppClass, &__il2zig.klass, __il2zig_k, .release);", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -63,8 +63,28 @@ public class KlassOfEmitterTests
         var text = Emit(inner, outer, mid);
 
         Assert.Contains("il2cpp.classFromName(\"Game.dll\", \"Game\", \"Outer\")", text, StringComparison.Ordinal);
-        Assert.Contains("il2cpp.nestedClass(outer, \"Mid\")", text, StringComparison.Ordinal);
-        Assert.Contains("il2cpp.nestedClass(n1, \"Inner\")", text, StringComparison.Ordinal);
+        Assert.Contains("il2cpp.nestedClass(__il2zig_outer, \"Mid\")", text, StringComparison.Ordinal);
+        Assert.Contains("il2cpp.nestedClass(__il2zig_n1, \"Inner\")", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HostileMemberNames_DoNotChangeGeneratedLocalNames()
+    {
+        // The klassOf() locals are always __il2zig_-prefixed regardless of the type's own member
+        // names — even when the game has members literally named "k", "outer", "n1" or
+        // "__il2zig_k" (obfuscated games routinely produce short/adversarial names). Those names
+        // never appear as C# members in klassOf's own emitted text since klassOf takes no
+        // parameters and declares no C#-sourced locals; this test exists to document and pin the
+        // fixed, never-colliding vocabulary klassOf uses. See NamingPassTests for proof that
+        // NamingPass itself refuses to assign a member an emitted name starting with "__il2zig".
+        var outer = Type("Game.dll", "Game", "Outer", "Game_Outer");
+        var mid = Type("Game.dll", "Game", "Mid", "Game_Outer_Mid", declaringType: outer.Id);
+        var inner = Type("Game.dll", "Game", "Inner", "Game_Outer_Mid_Inner", declaringType: mid.Id);
+        var text = Emit(inner, outer, mid);
+
+        Assert.Contains("__il2zig_outer", text, StringComparison.Ordinal);
+        Assert.Contains("__il2zig_n1", text, StringComparison.Ordinal);
+        Assert.Contains("__il2zig_k", text, StringComparison.Ordinal);
     }
 
     [Fact]
