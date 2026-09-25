@@ -438,6 +438,45 @@ error. This is worth the ergonomic cost and should not be softened later.
   `Health` and it hides which one you're calling.
 - Operators keep their metadata names (`op_Addition`).
 
+> **As built (M4, members track).** `src/Il2Zig.Core/Emit/Zig/{MethodEmitter,CSharpSignatures,
+> ParameterNames,KlassOfEmitter}.cs`. A handful of decisions this section didn't spell out:
+>
+> - **Method ordering** (§9's "members by (kind, name, token)"): `(MethodKind, EmitName, Token)`,
+>   all ordinal/numeric — `MethodKind`'s declared enum order (`Ordinary, Constructor,
+>   StaticConstructor, Getter, Setter, EventAccessor, Operator`) groups constructors before
+>   ordinary methods before accessors before operators, which reads better on a completion list
+>   than pure alphabetical and is still fully deterministic for a fixed model.
+> - **`M`-entry formatting**: always one parameter per line with a trailing comma (§5.3's own
+>   examples), because Zig's formatter treats a trailing comma as "keep this multi-line" — verified
+>   against the pinned Zig 0.16.0 (`zig fmt` never collapses a trailing-comma list, and never
+>   auto-wraps a too-long line that lacks one), so this is `zig fmt --check`-stable regardless of
+>   parameter count. The one exception: a method with **zero** parameters emits `pub const M =
+>   struct {};` as a single line when the whole type has no methods at all (`zig fmt` collapses an
+>   empty multi-line struct body to one line; found by the real-game gate, §12 E-6's acceptance).
+>   The call wrapper's own signature is always one line (§5.1's example) — `zig fmt` does not
+>   reflow it based on width, so there is no risk of a spurious diff either way, and one line reads
+>   better on hover.
+> - **Property accessors, in the doc-comment signature line only** (not the emitted Zig name,
+>   which stays `get_Health`/`set_Health` per this section): printed as the property would read in
+>   source, `public float Health { get; }` / `public float Health { set; }`, because that's what a
+>   user actually reads on hover — a bare `get_Health()` line hides the property it implements.
+> - **A method whose signature is not representable** (`ZigTypeExprs.Of` returns no text for a
+>   parameter or the return, §1's "wrong is worse than missing") gets no `M` entry and no wrapper —
+>   a one-line `// EmitName: not emitted — <reason>` comment inside `M`, and an `IL2330` (`Info`)
+>   count. On Ethyrial's `--preset game`, the dominant reasons are by-value generic structs with no
+>   known size (`System.Nullable<T>`, `System.Span<T>`, third-party value-enumerable types) — see
+>   §12's gate numbers.
+> - **Parameter names**: the original C# name via `ZigIdentifiers.Format`, falling back to
+>   `arg0`, `arg1`, … for an empty or unusable source name, then deduplicated against `self`,
+>   `method`, the shard's file-scope names, every reserved member name, and every sibling method's
+>   own `EmitName` on the same type — by appending a trailing `_` until unique. **Not** included:
+>   field names or enum member names, even though intuition suggests they should be. Verified
+>   directly against the pinned Zig 0.16.0 compiler (not assumed): a parameter shadowing a sibling
+>   `pub const`/`pub fn` is a compile error, but a parameter named after an `extern struct` field or
+>   an enum member compiles clean — Zig's shadow-declaration check only looks at container-scope
+>   *declarations*, and fields/enum members are not declarations, only reachable through
+>   `self.field` / `Enum.Member`.
+
 ### 5.6 Object construction (M5)
 
 For each `.ctor`, also emit:
@@ -490,6 +529,30 @@ present in the binary's export table (checked at generation time, recorded in `s
 is the fast path; the per-field accessors always exist. **[SPIKE S-4]** — confirm which Unity
 versions export it.
 
+> **As built (M4, members track).** `src/Il2Zig.Core/Emit/Zig/KlassOfEmitter.cs`. Differs from the
+> sketch above in two ways, both deliberate:
+>
+> - **The cache lives in a nested container, not a bare `var`**: `const __il2zig = struct { var
+>   klass: ?*il2cpp.Il2CppClass = null; };`, using the reserved name doc 06 §3.5 / §4.2 already
+>   list. A bare `var _klass` sits directly in the type's own container next to every C# member, so
+>   a C# field or method literally named `_klass` would collide with it; a nested `__il2zig`
+>   container can never collide with a C# member, because C# identifiers land at the type's
+>   top-level container, never inside a synthesised sub-container.
+> - **Atomic, not a plain optional check**: `@atomicLoad`/`@atomicStore` (`.acquire`/`.release`)
+>   instead of a bare `if (_klass) |k|` / `_klass = k`. Doc 09 §6 notes hooks fire on arbitrary game
+>   threads, so a detour that calls `klassOf()` must not race the first caller still resolving it.
+>   Verified directly against the pinned Zig 0.16.0 (not assumed) that atomics on `?*T` compile and
+>   lower to a plain pointer-sized load/store — `?*T` uses the null pointer itself as its "none"
+>   sentinel, so there is no separate tag to tear. Two threads racing the first resolution both call
+>   `il2cpp_class_from_name`/`il2cpp_class_get_nested_types` and store the same answer: wasted work,
+>   never a torn read.
+>
+> The nested-type walk is exactly as sketched: `il2cpp.classFromName(image, outerNs, outerName)`
+> then one `il2cpp.nestedClass(k, name)` per level, emitted purely from the declared name chain (so
+> it still works when an outer type in the chain is itself not emitted — nothing about the walk
+> needs that outer type's own Zig declaration to exist). `statics()` is out of scope for M4 (M5/S-4,
+> per this task's own instructions) and is not emitted.
+
 ## 7. Layout verification
 
 `gen/verify.zig` is a test file, not part of the DLL:
@@ -517,6 +580,22 @@ offset instead of a comptime panic with no context.
 This is success criterion **S2** and the main defence against the silent-corruption failure mode
 (doc 03 §4.3).
 
+> **Note for E-9 (types track): force-analysing member declarations too.** `@offsetOf`/`@sizeOf`
+> checks above force analysis of layout, but Zig's laziness (§2) means an `M` entry or a wrapper
+> that nothing ever references compiles "clean" without its signature ever being checked — a
+> silently-wrong parameter type would never surface. The members track's real-game gate test
+> (`tests/Il2Zig.Tests.Integration/EmitterMembersGateTests.cs`) verified a mechanism for this worth
+> reusing directly in `verify.zig`: a recursive comptime walker that, for a container type `T`,
+> reads `@typeInfo(T)`'s `.decls` (the `.@"struct"`/`.@"enum"`/`.@"opaque"` case, matching this
+> emitter's three container kinds) and, for each declaration, evaluates `@field(T, decl.name)` and
+> recurses when its `@TypeOf(...)` is itself `type` (guarding `val != T` to avoid recursing into
+> `Self`). Referencing an `M` entry this way forces the `il2cpp.Method(rva, Fn)` instantiation,
+> which resolves `Fn`'s parameter/return types; referencing a wrapper this way resolves its
+> signature too — **without** needing to take an `inline fn`'s address (impossible; use `@TypeOf`)
+> or call it with a real `il2cpp.base`. One `test` block per shard calling this walker over every
+> type it declares is enough; it costs nothing when `zig build` (not `verify`) is the goal, per this
+> section's own laziness argument.
+
 ## 8. Doc comment format
 
 Fixed, so it's greppable and so drift reports can diff it:
@@ -534,6 +613,34 @@ The C# signature is reconstructed from the IR with real C# spelling — `public 
 `List<int>`, `ref int`, `params string[]`, default values. This line is what you read on hover and
 it is worth getting exactly right. Budget real effort on the signature printer; it's ~300 lines
 and it's the highest-visibility code in the emitter.
+
+> **As built (M4, members track).** `src/Il2Zig.Core/Emit/Zig/CSharpSignatures.cs`. Covers every
+> construct this section and §E-3's acceptance list name: modifiers derived from the real
+> `System.Reflection.{Type,Method,Field}Attributes` the IR already carries (so `public`/`private`/
+> `protected internal`/`private protected`, `static`, `abstract`, `virtual`/`override`/`sealed
+> override` — override derived from `Virtual` + `NewSlot`/`Final` exactly as this doc's work
+> breakdown specifies — fall out of bitmask decoding, not name-sniffing); primitive keyword aliases,
+> **including `System.String`→`string` and `System.Object`→`object`**, which are `TypeRef
+> .Definition`s per doc 06 §1.4, not `TypeRef.Primitive`s, so they need their own special case
+> (found by this track's own unit tests: they printed as `String`/`Object` until fixed); generics
+> `List<T>`/`Dictionary<K, V>` (arity-backtick stripped, args from `GenericParameters`/`Arguments`);
+> nested-type use sites qualified `Outer.Inner` (declaration sites are not — a type's own signature
+> line never repeats its own outer qualification, matching how the declaration reads in source);
+> arrays (`T[]`, `T[,]`), pointers (`T*`), `ref`/`out`/`in`; default values from `ConstantValue`
+> (strings quoted+escaped, `null`/`default` chosen by whether the declared type is value-like, `true`
+> /`false`, floats with an `f` suffix only for `System.Single`, an enum-typed integer constant
+> rendered as the matching member name when one exists, else a cast); constructors, static
+> constructors (no access modifier — C# forbids one), operators and conversion operators (`op_*`
+> mapped to real operator tokens; `op_Implicit`/`op_Explicit` to `implicit`/`explicit operator
+> <ReturnType>(...)`); property accessors printed as the property (§5.5's note); types (`class`,
+> `struct`, `enum` with its underlying type when it isn't the C# default `int`, `interface`,
+> `delegate` via its `Invoke` method's own signature, `static class` from the `Static` flag).
+> Constructors/fields' own doc comments (`OfField`, used by the type track) follow the same rules.
+>
+> One correction to this section's own wording: the "300 lines" estimate was light — the printer
+> plus its parameter-name and default-value helpers came to roughly 550 lines once every construct
+> above (especially the operator-token table and the enum-member default-value lookup) was actually
+> handled rather than sketched.
 
 ## 9. Determinism & formatting
 
