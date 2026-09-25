@@ -275,7 +275,7 @@ development machine.
 
 | Item | Value |
 |---|---|
-| Build time | ~2.4 s (`SymbolModelBuilder.Build` alone; metadata read and discovery excluded) |
+| Build time | ~2.4 s at A2 (`SymbolModelBuilder.Build` alone; metadata read and discovery excluded); ~2.9 s since A3 added constants (~40 ms) and field layout (~0.25 s) |
 | Images / types / methods / fields / parameters | 162 / 20,999 / 135,617 / 90,220 / 142,611 — every metadata row, per type, checked by token and name |
 | Distinct ids | images 162, types 20,999, methods 135,617, fields 90,220 — all distinct; 0 stable-id collisions (IL2201), 0 declaration-order disambiguations (IL2203) |
 | Opaque `TypeRef`s | 0 |
@@ -306,20 +306,22 @@ named after a reserved member (`token`, `klass`, `M`, `Fields`, `fields`, `Self`
 
 ### M3: field layout and constant values (I-3, default-value decoder)
 
-**2026-09-24.** `FieldLayoutCalculator` over the builder's model plus raw `fieldOffsets`
-(`Il2Zig.Tests.Unit.Model.Layout.RealGameLayoutTests`), and `DefaultValueDecoder.DecodeAll`
-(`Il2Zig.Tests.Unit.RealGameDefaultValueTests`). Not yet wired into `SymbolModelBuilder` (A3).
+**2026-09-24, A3.** Computed inside `SymbolModelBuilder.Build`, so every number below is read off the
+built model (`FieldSymbol.Offset`/`Storage`/`ConstantValue`, `ParamSymbol.DefaultValue`,
+`TypeSymbol.Layout`/`InstanceSize`): `Il2Zig.Tests.Unit.Model.Layout.RealGameLayoutTests` and
+`Il2Zig.Tests.Unit.RealGameDefaultValueTests`. The build reports no `Degraded` diagnostic on this game.
 
 | Item | Value |
 |---|---|
-| Layout time | ~0.3 s for all 20,999 types |
+| Layout time | ~0.25 s for all 20,999 types (Debug), inside the ~2.9 s build |
 | `LayoutStatus` | Exact 18,819 · Approximate 2,148 · Unknown 32 (own-fields verdict, M3 coordinator decision) |
 | Guards that fire | only the overlap guard (IL2222, a Warning): 32 explicit-layout unions (`UnityEngine.Color32`, `System.Variant`, `Decimal+DecCalc+Buf12`, …); no offset below the header, past `instance_size`, inside a base type, or missing |
 | Storage | 34 thread-static fields (raw `0x80000000`–`0x80000018`, four `0xFFFFFFFF` on generic definitions), 19,637 literals |
-| Redux cross-check | all 90,220 field offsets and 20,999 instance sizes agree (one-off full run); 508 fields of 88 types committed as `ethyrial-field-layout.tsv` |
+| Redux cross-check | all 90,220 field offsets agree (one-off full run); 508 fields of 88 types committed as `ethyrial-field-layout.tsv`, and all 20,999 instance sizes as `ethyrial-instance-sizes.tsv`, both asserted against the model |
 | `fieldDefaultValues` | 20,071 rows: 19,637 literal constants + 434 field-RVA initialiser rows; 0 failures. Every literal has exactly one row; `HasDefault` is set on exactly the literals |
 | `parameterDefaultValues` | 3,921 rows, 0 failures (926 are `dataIndex` -1: `null`, or `= default` for a value type) |
 | Redux cross-check | 23,558 decoded values agree except 7 `I4` values encoded `0xFF` (`INT32_MIN`, e.g. `RegistryHive.ClassesRoot`), where Redux's `ReadCompressedInt32` returns `int.MaxValue` and libil2cpp returns `INT32_MIN`; 275 rows committed as `ethyrial-default-values.tsv` |
+| `symbols.json` | the fully populated model round-trips deep-equal, floats bit for bit; it includes NaN, ±∞, `ulong.MaxValue`, `int.MinValue`, non-ASCII strings and the 34 thread statics. NaN/±∞ are written as the named literals `"NaN"`/`"Infinity"`/`"-Infinity"` (plain JSON numbers cannot hold them) |
 
 ### Not yet established
 

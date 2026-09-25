@@ -181,6 +181,15 @@ abstract record TypeRef {
    resolution.
 8. **Assign stable ids** (§7).
 
+> **As built (M3, `SymbolModelBuilder`).** Steps 1, 2, 4, 5 and 8 run in the builder, plus two
+> passes this list doesn't name. Constants and parameter defaults are decoded once, up front
+> (`DefaultValueDecoder.DecodeAll`, typed by each row's own type — an enum member's is the enum's
+> underlying primitive). Step 3 runs **last**, after stable ids: `FieldLayoutCalculator` sizes a
+> by-value field from the other type's `TypeSymbol`, so every type has to exist first. It fills in
+> `FieldSymbol.Offset`, the `ThreadStatic` storage class, and `TypeSymbol.Layout`. Naming and
+> filtering (steps 7 and 6) are separate passes over the built model. Cost on Ethyrial (Debug):
+> ~40 ms for the constants and ~0.25 s for the layout, out of ~2.9 s.
+
 > **Type kind comes from the bitfield, and an enum's `parentIndex` is not its base type** (found
 > in M3). `Il2CppTypeDefinition.bitfield` bit 0 is value type and bit 1 is enum (libil2cpp's
 > `kBitIsValueType`/`kBitIsEnum`, `GlobalMetadata.cpp`). For an enum, `parentIndex` names the
