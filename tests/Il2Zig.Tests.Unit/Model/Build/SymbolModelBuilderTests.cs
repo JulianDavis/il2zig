@@ -171,6 +171,57 @@ public class SymbolModelBuilderTests
     }
 
     [Fact]
+    public void Build_Fixture_EnumAndStructComeFromTheBitfield_EnumBaseIsSystemEnum()
+    {
+        // Encoded the way IL2CPP encodes them (FixtureBuilder.AsEnum's remarks): an enum's
+        // parentIndex names its UNDERLYING type (here u16), not System.Enum.
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("mscorlib.dll", img => img
+                .Type("System", "Enum", t => t.Extends("System", "ValueType")))
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Color", t => t
+                    .AsEnum(Prim.UInt16)
+                    .Field("value__", Prim.UInt16, offset: 0x10))
+                .Type("Game", "Point", t => t
+                    .AsStruct()
+                    .Field("x", Prim.Int32, offset: 0x10)))
+            .Build();
+        var (model, _) = BuildModel(fx);
+
+        var color = model.Types.Single(t => t.Name == "Color");
+        var point = model.Types.Single(t => t.Name == "Point");
+        var systemEnum = model.Types.Single(t => t.FullName == "System.Enum");
+
+        Assert.Equal(TypeKind.Enum, color.Kind);
+        Assert.Equal(new EnumInfo(PrimitiveKind.U16), color.Enum);
+        Assert.Equal(new ModelTypeRef.Definition(systemEnum.Id), color.BaseType);
+
+        Assert.Equal(TypeKind.Struct, point.Kind);
+        Assert.Null(point.Enum);
+        Assert.Equal(TypeKind.Class, systemEnum.Kind); // System.Enum itself is not a value type
+        Assert.DoesNotContain(model.Diagnostics, d => d.Code == DiagnosticCodes.OpaqueTypeRef);
+    }
+
+    [Fact]
+    public void Build_EnumWithNoSystemEnumInMetadata_BaseIsOpaque_AndReportsIL2200()
+    {
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Color", t => t
+                    .AsEnum(Prim.Int32)
+                    .Field("value__", Prim.Int32, offset: 0x10)))
+            .Build();
+        var (model, _) = BuildModel(fx);
+
+        var color = model.Types.Single(t => t.Name == "Color");
+        Assert.Equal(TypeKind.Enum, color.Kind);
+        Assert.Equal(new EnumInfo(PrimitiveKind.I32), color.Enum);
+        Assert.IsType<ModelTypeRef.Opaque>(color.BaseType);
+        var d = Assert.Single(model.Diagnostics, x => x.Code == DiagnosticCodes.OpaqueTypeRef);
+        Assert.Equal(Il2Zig.Core.Diagnostics.Severity.Degraded, d.Severity);
+    }
+
+    [Fact]
     public void Build_Fixture_IdsAreDeterministic_NotDependentOnIndicesTokensOrRvas()
     {
         // Build the SAME logical fixture twice, but with unrelated table content shuffled: a

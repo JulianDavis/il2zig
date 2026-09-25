@@ -170,6 +170,32 @@ public sealed class TypeBuilder
         return this;
     }
 
+    /// <summary>
+    /// M3 slice A2 test lever: makes this type a value type the way IL2CPP marks one — libil2cpp's
+    /// <c>kBitIsValueType</c> (bit 0 of <c>Il2CppTypeDefinition.bitfield</c>) — with
+    /// <c>System.ValueType</c> as its base.
+    /// </summary>
+    public TypeBuilder AsStruct()
+    {
+        _spec.Parent = new NamedTypeRef("System", "ValueType");
+        _spec.Bitfield |= 0x1;
+        return this;
+    }
+
+    /// <summary>
+    /// M3 slice A2 test lever: makes this type an enum the way IL2CPP encodes one —
+    /// <c>kBitIsValueType</c> and <c>kBitIsEnum</c> (bits 0 and 1 of the bitfield) set, and
+    /// <c>parentIndex</c> naming the <b>underlying</b> type, not <c>System.Enum</c> (libil2cpp's
+    /// GlobalMetadata.cpp reads it as the element class and substitutes <c>enum_class</c> as the
+    /// runtime parent). Declare the <c>value__</c> field yourself, as a real enum has one.
+    /// </summary>
+    public TypeBuilder AsEnum(Prim underlying)
+    {
+        _spec.Parent = new PrimitiveTypeRef(underlying);
+        _spec.Bitfield |= 0x3;
+        return this;
+    }
+
     /// <summary>Declares an instance field. <paramref name="offset"/> is binary-side data (doc 03
     /// §3.3 <c>GetFieldOffset</c>) — never written into <c>global-metadata.dat</c>, only carried
     /// in the returned <see cref="Fixture"/> for T-2's benefit.</summary>
@@ -341,9 +367,14 @@ internal sealed class ImageSpec(string name)
 
 internal sealed class TypeSpec(string @namespace, string name)
 {
+    /// <summary>The most common real-world <c>Il2CppTypeDefinition.bitfield</c> (see
+    /// <c>Il2CppTypeDefinitionRecord</c>'s remarks): a reference type, default packing.</summary>
+    public const uint DefaultBitfield = 0x00000C00;
+
     public string Namespace { get; } = @namespace;
     public string Name { get; } = name;
     public TypeRef? Parent { get; set; }
+    public uint Bitfield { get; set; } = DefaultBitfield;
     public List<FieldSpec> Fields { get; } = [];
     public List<MethodSpec> Methods { get; } = [];
 

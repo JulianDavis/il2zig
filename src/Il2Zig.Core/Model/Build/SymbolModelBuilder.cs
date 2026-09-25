@@ -162,16 +162,44 @@ public static class SymbolModelBuilder
         var imageBase = image.ImageBase;
         var badVas = new List<(int MethodIndex, ulong Va)>();
 
+        // An enum's typeDefinition.parentIndex is NOT its base type: libil2cpp
+        // (GlobalMetadata.cpp, FromTypeDefinition) reads it as the enum's underlying element type
+        // and sets the runtime parent to il2cpp_defaults.enum_class. So an enum's BaseType is
+        // System.Enum, looked up once here (mscorlib's, if more than one image declares one).
+        var systemEnumIndex = FindSystemEnum(fullNameOf, imageIndexForTypeDef, imageNames);
+        var enumsWithoutSystemEnum = 0;
+
         for (var i = 0; i < n; i++)
         {
             var t = typeDefs[i];
-
-            var baseTypeRef = t.ParentIndex == -1 ? null : typeRefResolver.Resolve(t.ParentIndex);
-            var parentTypeDefIndex = t.ParentIndex == -1 ? (int?)null : KlassIndexOf(t.ParentIndex);
-            var parentFullName = parentTypeDefIndex is int pi ? fullNameOf[pi] : null;
             var attrs = (TypeAttributes)t.Flags;
+            var isEnum = (t.Bitfield & BitfieldIsEnum) != 0;
 
-            var kind = ClassifyTypeKind(attrs, parentFullName, fullNameOf[i]);
+            TypeRef? baseTypeRef;
+            TypeRef? enumUnderlying = null;
+            string? parentFullName;
+            if (isEnum)
+            {
+                enumUnderlying = t.ParentIndex == -1 ? null : typeRefResolver.Resolve(t.ParentIndex);
+                parentFullName = "System.Enum";
+                if (systemEnumIndex >= 0)
+                {
+                    baseTypeRef = new TypeRef.Definition(typeIds[systemEnumIndex]);
+                }
+                else
+                {
+                    enumsWithoutSystemEnum++;
+                    baseTypeRef = new TypeRef.Opaque("System.Enum", "no System.Enum type definition in the metadata");
+                }
+            }
+            else
+            {
+                baseTypeRef = t.ParentIndex == -1 ? null : typeRefResolver.Resolve(t.ParentIndex);
+                var parentTypeDefIndex = t.ParentIndex == -1 ? (int?)null : KlassIndexOf(t.ParentIndex);
+                parentFullName = parentTypeDefIndex is int pi ? fullNameOf[pi] : null;
+            }
+
+            var kind = ClassifyTypeKind(attrs, t.Bitfield, parentFullName);
 
             var interfaces = ImmutableArray.CreateBuilder<TypeRef>(t.InterfacesCount);
             for (var j = 0; j < t.InterfacesCount; j++)
@@ -293,8 +321,10 @@ public static class SymbolModelBuilder
                 pendingMethods.Add(new PendingMethod(symbol, input));
             }
 
-            EnumInfo? enumInfo = null;
-            if (kind == TypeKind.Enum)
+            // The underlying type is the enum's parentIndex (see systemEnumIndex above); the
+            // instance field value__ carries the same type and is the fallback.
+            EnumInfo? enumInfo = enumUnderlying is TypeRef.Primitive underlying ? new EnumInfo(underlying.Kind) : null;
+            if (kind == TypeKind.Enum && enumInfo is null)
             {
                 for (var j = 0; j < t.FieldCount; j++)
                 {
@@ -336,6 +366,15 @@ public static class SymbolModelBuilder
                 Token: t.Token,
                 Layout: LayoutStatus.Unknown, // TODO(track B / A3): Model/Layout/ fills this in.
                 Emit: Emission.Full);
+        }
+
+        if (enumsWithoutSystemEnum > 0)
+        {
+            bag.Add(Severity.Degraded, DiagnosticCodes.OpaqueTypeRef,
+                $"could not resolve a type reference: {enumsWithoutSystemEnum} enum(s) need System.Enum as their base type, "
+                + "but no type definition is named System.Enum",
+                context: "System.Enum",
+                suggestion: "every IL2CPP build ships mscorlib's System.Enum; if it is missing, the metadata is truncated or not a Unity IL2CPP build.");
         }
 
         if (badVas.Count > 0)
@@ -451,19 +490,30 @@ public static class SymbolModelBuilder
 
     private readonly record struct PendingMethod(MethodSymbol Symbol, string Input);
 
-    private static TypeKind ClassifyTypeKind(TypeAttributes attrs, string? parentFullName, string ownFullName)
+    /// <summary><c>Il2CppTypeDefinition.bitfield</c> bits, as libil2cpp's GlobalMetadata.cpp numbers
+    /// them (<c>kBitIsValueType = 1</c>, <c>kBitIsEnum = 2</c>; bit n is <c>1 &lt;&lt; (n - 1)</c>).</summary>
+    private const uint BitfieldIsValueType = 1u << 0;
+    private const uint BitfieldIsEnum = 1u << 1;
+
+    /// <summary>
+    /// Enum and struct come from the type definition's own bitfield — the same bits libil2cpp reads
+    /// for <c>Il2CppClass.enumtype</c>/<c>valuetype</c> — not from the parent's name: an enum's
+    /// <c>parentIndex</c> names its underlying integer type, not <c>System.Enum</c>, so a
+    /// parent-name test classifies every enum as a class.
+    /// </summary>
+    private static TypeKind ClassifyTypeKind(TypeAttributes attrs, uint bitfield, string? parentFullName)
     {
         if ((attrs & TypeAttributes.ClassSemanticsMask) == TypeAttributes.Interface)
         {
             return TypeKind.Interface;
         }
 
-        if (parentFullName == "System.Enum")
+        if ((bitfield & BitfieldIsEnum) != 0)
         {
             return TypeKind.Enum;
         }
 
-        if (parentFullName == "System.ValueType" && ownFullName != "System.Enum")
+        if ((bitfield & BitfieldIsValueType) != 0)
         {
             return TypeKind.Struct;
         }
@@ -474,6 +524,33 @@ public static class SymbolModelBuilder
         }
 
         return TypeKind.Class;
+    }
+
+    /// <summary>The type-definition index of <c>System.Enum</c>: mscorlib's if present, else the first
+    /// one in metadata order, else -1.</summary>
+    private static int FindSystemEnum(string[] fullNameOf, int[] imageIndexForTypeDef, string[] imageNames)
+    {
+        var first = -1;
+        for (var i = 0; i < fullNameOf.Length; i++)
+        {
+            if (fullNameOf[i] != "System.Enum")
+            {
+                continue;
+            }
+
+            var img = imageIndexForTypeDef[i];
+            if (img >= 0 && imageNames[img] == "mscorlib.dll")
+            {
+                return i;
+            }
+
+            if (first < 0)
+            {
+                first = i;
+            }
+        }
+
+        return first;
     }
 
     private static ImmutableArray<GenericParam> BuildGenericParams(MetadataFile metadata, int genericContainerIndex)
