@@ -57,4 +57,10 @@ public static partial class DiagnosticCodes
     /// (<c>overload_naming</c>/<c>--overload-naming</c>, <c>depth</c>/<c>--depth</c>,
     /// <c>preset</c>/<c>--preset</c>, <c>--field-offset-mode</c>, …).</summary>
     public const string ConfigInvalidValue = "IL2262";
+
+    /// <summary>Doc 10 §1/§2: a command is missing an argument it cannot run without. For
+    /// <c>il2zig symbols</c> that is <c>-o &lt;file.json&gt;</c> and its inputs: <c>--game</c>, or both
+    /// <c>--binary</c> and <c>--metadata</c> (<see cref="Config.ArgParser"/>). The CLI maps it to exit
+    /// code 1, a usage error.</summary>
+    public const string MissingRequiredArgument = "IL2263";
 }

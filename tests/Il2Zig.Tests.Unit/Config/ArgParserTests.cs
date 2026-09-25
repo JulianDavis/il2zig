@@ -133,6 +133,147 @@ public class ArgParserTests
         Assert.Contains(r.Diagnostics, d => d.Code == Il2Zig.Core.Model.DiagnosticCodes.ConfigInvalidValue);
     }
 
+    // ---- --preset supplies the include/exclude/depth defaults of doc 06 §6.1 ------------------------
+
+    [Fact]
+    public void PresetAll_ImpliesTransitiveDepthAndNoExcludes()
+    {
+        var r = ArgParser.Parse(["--preset", "all"]);
+        Assert.True(r.Ok);
+        Assert.Equal(SelectDepth.Transitive, r.Value!.Depth);
+        Assert.Empty(r.Value.Exclude);
+        Assert.Equal(SelectOptions.All, r.Value.ToSelectOptions());
+    }
+
+    [Fact]
+    public void PresetMinimal_ImpliesDepthNone()
+    {
+        var r = ArgParser.Parse(["--preset", "minimal"]);
+        Assert.True(r.Ok);
+        Assert.Equal(SelectDepth.None, r.Value!.Depth);
+        Assert.Equal(SelectOptions.DefaultExcludes, r.Value.Exclude);
+    }
+
+    [Fact]
+    public void NoPreset_IsTheGamePreset()
+    {
+        var r = ArgParser.Parse([]);
+        Assert.True(r.Ok);
+        var select = r.Value!.ToSelectOptions();
+        Assert.Equal(SelectOptions.Game.Preset, select.Preset);
+        Assert.Null(select.ImageGlobs);
+        Assert.Equal(SelectOptions.Game.Include, select.Include);
+        Assert.Equal(SelectOptions.Game.Exclude, select.Exclude);
+        Assert.Equal(SelectOptions.Game.Depth, select.Depth);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExplicitDepthAndExclude_WinOverThePreset_InEitherOrder(bool depthFirst)
+    {
+        string[] depthAndPreset = depthFirst
+            ? ["--depth", "none", "--preset", "all"]
+            : ["--preset", "all", "--depth", "none"];
+        var r = ArgParser.Parse([.. depthAndPreset, "--exclude", "Foo*"]);
+        Assert.True(r.Ok);
+        Assert.Equal(SelectPreset.All, r.Value!.Preset);
+        Assert.Equal(SelectDepth.None, r.Value.Depth);
+        Assert.Equal(["Foo*"], r.Value.Exclude.ToArray());
+    }
+
+    [Fact]
+    public void PresetCustom_WithoutImages_IsError_WithImages_IsFine()
+    {
+        var bad = ArgParser.Parse(["--preset", "custom"]);
+        Assert.False(bad.Ok);
+        var d = Assert.Single(bad.Diagnostics);
+        Assert.Equal(Il2Zig.Core.Model.DiagnosticCodes.UnknownSelectPreset, d.Code);
+        Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+
+        var good = ArgParser.Parse(["--preset", "custom", "--images", "Game"]);
+        Assert.True(good.Ok);
+        Assert.Equal(["Game"], good.Value!.ToSelectOptions().ImageGlobs!.Value.ToArray());
+    }
+
+    // ---- ArgCommand.Symbols -----------------------------------------------------------------------
+
+    [Fact]
+    public void Symbols_AcceptsDashO_AndItsSubset()
+    {
+        var r = ArgParser.Parse(
+            ["--game", @"C:\G", "-o", "out.json", "--preset", "minimal", "--overload-naming", "always", "--field-offset-mode", "pointers"],
+            ArgCommand.Symbols);
+        Assert.True(r.Ok);
+        Assert.Equal("out.json", r.Value!.Out);
+        Assert.Equal(OverloadNaming.Always, r.Value.ToNamingOptions().OverloadNaming);
+        Assert.Equal(FieldOffsetMode.Pointers, r.Value.FieldOffsetMode);
+    }
+
+    [Fact]
+    public void Generate_DoesNotAcceptDashO()
+    {
+        var r = ArgParser.Parse(["-o", "out.json"]);
+        Assert.False(r.Ok);
+        Assert.Contains(r.Diagnostics, d => d.Code == Il2Zig.Core.Model.DiagnosticCodes.ConfigUnknownKey);
+    }
+
+    [Theory]
+    [InlineData("--name", "MyMod")]
+    [InlineData("--process", "Game.exe")]
+    [InlineData("--max-decls-per-file", "10")]
+    [InlineData("--zhook", @"C:\zhook")]
+    [InlineData("--no-hooks", null)]
+    [InlineData("--keep-lib", null)]
+    [InlineData("--dry-run", null)]
+    public void Symbols_RejectsEachGenerateOnlyFlag_Once(string flag, string? value)
+    {
+        string[] args = value is null ? [flag, "-o", "x.json", "--game", "G"] : [flag, value, "-o", "x.json", "--game", "G"];
+        var r = ArgParser.Parse(args, ArgCommand.Symbols);
+        Assert.False(r.Ok);
+        var d = Assert.Single(r.Diagnostics); // its value is not reported as a second unknown flag
+        Assert.Equal(Il2Zig.Core.Model.DiagnosticCodes.ConfigUnknownKey, d.Code);
+        Assert.Contains(flag, d.Message, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+    }
+
+    [Theory]
+    [InlineData(new string[0], 2)]                                               // no -o, no inputs
+    [InlineData(new[] { "--game", "G" }, 1)]                                     // no -o
+    [InlineData(new[] { "-o", "x.json" }, 1)]                                    // no inputs
+    [InlineData(new[] { "-o", "x.json", "--binary", "b.dll" }, 1)]               // no metadata
+    [InlineData(new[] { "-o", "x.json", "--metadata", "m.dat" }, 1)]             // no binary
+    public void Symbols_MissingOutputOrInputs_IsIL2263(string[] args, int expectedCount)
+    {
+        var r = ArgParser.Parse(args, ArgCommand.Symbols);
+        Assert.False(r.Ok);
+        Assert.Equal(expectedCount, r.Diagnostics.Count);
+        Assert.All(r.Diagnostics, d =>
+        {
+            Assert.Equal(Il2Zig.Core.Model.DiagnosticCodes.MissingRequiredArgument, d.Code);
+            Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
+        });
+    }
+
+    [Theory]
+    [InlineData("--game", "G", null, null)]
+    [InlineData(null, null, "--binary", "b.dll")] // with --metadata below
+    public void Symbols_GameAlone_OrBinaryPlusMetadata_IsEnough(string? f1, string? v1, string? f2, string? v2)
+    {
+        List<string> args = ["-o", "x.json"];
+        if (f1 is not null)
+        {
+            args.AddRange([f1, v1!]);
+        }
+
+        if (f2 is not null)
+        {
+            args.AddRange([f2, v2!, "--metadata", "m.dat"]);
+        }
+
+        Assert.True(ArgParser.Parse(args, ArgCommand.Symbols).Ok);
+    }
+
     [Fact]
     public void NonHexCodeRegistration_IsError()
     {

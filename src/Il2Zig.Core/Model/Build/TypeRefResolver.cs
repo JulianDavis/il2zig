@@ -86,9 +86,13 @@ public sealed class TypeRefResolver
     /// the builder can read a field/parameter's own <c>attrs</c>/<c>byref</c> bits (doc 05 §7.3:
     /// field/parameter attributes live on the referenced <c>Il2CppType</c>, not on
     /// <c>Il2CppFieldDefinition</c>/<c>Il2CppParameterDefinition</c>, which carry no flags field of
-    /// their own), without decoding it twice.</summary>
+    /// their own), without decoding it twice. <see langword="null"/> for an out-of-range index and
+    /// for an entry <see cref="Il2CppTypeDecoder.DecodeAll"/> could not decode: its placeholder's
+    /// zeroed attrs/byref bits are not facts about the field or parameter.</summary>
     public DecodedIl2CppType? DecodeAt(int typeIndex) =>
-        typeIndex >= 0 && typeIndex < _typesByIndex.Length ? _typesByIndex[typeIndex] : null;
+        typeIndex >= 0 && typeIndex < _typesByIndex.Length && _typesByIndex[typeIndex].Payload is not Il2CppTypePayload.Undecodable
+            ? _typesByIndex[typeIndex]
+            : null;
 
     private TypeRef ResolveDecoded(DecodedIl2CppType t)
     {
@@ -133,6 +137,13 @@ public sealed class TypeRefResolver
     /// </summary>
     private TypeRef Build(DecodedIl2CppType t)
     {
+        if (t.Payload is Il2CppTypePayload.Undecodable u)
+        {
+            // Il2CppTypeDecoder.DecodeAll's placeholder for a types[] entry it could not read; its
+            // kind/attrs/byref bits are zeros, not facts, so nothing past this point may use them.
+            return Opaque($"<types[{u.Index}]>", $"types[{u.Index}] could not be decoded: {u.Reason}");
+        }
+
         var inner = BuildUnwrapped(t);
         return t.Byref ? new TypeRef.ByRef(inner) : inner;
     }

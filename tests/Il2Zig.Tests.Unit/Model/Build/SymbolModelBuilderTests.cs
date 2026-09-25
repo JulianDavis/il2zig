@@ -449,6 +449,62 @@ public class SymbolModelBuilderTests
         Assert.False(string.IsNullOrWhiteSpace(d.Suggestion));
     }
 
+    [Fact]
+    public void Build_TypesEntryOutsideImage_ReportsIL2202_DegradesThoseRefsToOpaque_AndKeepsLaterEntriesAligned()
+    {
+        // metadataRegistration.types[k] is patched to point outside every mapped section, the way
+        // the IL2204 test above patches method pointers. Il2CppTypeDecoder.DecodeAll cannot decode
+        // entry k; the build must carry on (Degraded, not Error), every TypeRef that reaches entry
+        // k must be Opaque, and every OTHER entry, in particular those after k, must still resolve
+        // to its own type (an index shift after the failed entry would silently mistype them).
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Holder", t => t
+                    .Field("a", Prim.Int32, offset: 0x10)
+                    .Method("TakesDouble", Prim.Void, rva: 0x1000, p => p.Param("x", Prim.Double))
+                    .Method("TakesLong", Prim.Void, rva: 0x1010, p => p.Param("x", Prim.Int64))
+                    .Method("TakesOther", Prim.Void, rva: 0x1020, p => p.Param("x", Ref("Game", "Other")))
+                    .Method("ReturnsBool", Prim.Boolean, rva: 0x1030))
+                .Type("Game", "Other", t => t.Field("b", Prim.Int32, offset: 0x10)))
+            .Build();
+
+        var doubleEntry = fx.TypeRefs.Single(r => r.Kind == TypeRefKind.Primitive && r.Primitive == Prim.Double);
+        var k = doubleEntry.TypeIndex;
+        Assert.Contains(fx.TypeRefs, r => r.TypeIndex > k); // the alignment half of this test needs a later entry
+
+        var dll = fx.GameAssemblyBytes.AsSpan().ToArray();
+        var outsideImage = fx.Binary.ImageBase + 0x4000_0000UL; // far past SizeOfImage: in no section
+        PatchUniqueU64(dll, fx.Binary.TypeVas[k], outsideImage);
+
+        var (model, _) = BuildModel(fx.GlobalMetadataBytes.AsSpan().ToArray(), dll);
+
+        var il2202 = Assert.Single(model.Diagnostics, d => d.Code == DiagnosticCodes.TypeDecodeFailures);
+        Assert.Equal(Il2Zig.Core.Diagnostics.Severity.Degraded, il2202.Severity);
+        Assert.StartsWith($"1 of {fx.TypeRefs.Length} types[] entries failed to decode", il2202.Message);
+        Assert.Contains($"[{k}]", il2202.Context, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(il2202.Suggestion));
+        Assert.DoesNotContain(model.Diagnostics, d => d.Severity == Il2Zig.Core.Diagnostics.Severity.Error);
+
+        // The reference that reached entry k is Opaque, with an IL2200 naming why.
+        var takesDouble = model.Methods.Single(m => m.Name == "TakesDouble");
+        var opaque = Assert.IsType<ModelTypeRef.Opaque>(takesDouble.Parameters[0].Type);
+        Assert.Contains("could not be decoded", opaque.Reason, StringComparison.Ordinal);
+        Assert.Contains(model.Diagnostics, d => d.Code == DiagnosticCodes.OpaqueTypeRef
+            && d.Severity == Il2Zig.Core.Diagnostics.Severity.Degraded);
+
+        // Everything else still resolves to exactly its own type.
+        var other = model.Types.Single(t => t.FullName == "Game.Other");
+        Assert.Equal(new ModelTypeRef.Primitive(PrimitiveKind.I64), model.Methods.Single(m => m.Name == "TakesLong").Parameters[0].Type);
+        Assert.Equal(new ModelTypeRef.Definition(other.Id), model.Methods.Single(m => m.Name == "TakesOther").Parameters[0].Type);
+        Assert.Equal(new ModelTypeRef.Primitive(PrimitiveKind.Bool), model.Methods.Single(m => m.Name == "ReturnsBool").ReturnType);
+        Assert.Equal(new ModelTypeRef.Primitive(PrimitiveKind.I32), model.Fields.Single(f => f.Name == "b").Type);
+        var opaqueCount = model.Fields.Count(f => f.Type is ModelTypeRef.Opaque)
+            + model.Methods.Count(m => m.ReturnType is ModelTypeRef.Opaque)
+            + model.Methods.SelectMany(m => m.Parameters).Count(p => p.Type is ModelTypeRef.Opaque)
+            + model.Types.Count(t => t.BaseType is ModelTypeRef.Opaque);
+        Assert.Equal(1, opaqueCount);
+    }
+
     private static void PatchUniqueU64(byte[] bytes, ulong find, ulong replace)
     {
         var needle = BitConverter.GetBytes(find);

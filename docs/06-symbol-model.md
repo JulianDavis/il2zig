@@ -282,6 +282,28 @@ Short type name = the type's `Name` with `` `N `` → `_N`, generic args in `_�
 `*` → `_ptr`, `ref`/`out` → prefix. Namespaces are dropped; if two parameter types have the same
 short name, disambiguate by prepending namespace segments from the right until unique.
 
+**Conversion operators also encode their return type** (decided M3, 2026-09-25). `op_Implicit`
+and `op_Explicit` are the one case where C# allows overloads that differ only by return type
+(`implicit operator int(Fixed f)` and `implicit operator long(Fixed f)`), so a parameter-only
+suffix makes them identical. The §3.5 resolver then numbers them by stable-id order. On Ethyrial
+that was 69 methods with `_`, `_2`, `_3` suffixes, none of which say which conversion is which. For
+these two names only, the suffix is the parameters as above, then `_to_` and the return type's
+short name:
+
+```
+op_Implicit(System.Single) : System.Int32     → op_Implicit__Single_to_Int32
+op_Implicit(System.Single) : System.Int64     → op_Implicit__Single_to_Int64
+op_Explicit(A.Foo) : B.Foo                    → op_Explicit__A_Foo_to_B_Foo
+```
+
+The return type uses the same short-name rules as a parameter, and joins the parameters' group
+for the namespace disambiguation (the last row: `Foo`/`Foo` would otherwise be identical). The
+all-or-none rule is unchanged: a type's only `op_Implicit` stays bare under `auto`, and under
+`--overload-naming=always` it becomes `op_Implicit__Single_to_Int32`. Two conversions with
+identical parameter *and* return types (possible in IL, not in C#) still fall through to §3.5.
+Measured on Ethyrial: `_`/`_N` suffix renames went from 134 to 65, and no method keeps a `_N`
+suffix (it was 52). The other operators (`op_Addition`, …) keep the parameter-only suffix.
+
 Why "all or none": if a game update adds an overload, the previously-bare `Add` would silently
 become `Add__Int32`, breaking user code with a confusing error. With this rule the change is
 *visible* in the drift report as `Add` removed / `Add__Int32` + `Add__String` added — which is
