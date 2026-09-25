@@ -212,7 +212,7 @@ internal static class SymbolModelDeepEqual
                 Assert.Equal(eu.Value, au.Value);
                 break;
             case (ConstantValue.Float ef, ConstantValue.Float af):
-                Assert.Equal(ef.Value, af.Value);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ef.Value), BitConverter.DoubleToInt64Bits(af.Value)); // bit-exact: NaN, -0.0
                 break;
             case (ConstantValue.Bool eb, ConstantValue.Bool ab):
                 Assert.Equal(eb.Value, ab.Value);

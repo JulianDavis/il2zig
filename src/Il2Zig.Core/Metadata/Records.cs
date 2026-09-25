@@ -114,7 +114,8 @@ public readonly record struct Il2CppGenericParameter(
 /// v39). See <c>schemas/v39.toml</c>'s <c>[struct.Il2CppFieldDefaultValue]</c> remarks.
 /// <see cref="DataIndex"/> may legitimately be <c>-1</c> ("no default value data" —
 /// <c>kDefaultValueIndexNull</c>), decoded from the raw bytes in
-/// <see cref="MetadataFile.DefaultValueData"/> — item 8, not this reader.</summary>
+/// <see cref="MetadataFile.DefaultValueData"/> by <see cref="Resolve.DefaultValueDecoder"/>, not this
+/// reader.</summary>
 public readonly record struct Il2CppFieldDefaultValue(int FieldIndex, int TypeIndex, int DataIndex);
 
 /// <summary>One <c>parameterDefaultValues</c> row (the file's compact <c>ParameterIndex</c> +

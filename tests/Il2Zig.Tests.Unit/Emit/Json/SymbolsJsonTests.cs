@@ -46,6 +46,27 @@ public class SymbolsJsonTests
         Assert.Equal(big, ((ConstantValue.UInt)back.Fields[0].ConstantValue!).Value);
     }
 
+    /// <summary>Real constants include <c>float.NaN</c> and the infinities (Ethyrial has both), which
+    /// a plain JSON number cannot hold; they are written as named literals and come back bit-exact
+    /// (for the canonical NaN, the only one C# constants decode to). -0.0 keeps its sign.</summary>
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(-0.0)]
+    [InlineData(double.Epsilon)]
+    [InlineData(double.MaxValue)]
+    [InlineData(3.4028234663852886E+38)] // float.MaxValue widened
+    public void RoundTrip_FloatSpecials_AreBitExact(double value)
+    {
+        var model = ModelWithOneLiteralField(new ConstantValue.Float(value));
+
+        var back = SymbolsJson.ReadFromString(SymbolsJson.WriteToString(model));
+
+        var roundTripped = Assert.IsType<ConstantValue.Float>(back.Fields.Single().ConstantValue);
+        Assert.Equal(BitConverter.DoubleToInt64Bits(value), BitConverter.DoubleToInt64Bits(roundTripped.Value));
+    }
+
     [Fact]
     public void RoundTrip_LoneSurrogateInName_PreservedExactly()
     {

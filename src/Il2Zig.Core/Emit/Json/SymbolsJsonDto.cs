@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Il2Zig.Core.Emit.Json;
 
 // The on-disk shape of symbols.json (I-1). Deliberately NOT the Model/ records themselves:
@@ -141,12 +143,16 @@ public sealed record TypeRefDto(
 /// <c>Float</c>, <c>Bool</c>, <c>Char</c>, <c>String</c>, <c>Null</c>. <c>CharCodeUnit</c> stores a
 /// <see cref="Model.ConstantValue.Char"/> as its raw UTF-16 code unit (not a JSON string) so an
 /// unpaired-surrogate <c>char</c> value — reachable via <c>[MarshalAs]</c>-free obfuscated
-/// metadata — still round-trips exactly.</summary>
+/// metadata — still round-trips exactly. <c>FloatValue</c> is written as a JSON number, or as the
+/// string <c>"NaN"</c>, <c>"Infinity"</c> or <c>"-Infinity"</c> (real constants include
+/// <c>float.NaN</c> and <c>double.PositiveInfinity</c>, which plain JSON numbers cannot express). A
+/// NaN comes back as the canonical NaN; every NaN the metadata decoder produces from a C# constant is
+/// canonical already.</summary>
 public sealed record ConstantValueDto(
     string Kind,
     long? IntValue = null,
     ulong? UIntValue = null,
-    double? FloatValue = null,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowNamedFloatingPointLiterals)] double? FloatValue = null,
     bool? BoolValue = null,
     ushort? CharCodeUnit = null,
     string? StringValue = null);
