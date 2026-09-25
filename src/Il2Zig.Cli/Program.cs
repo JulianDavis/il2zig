@@ -3,6 +3,8 @@
 // M0 scaffold: the command table exists so the milestones below have somewhere to land, and so
 // `test.ps1` has something to invoke. Each command is wired up in the milestone named beside it.
 //
+// M3 lands `symbols` (SymbolsCommand.cs).
+//
 // M1 lands `inspect --metadata <path>`: the INPUTS/SCHEMA/TABLES sections of doc 10 §4 that need
 // only the metadata reader. REGISTRATION/METHODS need the binary side (doc 05, a later milestone)
 // and are deliberately not printed — doc 10 §4 lists numbers "someone will ask for in a bug
@@ -16,6 +18,7 @@ using Il2Zig.Core.Ingest;
 using Il2Zig.Core.Metadata;
 using Il2Zig.Core.Resolve;
 using Il2Zig.Core.Schema;
+using static Il2Zig.Cli.CliSupport;
 using BinaryDiagnosticCodes = Il2Zig.Core.Binary.DiagnosticCodes;
 
 const string Usage = """
@@ -42,9 +45,11 @@ switch (args[0])
     case "inspect":
         return RunInspect(args[1..]);
 
-    // C-1/C-4 (M2+). Until then these report honestly rather than half-working.
-    case "generate":
     case "symbols":
+        return Il2Zig.Cli.SymbolsCommand.Run(args[1..], Console.Out, Console.Error);
+
+    // C-4 (M4) and later. Until then these report honestly rather than half-working.
+    case "generate":
     case "diff":
     case "schema":
         return NotImplemented(args[0]);
@@ -310,26 +315,6 @@ static string FormatIndexWidths(MetadataFile file)
     return string.Join("  ", parts);
 }
 
-static string FormatBytes(long bytes)
-{
-    double mb = bytes / (1024.0 * 1024.0);
-    return $"{mb.ToString("F1", CultureInfo.InvariantCulture)} MB";
-}
-
-static string? FindSchemasDirectory()
-{
-    for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-    {
-        var candidate = Path.Combine(dir.FullName, "schemas");
-        if (File.Exists(Path.Combine(candidate, "v39.toml")))
-        {
-            return candidate;
-        }
-    }
-
-    return null;
-}
-
 static void PrintDiagnostics(DiagnosticBag diagnostics)
 {
     foreach (var d in diagnostics)
@@ -343,7 +328,7 @@ static int NotImplemented(string command)
     var bag = new DiagnosticBag();
     bag.Add(
         Severity.Error,
-        "IL2000",
+        Il2Zig.Cli.CliDiagnosticCodes.NotImplemented,
         $"'{command}' is not implemented yet.",
         context: "M1 scaffold",
         suggestion: "See docs/12-roadmap.md for the milestone that lands this command.");
@@ -356,7 +341,7 @@ static int UnknownCommand(string command)
     var bag = new DiagnosticBag();
     bag.Add(
         Severity.Error,
-        "IL2000",
+        Il2Zig.Cli.CliDiagnosticCodes.NotImplemented,
         $"unknown command '{command}'.",
         suggestion: "Run 'il2zig --help' for the command list.");
     PrintDiagnostics(bag);
