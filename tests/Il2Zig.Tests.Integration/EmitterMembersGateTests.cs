@@ -257,10 +257,38 @@ public class EmitterMembersGateTests
             Console.WriteLine($"NoCode methods: {log.CountOf(Il2Zig.Core.Emit.DiagnosticCodes.MethodNoCodeSummary):N0}");
             Console.WriteLine($"RequiresRealMethodInfo wrappers: {log.CountOf(Il2Zig.Core.Emit.DiagnosticCodes.MethodRequiresRealMethodInfoSummary):N0}");
             Console.WriteLine($"Skipped (unrepresentable signature): {log.CountOf(Il2Zig.Core.Emit.DiagnosticCodes.MethodSignatureUnrepresentable):N0}");
+
+            // Top reasons, derived from the emitted text itself (EmitLog keeps one ordinal-smallest
+            // example per code, not a full breakdown) — the task brief asks for "top reasons" for
+            // both the skip and the NoCode counts.
+            ReportTopReasons("Top 'not emitted' reasons", containers.Select(c => c.Text),
+                @"// \S+: not emitted — (.+)");
+            ReportTopReasons("Top NoCode reasons", containers.Select(c => c.Text),
+                "il2cpp\\.NoCode\\(\"([^\"]+)\"\\)");
         }
         finally
         {
             TryDelete(projectDir);
+        }
+    }
+
+    private static void ReportTopReasons(string label, IEnumerable<string> texts, string pattern)
+    {
+        var regex = new System.Text.RegularExpressions.Regex(pattern);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var text in texts)
+        {
+            foreach (System.Text.RegularExpressions.Match m in regex.Matches(text))
+            {
+                var key = m.Groups[1].Value;
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        Console.WriteLine($"{label}:");
+        foreach (var (reason, count) in counts.OrderByDescending(kv => kv.Value).Take(5))
+        {
+            Console.WriteLine($"  {count,4:N0}  {reason}");
         }
     }
 
