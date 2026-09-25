@@ -48,6 +48,14 @@ public static class Il2CppTypeDecoder
     /// mapped section — never observed on a real, unpacked file) is caught and counted rather than
     /// aborting the whole batch, so one corrupt entry doesn't hide the results for the other
     /// 72,982.</summary>
+    /// <remarks>
+    /// <see cref="Il2CppTypeDecodeResult.Types"/> is always exactly <paramref name="typesCount"/>
+    /// long and index-aligned with <c>types[]</c>: a <c>TypeIndex</c> is an index into it. A failed
+    /// entry is kept in place as a placeholder whose payload is
+    /// <see cref="Il2CppTypePayload.Undecodable"/>. It is never dropped: dropping it would shift
+    /// every later entry down by one and silently give every later <c>TypeIndex</c> its
+    /// neighbour's type (found by the M3 IL2202 test).
+    /// </remarks>
     public static Il2CppTypeDecodeResult DecodeAll(PeImage image, ulong typesVa, int typesCount, VersionSchema schema)
     {
         var offsets = Offsets.Bind(schema);
@@ -56,18 +64,27 @@ public static class Il2CppTypeDecoder
 
         for (var i = 0; i < typesCount; i++)
         {
+            var slotVa = typesVa + ((ulong)i * 8);
+            ulong? entryVa = null;
             try
             {
-                var entryVa = image.ReadPointer(typesVa + ((ulong)i * 8));
-                results.Add(Decode(image, entryVa, offsets));
+                entryVa = image.ReadPointer(slotVa);
+                results.Add(Decode(image, entryVa.Value, offsets));
             }
             catch (Exception ex)
             {
                 failures.Add((i, ex.Message));
+
+                // Keyed by the entry's own pointer when it could be read (so a pointee reference to
+                // the same bad VA finds this placeholder too), else by the types[] slot's address,
+                // which is unique per entry and is never itself an Il2CppType.
+                results.Add(new DecodedIl2CppType(
+                    entryVa ?? slotVa, Il2CppTypeEnum.End, Byref: false, Pinned: false, ValueType: false, Attrs: 0,
+                    new Il2CppTypePayload.Undecodable(i, ex.Message)));
             }
         }
 
-        return new Il2CppTypeDecodeResult(results.ToImmutable(), failures.ToImmutable());
+        return new Il2CppTypeDecodeResult(results.MoveToImmutable(), failures.ToImmutable());
     }
 
     private static DecodedIl2CppType Decode(PeImage image, ulong typeVa, Offsets offsets)
@@ -317,6 +334,13 @@ public abstract record Il2CppTypePayload
     {
         public static readonly None Instance = new();
     }
+
+    /// <summary>Not a real payload: the placeholder <see cref="Il2CppTypeDecoder.DecodeAll"/> keeps
+    /// at <c>types[<paramref name="Index"/>]</c> when that entry could not be decoded, so the array
+    /// stays index-aligned. Its <see cref="DecodedIl2CppType.Kind"/> is <c>End</c> and every other
+    /// field is zero; none of them describe a real type. A consumer must treat the entry as unknown
+    /// (<c>TypeRefResolver</c> turns it into <c>TypeRef.Opaque</c>).</summary>
+    public sealed record Undecodable(int Index, string Reason) : Il2CppTypePayload;
 }
 
 /// <summary>One decoded <c>Il2CppType</c> entry.</summary>
@@ -338,7 +362,8 @@ public abstract record Il2CppTypePayload
 public sealed record DecodedIl2CppType(
     ulong Va, Il2CppTypeEnum Kind, bool Byref, bool Pinned, bool ValueType, ushort Attrs, Il2CppTypePayload Payload);
 
-/// <summary><see cref="Il2CppTypeDecoder.DecodeAll"/>'s result: every successfully decoded entry,
+/// <summary><see cref="Il2CppTypeDecoder.DecodeAll"/>'s result: one entry per <c>types[]</c> slot,
+/// index-aligned (a failed slot holds an <see cref="Il2CppTypePayload.Undecodable"/> placeholder),
 /// plus any per-entry failure (index + exception message) — see <see cref="Il2CppTypeDecoder.DecodeAll"/>'s
 /// remarks for why a failure is collected rather than thrown.</summary>
 public sealed record Il2CppTypeDecodeResult(

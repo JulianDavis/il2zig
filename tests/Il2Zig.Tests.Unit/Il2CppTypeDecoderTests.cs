@@ -99,4 +99,43 @@ public class Il2CppTypeDecoderTests
             image.Dispose();
         }
     }
+
+    [Fact]
+    public void DecodeAll_UndecodableEntry_KeepsItsSlot_SoEveryOtherIndexStillMatchesItsOwnEntry()
+    {
+        // A TypeIndex is an index into DecodeAll's result. A failed entry that were dropped rather
+        // than kept as a placeholder would shift every later entry down by one.
+        var fx = BuildFixture();
+        var k = fx.TypeRefs.Length / 2;
+        Assert.True(k > 0 && k < fx.TypeRefs.Length - 1, "the patched entry should have entries on both sides");
+
+        var dll = fx.GameAssemblyBytes.AsSpan().ToArray();
+        var needle = BitConverter.GetBytes(fx.Binary.TypeVas[k]);
+        var hits = Enumerable.Range(0, dll.Length - 7).Where(i => dll.AsSpan(i, 8).SequenceEqual(needle)).ToArray();
+        var hit = Assert.Single(hits);
+        BitConverter.GetBytes(fx.Binary.ImageBase + 0x4000_0000UL).CopyTo(dll, hit); // in no section
+
+        var schemas = SchemaSet.LoadDirectory(TestPaths.SchemasDirectory).Unwrap();
+        var metadata = MetadataReader.Read(fx.GlobalMetadataBytes.AsSpan().ToArray(), schemas).Unwrap();
+        var dir = Path.Combine(Path.GetTempPath(), "il2zig-typedecoder-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "GameAssembly.dll"), dll);
+        using var image = PeImage.Load(Path.Combine(dir, "GameAssembly.dll")).Unwrap();
+        var resolved = ImageResolver.Resolve(metadata, image).Unwrap();
+
+        var result = Il2CppTypeDecoder.DecodeAll(image, resolved.TypesVa, resolved.TypesCount, resolved.Schema);
+
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(k, failure.Index);
+        Assert.Equal(resolved.TypesCount, result.Types.Length);
+        var placeholder = Assert.IsType<Il2CppTypePayload.Undecodable>(result.Types[k].Payload);
+        Assert.Equal(k, placeholder.Index);
+        for (var j = 0; j < result.Types.Length; j++)
+        {
+            if (j != k)
+            {
+                Assert.Equal(fx.Binary.TypeVas[j], result.Types[j].Va);
+            }
+        }
+    }
 }
