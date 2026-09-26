@@ -51,10 +51,13 @@ public static partial class DiagnosticCodes
     /// enum tag.</summary>
     public const string EnumAliasCollapsed = "IL2316";
 
-    /// <summary>Warning. Two instance fields at the same absolute offset survived flattening's
-    /// gap-fill (an explicit-layout overlap the model-layer guard did not already degrade to
-    /// <see cref="LayoutStatus.Unknown"/>, or two trusted ancestors whose regions genuinely
-    /// overlap). The later one (stable-id order) is dropped in favour of padding, since guessing
-    /// which is real would violate "wrong is worse than missing".</summary>
+    /// <summary>Info (downgraded from Warning on coordinator review, M4: every occurrence measured
+    /// on Ethyrial is an explicit-layout union the model layer already reports as a Warning —
+    /// <see cref="Il2Zig.Core.Model.DiagnosticCodes.LayoutFieldsOverlap"/>, IL2222, doc 06 §4.1 — so a second
+    /// Warning for the same underlying fact on every <c>generate</c> run would be noise, not a new
+    /// problem). Two instance fields at the same absolute offset survived flattening's gap-fill (an
+    /// explicit-layout overlap, or two trusted ancestors whose regions genuinely overlap). The
+    /// later one (offset order, ties by declaring type id) is dropped in favour of padding, since
+    /// guessing which is real would violate "wrong is worse than missing".</summary>
     public const string FieldsOverlapAfterFlattening = "IL2317";
 }

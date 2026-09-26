@@ -52,7 +52,19 @@ public static class FieldsPlanner
     /// position (doc 07 §4.4's "stop at the first uncertainty"); the type's own <c>Layout</c> is
     /// <see cref="LayoutStatus.Exact"/> whenever this cannot happen.
     /// </summary>
-    public static FieldsPlan PlanInstanceFields(TypeSymbol self, EmitContext ctx, EmitLog log)
+    /// <param name="wholeStructSizeFix">Whether the "struct size isn't a multiple of its own
+    /// alignment" fix below may force <c>align(1)</c> onto every field. Scoped to
+    /// <see cref="ZigTypeForm.ValueStruct"/> only (coordinator review, M4): its justification is
+    /// by-value embedding and array stride, both of which only apply to a value type. A
+    /// <see cref="ZigTypeForm.ReferenceStruct"/>'s <c>Fields</c> is never embedded or arrayed by
+    /// value, and IL2CPP class instance sizes routinely aren't a multiple of 8 (pointer + int =
+    /// <c>0x1C</c>) — applying this fix there would force <c>align(1)</c> onto most classes' fields
+    /// for no correctness gain, turning e.g. <c>&amp;player.fields.target</c> into an
+    /// <c>*align(1)</c> pointer ordinary functions won't accept. A <see cref="ZigTypeForm.ReferenceStruct"/>'s
+    /// own <c>@sizeOf</c> is allowed to round up past <c>InstanceSize</c> instead;
+    /// <c>verify.zig</c>'s size assertion already accounts for that via
+    /// <c>std.mem.alignForward</c> (doc 07 §7).</param>
+    public static FieldsPlan PlanInstanceFields(TypeSymbol self, EmitContext ctx, EmitLog log, bool wholeStructSizeFix)
     {
         ArgumentNullException.ThrowIfNull(self);
         ArgumentNullException.ThrowIfNull(ctx);
@@ -108,8 +120,8 @@ public static class FieldsPlanner
         // generic-instance base's own region is unknown, so nothing further up it can be trusted
         // either, and the gap-fill below turns the untouched space into padding either way.
 
-        var entries = ResolveNameClashes(raw, ctx, log);
-        var slots = LayOut(entries, totalSize, ctx, log);
+        var entries = ResolveNameClashes(raw, self.Id, ctx, log);
+        var slots = LayOut(entries, totalSize, ctx, log, wholeStructSizeFix);
         return new FieldsPlan([.. slots], totalSize, skipped);
     }
 
@@ -148,7 +160,10 @@ public static class FieldsPlanner
         }
 
         var totalSize = self.StaticSize ?? entries.Max(e => e.Offset + e.Size);
-        var slots = LayOut(entries, totalSize, ctx, log);
+        // Statics is never embedded or arrayed by value either (each field lives in the type's own
+        // static-storage block, addressed individually) — same reasoning as PlanInstanceFields'
+        // wholeStructSizeFix, so it never applies here (coordinator review, M4).
+        var slots = LayOut(entries, totalSize, ctx, log, wholeStructSizeFix: false);
         return new FieldsPlan([.. slots], totalSize, 0);
     }
 
@@ -186,7 +201,7 @@ public static class FieldsPlanner
         int Alignment, TypeSymbol Owner, bool Inherited, bool Renamed);
 
     private static List<PlannedField> ResolveNameClashes(
-        List<(FieldSymbol Field, TypeSymbol Owner, int Depth)> raw, EmitContext ctx, EmitLog log)
+        List<(FieldSymbol Field, TypeSymbol Owner, int Depth)> raw, TypeId selfId, EmitContext ctx, EmitLog log)
     {
         var byName = raw.GroupBy(r => r.Field.EmitName!, StringComparer.Ordinal);
         var taken = new HashSet<string>(StringComparer.Ordinal);
@@ -214,7 +229,7 @@ public static class FieldsPlanner
         var result = new List<PlannedField>();
         foreach (var (field, owner, depth, name) in winners)
         {
-            var expr = ZigTypeExprs.Of(field.Type, TypePosition.Field, ctx, FindSelf(raw));
+            var expr = ZigTypeExprs.Of(field.Type, TypePosition.Field, ctx, selfId);
             result.Add(new PlannedField(
                 field.Offset!.Value, ctx.SizeOf(field.Type)!.Value, field, name, expr.Text!, expr.Note,
                 AlignmentOf(field.Type, ctx), owner, depth > 0, Renamed: false));
@@ -227,7 +242,7 @@ public static class FieldsPlanner
             for (var i = 0; i < losers.Count; i++)
             {
                 var (field, owner, depth, _) = losers[i];
-                var expr = ZigTypeExprs.Of(field.Type, TypePosition.Field, ctx, FindSelf(raw));
+                var expr = ZigTypeExprs.Of(field.Type, TypePosition.Field, ctx, selfId);
                 result.Add(new PlannedField(
                     field.Offset!.Value, ctx.SizeOf(field.Type)!.Value, field, resolved[i].Name, expr.Text!, expr.Note,
                     AlignmentOf(field.Type, ctx), owner, depth > 0, Renamed: true));
@@ -242,19 +257,11 @@ public static class FieldsPlanner
         return result;
     }
 
-    /// <summary>The type currently being flattened, recovered from any raw entry at depth 0 (there is
-    /// always at least the declaring type itself walking the chain, even with zero own fields, since
-    /// <see cref="PlanInstanceFields"/> is only ever called for a type that exists) — used only to
-    /// resolve <c>Self</c> in <see cref="ZigTypeExprs.Of"/>. Depth-0 entries share one <c>TypeId</c>;
-    /// any raw entry's owner-of-depth-0 chain root works, so when there are no depth-0 fields we fall
-    /// back to the nearest owner, which still resolves correctly (a field never refers to itself).</summary>
-    private static TypeId? FindSelf(List<(FieldSymbol Field, TypeSymbol Owner, int Depth)> raw) =>
-        raw.Count == 0 ? null : raw.Where(r => r.Depth == 0).Select(r => (TypeId?)r.Owner.Id).FirstOrDefault()
-            ?? raw[0].Owner.Id;
-
-    private static List<FieldSlot> LayOut(List<PlannedField> entries, int totalSize, EmitContext ctx, EmitLog log)
+    private static List<FieldSlot> LayOut(List<PlannedField> entries, int totalSize, EmitContext ctx, EmitLog log, bool wholeStructSizeFix)
     {
-        entries.Sort((a, b) => a.Offset != b.Offset ? a.Offset.CompareTo(b.Offset) : a.Owner.Id.Value.CompareTo(b.Owner.Id.Value));
+        entries.Sort((a, b) => a.Offset != b.Offset
+            ? a.Offset.CompareTo(b.Offset)
+            : string.CompareOrdinal(a.Owner.Id.Value, b.Owner.Id.Value));
 
         var kept = new List<PlannedField>(entries.Count);
         var cursor = 0;
@@ -262,8 +269,12 @@ public static class FieldsPlanner
         {
             if (e.Offset < cursor)
             {
+                // Coordinator review (M4): downgraded to Info. Every occurrence measured on
+                // Ethyrial is an explicit-layout union the model layer already reports as a
+                // Warning (IL2222, doc 06 §4.1) — a second Warning for the same underlying fact on
+                // every `generate` run is noise, not a new problem to surface.
                 log.Count(
-                    DiagnosticCodes.FieldsOverlapAfterFlattening, Severity.Warning,
+                    DiagnosticCodes.FieldsOverlapAfterFlattening, Severity.Info,
                     "a field overlapped an already-placed field or padding region after flattening; dropped in favour of padding",
                     $"{e.Owner.FullName}.{e.Field.Name}");
                 continue;
@@ -290,13 +301,20 @@ public static class FieldsPlanner
         // field is the only version that is unconditionally correct; the cost is a redundant
         // annotation on a field that didn't individually need it, which — per the per-field
         // `align(1)` case just below — is always safe, never wrong.
+        //
+        // Scoped to wholeStructSizeFix callers only (coordinator review, M4): by-value embedding
+        // and array stride are the only reasons this matters, and both are ValueStruct-only. A
+        // ReferenceStruct's Fields is never embedded/arrayed by value, and IL2CPP class instance
+        // sizes routinely aren't a multiple of 8 (pointer + int = 0x1C) — applying this fix there
+        // would force align(1) onto most classes' own fields for no correctness gain, and turn
+        // e.g. &player.fields.target into an *align(1) pointer ordinary functions won't accept.
         var maxAlign = 1;
         foreach (var e in kept)
         {
             maxAlign = Math.Max(maxAlign, e.Alignment);
         }
 
-        var forceAlign1 = kept.Count > 0 && totalSize % maxAlign != 0;
+        var forceAlign1 = wholeStructSizeFix && kept.Count > 0 && totalSize % maxAlign != 0;
 
         var slots = new List<FieldSlot>();
         cursor = 0;

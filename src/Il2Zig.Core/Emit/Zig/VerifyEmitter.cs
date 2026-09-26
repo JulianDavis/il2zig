@@ -203,7 +203,10 @@ public static class VerifyEmitter
         using var block = w.Block($"test \"{escaped} layout\" {{", "}");
         w.Line($"const T = app.{ident};");
 
-        var fieldsPlan = FieldsPlanner.WithUnknownTail(FieldsPlanner.PlanInstanceFields(type, ctx, new EmitLog()));
+        // wholeStructSizeFix matches TypeEmitter's own choice per form (ValueStruct only) — must
+        // stay in sync or verify.zig's own recomputed plan would disagree with what was emitted.
+        var fieldsPlan = FieldsPlanner.WithUnknownTail(
+            FieldsPlanner.PlanInstanceFields(type, ctx, new EmitLog(), wholeStructSizeFix: form == ZigTypeForm.ValueStruct));
 
         if (form == ZigTypeForm.ReferenceStruct)
         {

@@ -55,7 +55,10 @@ public static class TypeEmitter
     private static void EmitReferenceStruct(
         TypeSymbol type, string ident, ZigSourceWriter w, EmitContext ctx, EmitLog log, IReadOnlySet<string> fileScopeNames)
     {
-        var plan = FieldsPlanner.WithUnknownTail(FieldsPlanner.PlanInstanceFields(type, ctx, log));
+        // wholeStructSizeFix: false — a ReferenceStruct's Fields is never embedded or arrayed by
+        // value, so its own @sizeOf is allowed to round up past InstanceSize (verify.zig's
+        // alignForward assertion already accounts for that); see FieldsPlanner's remarks.
+        var plan = FieldsPlanner.WithUnknownTail(FieldsPlanner.PlanInstanceFields(type, ctx, log, wholeStructSizeFix: false));
         if (plan.HasUnknownTail)
         {
             log.Count(
@@ -81,7 +84,7 @@ public static class TypeEmitter
             if (statics is not null)
             {
                 w.Line();
-                w.Doc("Static fields. Obtain with `statics()`.");
+                w.Doc("Static fields: the layout of this type's static storage block. Accessors (statics()) arrive in M5.");
                 WriteFieldsBlock("pub const Statics = extern struct {", statics, w, ctx);
             }
 
@@ -94,7 +97,10 @@ public static class TypeEmitter
     private static void EmitValueStruct(
         TypeSymbol type, string ident, ZigSourceWriter w, EmitContext ctx, EmitLog log, IReadOnlySet<string> fileScopeNames)
     {
-        var plan = FieldsPlanner.WithUnknownTail(FieldsPlanner.PlanInstanceFields(type, ctx, log));
+        // wholeStructSizeFix: true — a value type IS embedded by value (fields of other types,
+        // array elements), so its own @sizeOf must exactly equal InstanceSize - 16; see
+        // FieldsPlanner's remarks and the M4 correction notes in doc 07 §4.4.
+        var plan = FieldsPlanner.WithUnknownTail(FieldsPlanner.PlanInstanceFields(type, ctx, log, wholeStructSizeFix: true));
         if (plan.HasUnknownTail)
         {
             log.Count(
@@ -114,7 +120,7 @@ public static class TypeEmitter
             if (statics is not null)
             {
                 w.Line();
-                w.Doc("Static fields. Obtain with `statics()`.");
+                w.Doc("Static fields: the layout of this type's static storage block. Accessors (statics()) arrive in M5.");
                 WriteFieldsBlock("pub const Statics = extern struct {", statics, w, ctx);
             }
 
@@ -213,7 +219,7 @@ public static class TypeEmitter
             var statics = FieldsPlanner.PlanStaticFields(type, ctx, log);
             if (statics is not null)
             {
-                w.Doc("Static fields. Obtain with `statics()`.");
+                w.Doc("Static fields: the layout of this type's static storage block. Accessors (statics()) arrive in M5.");
                 WriteFieldsBlock("pub const Statics = extern struct {", statics, w, ctx);
                 w.Line();
             }

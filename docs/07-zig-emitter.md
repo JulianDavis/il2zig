@@ -218,7 +218,8 @@ pub const Game_PlayerController = extern struct {
         target: ?*_r.UnityEngine_Transform,             // +0x10
     };
 
-    /// Static fields. Obtain with `statics()`.
+    /// Static fields: the layout of this type's static storage block. Accessors (`statics()`)
+    /// arrive in M5 (doc 07 §6, S-4) — M4 emits layout only.
     pub const Statics = extern struct {
         /// `public static PlayerController instance`
         instance: ?*Self,                               // +0x00
@@ -378,11 +379,19 @@ pub const Fields = extern struct {
 > entries still overlap after sorting by offset (an explicit-layout overlap the model-layer guard did
 > not already catch, or two trusted-but-genuinely-overlapping ancestor regions), the later one
 > (offset order, ties by declaring `TypeId`) is dropped in favour of padding rather than guessed —
-> `IL2317`, `Warning`. Measured on Ethyrial: 91 occurrences, entirely from `GLTF.Schema` types with
-> hand-written `[FieldOffset]` unions the metadata-layer's per-type overlap guard does not see once
-> multiple *ancestors* are combined by flattening (each ancestor individually passed its own,
-> per-type overlap guard in doc 06 §4.1; the collision only appears once their absolute-offset field
-> lists are merged here). This is exactly the failure mode the guard exists for, working as intended.
+> `IL2317`, **`Info`** (downgraded from `Warning` on coordinator review, M4). Measured on Ethyrial:
+> 91 occurrences. Audited (temporary instrumentation, one run, reverted): every one of the 91 has an
+> owning type whose own `TypeSymbol.Layout` is already `Unknown` — i.e. the model layer already
+> caught and reported it as `Warning` `IL2222` (doc 06 §4.1). Distinct declaring types: 9 —
+> `UnityEngine.Color32` (this doc's own running example of an explicit-layout union),
+> `System.Decimal`, `System.Numerics.Register`, `UnityEngine.SpookyHash+U`,
+> `GLTF.Schema.NumericArray`, `Lidgren.Network.NetIpAddress`, `Lidgren.Network.NetSocketAddress`,
+> `Sentry.Unity.NativeUtils.C+sentry_value_t`, `System.Buffers.Text.Utf8Formatter+DecomposedGuid` —
+> every one a hand-written `[FieldOffset]` union or byte-reinterpretation type, none a
+> flattened-base-vs-derived overlap (which would indicate a real bug in the flattening walk itself,
+> not an expected explicit-layout case). A second `Warning` for the same underlying fact, on every
+> `generate` run, was noise rather than a new problem to surface — this is exactly the failure mode
+> `IL2222`'s guard exists for, working as intended, just reported once, at the right severity.
 >
 > **`align(1)`** (S-5): applied per collected field when its absolute offset is not a multiple of its
 > own natural Zig alignment — primitives and pointers/references by their real size; an enum by its
@@ -398,7 +407,7 @@ pub const Fields = extern struct {
 > (M4).** The first version of this rule defaulted an embedded struct's alignment to 1 (assumed
 > naturally aligned) rather than computing it, reasoning that a wrong guess would be self-correcting
 > via `verify.zig`'s own `@offsetOf` assertions. That reasoning was half right: the assertions *did*
-> catch it — 2 of 6,226 `--preset game` layout tests failed (`TerrainTile`, `RPGLibrary.Map.TileAt`,
+> catch it — 2 of 6,224 `--preset game` layout tests failed (`TerrainTile`, `RPGLibrary.Map.TileAt`,
 > both structs with a leading embedded-struct field whose real Zig alignment is greater than 1,
 > pushing the next field 2 bytes later than the assumed-aligned-1 guess) — but "self-correcting"
 > still means **shipping a wrong offset** until someone runs the gate and reads the failure, which
@@ -428,8 +437,25 @@ pub const Fields = extern struct {
 > setting it, and `@sizeOf` kept rounding up — confirmed failing against real Ethyrial before
 > switching to "every field". The cost of "every field" over a more surgical fix is a redundant
 > `align(1)` on fields that did not individually need it; per the field-level case above, that is
-> always safe, never wrong. All 6,226 `--preset game` layout tests pass after this fix (verified by
+> always safe, never wrong. All 6,227 `--preset game` layout tests pass after this fix (verified by
 > re-running `zig build verify` against a fresh emit, real Ethyrial, after landing it).
+>
+> **Scoped to `ValueStruct` only (coordinator review, M4).** This whole-struct fix's justification —
+> by-value embedding and array stride — only applies to a value type: a `ValueStruct` genuinely is
+> embedded by value inside other types and inside arrays, so its `@sizeOf` must exactly equal
+> `InstanceSize - 16`. A `ReferenceStruct`'s `Fields` is never embedded or arrayed by value (it only
+> ever exists behind a pointer), and IL2CPP class instance sizes routinely aren't a multiple of 8 (a
+> pointer field plus an `int` field is exactly `0x1C`) — applying this fix there was found, on
+> review, to force `align(1)` onto most classes' own fields for no correctness gain, turning e.g.
+> `&player.fields.target` into an `*align(1)` pointer ordinary functions won't accept: a real
+> ergonomic regression. `FieldsPlanner.PlanInstanceFields` takes an explicit `wholeStructSizeFix`
+> parameter (`TypeEmitter` passes `true` only from `EmitValueStruct`; `EmitReferenceStruct` and
+> `PlanStaticFields` — `Statics` isn't embedded/arrayed by value either — always pass/use `false`); a
+> `ReferenceStruct`'s own `@sizeOf` is simply allowed to round up past `InstanceSize`, which
+> `verify.zig`'s existing `alignForward`-based size assertion (§7) already accounts for. Measured on
+> Ethyrial after scoping: only **3** of 1,500 emitted `ValueStruct` types still need the whole-struct
+> fix (`RPGLibrary.Map.TileData+Data`, `RPGLibrary.Map.TileData`, `TerrainMakerData`) — down from
+> forcing it far more broadly (across every form) before this correction.
 
 ### 4.5 Field encoding rules
 
@@ -810,21 +836,18 @@ These must run before the emitter is considered designed. Each is a day or less.
 > | Files | 45 (21 type shards + 21 verify shards + `app.zig` + `verify.zig` + `symbols.map`) |
 > | Total `gen/` bytes | ~19.5 MB |
 > | `zig fmt --check gen` | clean |
-> | `zig build` (cold, zero warnings) | ~16–18 s |
-> | `zig build verify` (cold; see the force-analysis note in §7) | passes; wall time not yet
-> |   budgeted — see the open item below |
+> | `zig build` (cold, zero warnings) | 17.5 s |
+> | `zig build verify` (cold, all 6,227 tests green) | 77.6 s |
 > | Forms | 4,724 `ReferenceStruct`, 1,500 `ValueStruct`, 1,010 `Enum`, 877 `Opaque`, 12,888 `NotEmitted` |
 > | Degradations | 399 types with an `_unknown_tail` (`IL2311`); 877 `opaque {}` (`IL2312`); 75
 > |   ancestor regions padded (`IL2314`); 6 inherited-field renames (`IL2315`); 41 enum aliases
-> |   (`IL2316`); 91 post-flattening overlaps dropped (`IL2317`) |
+> |   (`IL2316`); 91 post-flattening overlaps dropped, all confirmed explicit-layout (`IL2317`, `Info`) |
 >
-> `zig build verify`'s own wall time was not cleanly isolated from the two real bugs this run found
-> and fixed (§4.4's alignment correction, §7's `@setEvalBranchQuota`/discard fixes) — both made
-> early attempts either fail fast or (once a batch of assertion failures each dumped a
-> multi-thousand-line stack trace under this Zig/target combination) misleadingly look hung. Once
-> fixed, `EmitterTypesGateTests.RealEthyrial_GamePreset_EmitsCompilesAndVerifies` is the automated,
-> `SkippableFact`-gated record of this; re-run it for a fresh number on a given machine rather than
-> trust a single wall-clock figure here, since it was not re-isolated after the fixes landed under
-> this task's time budget. **Not built this track** (explicitly out of scope, tracked separately):
+> Both `zig build` and `zig build verify` timings above are cold (`.zig-cache` removed first),
+> isolated single `zig.exe` invocations against a fresh emit — not the `dotnet test` wrapper, whose
+> own overhead and 40 s harness timeout (unrelated to Zig) would otherwise pollute the number.
+> `EmitterTypesGateTests.RealEthyrial_GamePreset_EmitsCompilesAndVerifies` is the automated,
+> `SkippableFact`-gated record that both stay green; re-run it (or the two `zig` commands directly)
+> for a fresh number on a given machine. **Not built this track** (explicitly out of scope, tracked separately):
 > E-3 (real C# signature printer — `CSharpSignatures` stays the seam's stub), E-6/E-7/E-10/E-11
 > (method wrappers, `M`, `klassOf`, hooking, construction — the members track).

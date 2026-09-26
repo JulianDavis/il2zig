@@ -298,6 +298,33 @@ public class ZigEmitterTypesTests
     }
 
     [Fact]
+    public void ReferenceStruct_SizeNotAMultipleOfAlignment_DoesNotForceAlign1()
+    {
+        // Coordinator review (M4): the whole-struct align(1) fix (previous test) must be scoped to
+        // ValueStruct only. Its justification is by-value embedding and array stride, both of which
+        // only apply to a value type; a ReferenceStruct's Fields is never embedded or arrayed by
+        // value, and IL2CPP class instance sizes routinely aren't a multiple of 8 — a pointer field
+        // plus an int field is exactly 0x1C (28), not a multiple of 8. Forcing align(1) here would
+        // be a pure ergonomic regression (an *align(1) pointer that ordinary functions won't accept)
+        // for no correctness gain, since @sizeOf is allowed to round up past InstanceSize for a
+        // ReferenceStruct (verify.zig's alignForward assertion already accounts for that).
+        var image = ModelTestBuilders.Image("Game.dll");
+        var t = ModelTestBuilders.Type("Game.dll", "Game", "Widget", TypeKind.Class) with { InstanceSize = 28 }; // header16+8+4 = 0x1C
+        var target = ModelTestBuilders.Field(t.Id, "target", new TypeRef.Pointer(new TypeRef.Primitive(PrimitiveKind.I32)), offset: 0);
+        var count = ModelTestBuilders.Field(t.Id, "count", new TypeRef.Primitive(PrimitiveKind.I32), offset: 8);
+        t = t with { Fields = [target.Id, count.Id] };
+
+        var model = new SymbolModel(ModelTestBuilders.Provenance(), [image], [t], [], [target, count], [], []);
+        var ctx = BuildContext(model, out _);
+
+        Assert.Equal(ZigTypeForm.ReferenceStruct, ctx.FormOf(t.Id));
+        var text = EmitOne(ctx, t.Id);
+        Assert.Contains("target: ?*i32, // +0x00", text, StringComparison.Ordinal);
+        Assert.Contains("count: i32, // +0x08", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("align(1)", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Enum_DuplicateValue_BecomesAlias()
     {
         var image = ModelTestBuilders.Image("Game.dll");
