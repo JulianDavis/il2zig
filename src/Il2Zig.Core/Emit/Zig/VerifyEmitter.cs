@@ -68,6 +68,8 @@ public static class VerifyEmitter
         w.Line();
         WriteRefAllDeclsRecursive(w);
         w.Line();
+        WriteIsGeneratedContainer(w);
+        w.Line();
 
         w.Comment("R2 / doc 03 §4.3: a build that succeeds proves every reachable declaration in `app`");
         w.Comment("actually resolves — the thing an ordinary `zig build` of the DLL does not check, because");
@@ -122,7 +124,13 @@ public static class VerifyEmitter
             w.Line("const V_Type = @TypeOf(V);");
             w.Line("if (V_Type == type) {");
             w.Indent();
-            using (var ifNotSelf = w.Block("if (V != T) {", "}"))
+            // Only generated containers are walked (Fields/Statics/Boxed/M/__il2zig and the types
+            // themselves). A `fn` type (an M entry's Signature) is not a container at all, and an M
+            // entry — il2cpp.Method/NoCode, marked by `__il2zig_method_entry` — must not be entered:
+            // evaluating `V` above already resolved its fn type, and walking in would take `&ptr`,
+            // which for NoCode is a deliberate @compileError (found by the first combined gate run,
+            // M4: 24,493 errors).
+            using (var ifNotSelf = w.Block("if (V != T and comptime isGeneratedContainer(V)) {", "}"))
             {
                 w.Line("refAllDeclsRecursive(V);");
             }
@@ -150,6 +158,16 @@ public static class VerifyEmitter
             w.Line("_ = &V;");
             w.Outdent();
             w.Line("}");
+        }
+    }
+
+    private static void WriteIsGeneratedContainer(ZigSourceWriter w)
+    {
+        using var fn = w.Block("fn isGeneratedContainer(comptime V: type) bool {", "}");
+        using (w.Block("return switch (@typeInfo(V)) {", "};"))
+        {
+            w.Line(".@\"struct\", .@\"enum\", .@\"union\", .@\"opaque\" => !@hasDecl(V, \"__il2zig_method_entry\"),");
+            w.Line("else => false,");
         }
     }
 

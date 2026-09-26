@@ -821,10 +821,16 @@ This is success criterion **S2** and the main defence against the silent-corrupt
 >   by dropping the switch for a plain `if`/`else if`/`else` chain with exactly one discard site
 >   (`_ = &V;`) reachable per branch.
 >
-> This test necessarily covers only layout-side declarations until the members track lands (`M`,
-> method wrappers) — expected, not a gap in this track's own scope; the mechanism itself already
-> walks into a `pub const M = struct {…}` and skips `inline fn` correctly by construction, so no
-> further change should be needed once those exist.
+> **Correction (M4, integration of the two tracks):** the walk as first written did *not* handle
+> members correctly. It recursed into every `type`-valued declaration, and an `M` entry is one: it
+> walked into `il2cpp.Method(…)`, reached `Signature` (a `fn` type, not a container) and, for
+> `il2cpp.NoCode(…)`, took `&ptr`, which is a deliberate `@compileError`. The first combined run on
+> Ethyrial failed with 24,493 errors. The walk now recurses only into generated containers
+> (`isGeneratedContainer`: a struct/enum/union/opaque without the `__il2zig_method_entry` marker
+> that `Method` and `NoCode` declare in the runtime library). Evaluating an `M` entry is enough on
+> its own: it is the `il2cpp.Method(rva, fn (…) …)` call, which resolves every parameter and return
+> type. Measured on Ethyrial (`--preset game`): 40,818 `M` entries, 40,818 wrappers and 4,596
+> `NoCode` entries analysed, `zig build verify` green in 1 m 48 s.
 >
 > **The other two fixed tests**: `@sizeOf(il2cpp.Il2CppObject) == 16` (R1's non-negotiable object
 > header shape) and doc 09 §5's distinct-RVA identity check
