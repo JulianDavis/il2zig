@@ -218,10 +218,22 @@ Notes:
 
 ### 4.2 Reserved member names
 
-`Fields`, `Statics`, `Boxed`, `M`, `klass`, `monitor`, `fields`, `klassOf`, `statics`,
-`image_name`, `cs_namespace`, `cs_name`, `token`, `instance_size`.
+`Fields`, `Statics`, `Boxed`, `M`, `Self`, `klass`, `monitor`, `fields`, `klassOf`, `statics`,
+`image_name`, `cs_namespace`, `cs_name`, `cs_full_name`, `token`, `instance_size`, `__il2zig`.
 
 A C# member colliding with one of these is renamed per [doc 06 §3.5](06-symbol-model.md#35-collisions).
+
+**Correction (M4 track B, coordinator review of the first members-track pass):** the entire
+`__il2zig`-prefixed namespace is reserved, not just the literal name `__il2zig`. `klassOf()` (§6)
+declares locals inside its own function body — `__il2zig_outer`, `__il2zig_n1`, `__il2zig_k` for a
+nested-type walk — and Zig rejects a local that shadows any sibling declaration in the enclosing
+container. Obfuscated games routinely have members named as short and plain as `k` or `outer`; if a
+C# member were ever assigned an emitted name that happens to collide with one of these
+emitter-introduced locals, that one type would fail to compile. So no C# member is ever assigned an
+emitted name starting with `__il2zig`, full stop — the collision resolver (doc 06 §3.5) treats the
+whole prefix as permanently taken, escalating a colliding candidate by prepending `_` (appending
+would never leave the reserved family and would loop forever) rather than the usual trailing
+`_`/`_N` suffix. Parameter names (§5's "Parameter names" list, below) apply the same rule.
 
 ### 4.3 Value types (structs and enums)
 
@@ -552,6 +564,14 @@ versions export it.
 > it still works when an outer type in the chain is itself not emitted — nothing about the walk
 > needs that outer type's own Zig declaration to exist). `statics()` is out of scope for M4 (M5/S-4,
 > per this task's own instructions) and is not emitted.
+>
+> **Correction (senior review of the first members-track pass): every local inside `klassOf()`'s
+> body is `__il2zig_`-prefixed** (`__il2zig_outer`, `__il2zig_n1`, `__il2zig_k`), not the bare
+> `outer`/`n1`/`k` shown in earlier drafts of this section and the sketch above. Zig rejects a local
+> that shadows any sibling declaration in the same container, and obfuscated games routinely have
+> methods or fields named exactly `k` or `outer` — an unprefixed local would break the build for
+> that one type the moment such a name showed up. §4.2's reserved-name list now reserves the whole
+> `__il2zig`-prefixed namespace for this reason, not just the literal name `__il2zig`.
 
 ## 7. Layout verification
 
@@ -641,6 +661,49 @@ and it's the highest-visibility code in the emitter.
 > plus its parameter-name and default-value helpers came to roughly 550 lines once every construct
 > above (especially the operator-token table and the enum-member default-value lookup) was actually
 > handled rather than sketched.
+>
+> **Corrections from senior review + the golden test (coordinator review of the first members-track
+> pass).** Four modifier rules this section's first pass got wrong or left out, all found by
+> comparing against Il2CppInspectorRedux's independent C# dump of Ethyrial (below):
+>
+> 1. `Virtual | NewSlot | Final` with no `Abstract` is **not** `virtual`. This exact combination is
+>    how the C# compiler marks an ordinary, non-virtual method that happens to implicitly implement
+>    an interface member (`public void Dispose()` on a type implementing `IDisposable`) — every
+>    interface method needs a vtable slot at the CLR level, so the compiler adds these three flags
+>    invisibly. C# source has no keyword for this at all; printing `virtual` here would show the
+>    reader a modifier that isn't in their own source. `sealed override` (`Final` only, no `NewSlot`)
+>    and `override` (neither) are unaffected.
+> 2. `new` was missing entirely. `NewSlot` on a virtual or abstract method just means "fresh vtable
+>    slot", which is ambiguous between a first-time introduction and `new` (deliberately hiding a
+>    same-named base member instead of overriding it) — telling them apart needs a same-name,
+>    same-parameter-count walk up the base-type chain. Rarer still: a **non-virtual, non-abstract**
+>    method or property accessor can also hide a base member (needing no vtable slot, and therefore
+>    no `NewSlot`/`Virtual` at all in IL) — C# source's only signal there is `new`, and it is purely a
+>    base-type-chain fact, invisible in the method's own attributes. Constructors are explicitly
+>    excluded from this check: two unrelated types sharing a constructor of the same arity as their
+>    respective base classes is a universal coincidence that means nothing in C#.
+> 3. Explicit interface implementations (`void IDisposable.Dispose()`) print with **no** access
+>    modifier — real C# source has none for these — and the interface-qualified member name, derived
+>    from the compiler's own dotted metadata name (`"Namespace.Interface.Member"`, never a valid bare
+>    C# identifier) by taking its last two dot-separated segments. A heuristic, not a model lookup:
+>    good enough for a doc comment, not attempted for a *generic* interface's dotted name (Redux's
+>    own short form there doesn't reduce from ours by simple suffix matching either).
+> 4. `unsafe` was missing entirely: any method whose signature mentions a pointer anywhere (a
+>    parameter, a `ref`/`out`/`in` parameter, or the return type) needs it, and nothing in
+>    `MethodAttributes` says so — it is derived structurally from the parameter/return `TypeRef`s,
+>    the same way `new` is derived from the base-type chain.
+>
+> The golden test that found all four (`tests/Il2Zig.Tests.Unit/RealGame/SignatureGoldenTests.cs`,
+> `ethyrial-signatures.tsv`) runs 1,046 real `CSharpSignatures.OfType`/`OfField`/`OfMethod` outputs
+> for 21 hand-picked Ethyrial types — spanning every construct this section and §E-3 name — against
+> Il2CppInspectorRedux 2026.2's independent C# dump of the same game, with every remaining textual
+> difference (an omitted `async` keyword, a namespace-qualified BCL type name, a handful of
+> attribute-decorated-parameter or `params`-affected BCL overloads, and this printer's own choice to
+> always qualify a nested type even from within its own declaring scope) either normalised with a
+> documented reason or excluded as a narrow, named, out-of-scope gap — see that file's own remarks
+> for the complete list. It found two further, smaller bugs beyond the four modifier rules above:
+> `System.Decimal` had no `decimal` keyword alias (only `String`/`Object` were special-cased per this
+> section's own §1.4 note), and — the `unsafe` finding above came from this same run.
 
 ## 9. Determinism & formatting
 
