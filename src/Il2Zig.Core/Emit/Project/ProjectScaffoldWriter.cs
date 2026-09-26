@@ -65,7 +65,7 @@ public static class ProjectScaffoldWriter
         templates ??= new EmbeddedTemplateSet();
         Directory.CreateDirectory(options.OutputDirectory);
 
-        var zhook = ZhookPathResolver.Resolve(options.OutputDirectory, options.ZhookDirectory);
+        var zhook = ZhookPathResolver.Resolve(options.ProjectDirectory ?? options.OutputDirectory, options.ZhookDirectory);
         if (zhook.Vendored)
         {
             ZhookPathResolver.Vendor(options.ZhookDirectory, options.OutputDirectory);
