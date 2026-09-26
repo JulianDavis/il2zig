@@ -125,9 +125,15 @@ then:
   must be given.
 - **Regenerate command.** Every generated file's header and the README say `il2zig generate`
   (from the project directory), whatever the first run's flags were. The toml holds the flags, and
-  a constant header keeps `gen/**/*.zig` byte-identical across runs (§7.3). `symbols.json`'s
-  provenance still records the real command line and a timestamp, so it is **not** byte-identical;
-  C-7 has to exclude it or drop the timestamp.
+  a constant header keeps `gen/**/*.zig` byte-identical across runs (§7.3). For the same reason
+  `generate` writes `symbols.json`'s provenance with that constant command and no timestamp
+  (`GeneratedAtUtc` is null). The run time goes in `README.md`, which is outside `gen/`.
+  `il2zig symbols` still records its real command line and time.
+- **Idempotence (C-7).** With unchanged inputs, all of `gen/**` is byte-identical across runs, and
+  so is the whole project except `README.md`. A flagged first run and a flagless rerun match too.
+  `symbols.prev.json` first appears on the second run. `GenerateCommandTests` pins this on a fixture;
+  `IdempotenceTests` (integration, `test.ps1 -Gate`) checks it over Ethyrial. The "empty report"
+  half of the §8 acceptance waits for C-5's `regen-report.md` (M7).
 - **Write order** (§7.4). The scaffold renders into a temp directory and `gen/` into `gen.tmp/`.
   Nothing in `--out` is touched until both are complete. Then the scaffold is copied under doc 08
   §1.1's ownership rules, `gen/` is swapped via `gen.old/`, and the toml and README are written.

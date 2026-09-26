@@ -32,7 +32,6 @@ public static class GenerateCommand
         ArgumentNullException.ThrowIfNull(stdout);
         ArgumentNullException.ThrowIfNull(stderr);
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var commandLine = Pipeline.FormatCommandLine("generate", args);
 
         var parsed = ArgParser.Parse(args, ArgCommand.Generate);
         if (!parsed.Ok)
@@ -99,7 +98,10 @@ public static class GenerateCommand
             return 1;
         }
 
-        var (built, all, exitCode) = Pipeline.Run(o, commandLine, stderr);
+        // Provenance gets the constant regenerate command and no timestamp, so gen/symbols.json is
+        // byte-identical across runs with unchanged inputs (doc 10 §7.3, C-7). The README carries
+        // the time instead; it is outside gen/.
+        var (built, all, exitCode) = Pipeline.Run(o, RegenerateCommand, generatedAtUtc: null, stderr);
         if (built is null)
         {
             return exitCode;
@@ -191,7 +193,7 @@ public static class GenerateCommand
             o = o with { Fingerprint = "0x" + scaffoldResult.Fingerprint.ToString("x16", CultureInfo.InvariantCulture), Out = null };
             File.WriteAllText(tomlPath, TomlConfig.Write(o).ReplaceLineEndings("\n"));
 
-            var readme = ReadmeWriter.Build(model, inputs, registration, emitted, RegenerateCommand, o);
+            var readme = ReadmeWriter.Build(model, inputs, registration, emitted, RegenerateCommand, o, DateTimeOffset.UtcNow);
             File.WriteAllText(Path.Combine(outDir, "README.md"), readme.ReplaceLineEndings("\n"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

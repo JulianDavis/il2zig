@@ -27,7 +27,7 @@ sealed record Provenance(
     string  BinarySha256, string BinaryFileName, ulong ImageBase,
     string  MetadataSha256, string MetadataVersion, string SchemaId,
     string  DiscoveryStrategy, Confidence Confidence,
-    DateTimeOffset GeneratedAtUtc,
+    DateTimeOffset? GeneratedAtUtc,   // null from `generate` (doc 10 §2b, C-7)
     string  CommandLine);
 ```
 

@@ -93,8 +93,9 @@ public sealed class SymbolsCommandTests : IDisposable
         Assert.Equal("39", p.MetadataVersion);
         Assert.Equal("v39", p.SchemaId);
         Assert.False(string.IsNullOrEmpty(p.DiscoveryStrategy));
-        Assert.InRange(p.GeneratedAtUtc, before.AddSeconds(-1), DateTimeOffset.UtcNow.AddSeconds(1));
-        Assert.Equal(TimeSpan.Zero, p.GeneratedAtUtc.Offset);
+        Assert.NotNull(p.GeneratedAtUtc); // `symbols` records the time; `generate` doesn't (C-7)
+        Assert.InRange(p.GeneratedAtUtc.Value, before.AddSeconds(-1), DateTimeOffset.UtcNow.AddSeconds(1));
+        Assert.Equal(TimeSpan.Zero, p.GeneratedAtUtc.Value.Offset);
         Assert.Equal($"il2zig symbols --binary {bin} --metadata {md} -o {outPath}", p.CommandLine);
 
         // Every diagnostic of the run is in the file, Info included (IL2160 comes from the resolver,

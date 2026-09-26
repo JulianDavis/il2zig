@@ -17,7 +17,7 @@ internal static class ReadmeWriter
 {
     public static string Build(
         SymbolModel model, Inputs inputs, Pipeline.ResolvedSummary reg, ZigEmitResult emitted,
-        string regenerateCommand, GenerateOptions o)
+        string regenerateCommand, GenerateOptions o, DateTimeOffset generatedAtUtc)
     {
         var p = model.Provenance;
         var sb = new StringBuilder();
@@ -41,7 +41,7 @@ internal static class ReadmeWriter
         sb.AppendLine($"| Metadata | `{Path.GetFileName(inputs.MetadataPath)}` — {CliSupport.FormatBytes(inputs.MetadataSizeBytes)}, sha256 `{inputs.MetadataSha256}` |");
         sb.AppendLine($"| Metadata version | {p.MetadataVersion} (schema {p.SchemaId}) |");
         sb.AppendLine($"| Discovery | {reg.Strategy}, confidence {reg.Confidence.ToString().ToUpperInvariant()} |");
-        sb.AppendLine($"| Generated | {p.GeneratedAtUtc:yyyy-MM-ddTHH:mm:ssZ} by il2zig {p.ToolVersion} |");
+        sb.AppendLine($"| Generated | {generatedAtUtc:yyyy-MM-ddTHH:mm:ssZ} by il2zig {p.ToolVersion} |");
         sb.AppendLine($"| Symbols | {N(model.Types.Length)} types, {N(model.Methods.Length)} methods, {N(model.Fields.Length)} fields — {N(emitted.TypeCount)} emitted across {emitted.ShardCount} shard(s) |");
         sb.AppendLine();
 

@@ -155,12 +155,43 @@ public sealed class GenerateCommandTests : IDisposable
         Assert.False(File.Exists(P("build.zig.zon.new"))); // same fingerprint, so identical
         Assert.Equal(genBefore["symbols.json"], File.ReadAllText(P("gen/symbols.prev.json")));
 
-        // Doc 10 §7.3: the Zig tree is byte-identical across runs (symbols.json carries a timestamp).
+        // Doc 10 §7.3: gen/ is byte-identical across runs, symbols.json included (C-7), even though
+        // the first run had flags and this one had none. symbols.prev.json is new on this run.
         var genAfter = Snapshot(P("gen"));
-        foreach (var (path, content) in genBefore.Where(kv => kv.Key.EndsWith(".zig", StringComparison.Ordinal)))
+        genAfter.Remove("symbols.prev.json");
+        Assert.Equal(genBefore, genAfter);
+    }
+
+    [Fact]
+    public void Idempotence_C7_RepeatedRegenerationIsByteIdentical()
+    {
+        Assert.True(IsOk(FirstGeneration()));
+        Assert.True(IsOk(Generate("--out", _out)));
+        var second = Snapshot(_out);
+
+        Assert.True(IsOk(Generate("--out", _out)));
+        var third = Snapshot(_out);
+
+        // The whole project, not only gen/: toml, scaffold, lib/, src/ and symbols.prev.json too.
+        // README.md is the one file allowed to change: it records when the run happened.
+        second.Remove("README.md");
+        third.Remove("README.md");
+        Assert.Equal(second.Keys.Order(StringComparer.Ordinal), third.Keys.Order(StringComparer.Ordinal));
+        foreach (var (path, content) in second)
         {
-            Assert.Equal(content, genAfter[path]);
+            Assert.True(content == third[path], $"{path} changed between two identical runs");
         }
+    }
+
+    [Fact]
+    public void Idempotence_C7_SymbolsJsonProvenanceHasNoRunSpecificValues()
+    {
+        Assert.True(IsOk(FirstGeneration()));
+
+        var p = Il2Zig.Core.Emit.Json.SymbolsJson.ReadFromString(File.ReadAllText(P("gen/symbols.json"))).Provenance;
+        Assert.Null(p.GeneratedAtUtc);
+        Assert.Equal("il2zig generate", p.CommandLine);
+        Assert.Matches(@"\| Generated \| \d{4}-\d\d-\d\dT", File.ReadAllText(P("README.md")));
     }
 
     [Fact]

@@ -43,6 +43,10 @@ public sealed record SymbolModel(
 /// <c>symbols.json</c>, the generated <c>README.md</c>, and the header of every generated file.
 /// This is the only record in <c>Model/</c> allowed to carry the metadata version.
 /// </summary>
+/// <remarks><paramref name="GeneratedAtUtc"/> is <see langword="null"/> for <c>il2zig generate</c>,
+/// whose <paramref name="CommandLine"/> is also the constant regenerate command: <c>gen/symbols.json</c>
+/// must be byte-identical across runs with unchanged inputs (doc 10 §7.3, C-7), so it records only
+/// what the inputs determine. <c>il2zig symbols</c> records both for real.</remarks>
 public sealed record Provenance(
     string ToolVersion,
     string BinarySha256,
@@ -53,7 +57,7 @@ public sealed record Provenance(
     string SchemaId,
     string DiscoveryStrategy,
     Confidence Confidence,
-    DateTimeOffset GeneratedAtUtc,
+    DateTimeOffset? GeneratedAtUtc,
     string CommandLine);
 
 /// <summary>One image (= assembly), e.g. <c>Game.dll</c>.</summary>

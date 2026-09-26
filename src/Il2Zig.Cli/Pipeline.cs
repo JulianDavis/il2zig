@@ -37,7 +37,8 @@ internal static class Pipeline
     /// checks <c>Built is null</c> rather than re-deriving the failure. On success, <c>All</c>
     /// (the caller's own accumulator) already holds every diagnostic of the run — the caller adds
     /// its own stage-5 diagnostics to the same bag before deciding the final exit code.</summary>
-    public static (BuiltModel? Built, DiagnosticBag All, int ExitCode) Run(GenerateOptions o, string commandLine, TextWriter stderr)
+    public static (BuiltModel? Built, DiagnosticBag All, int ExitCode) Run(
+        GenerateOptions o, string commandLine, DateTimeOffset? generatedAtUtc, TextWriter stderr)
     {
         var all = new DiagnosticBag();
 
@@ -122,7 +123,7 @@ internal static class Pipeline
                 SchemaId: "v" + metadata.Schema.Meta.Version,
                 DiscoveryStrategy: resolved.DiscoveryStrategy,
                 Confidence: resolved.DiscoveryConfidence,
-                GeneratedAtUtc: DateTimeOffset.UtcNow,
+                GeneratedAtUtc: generatedAtUtc,
                 CommandLine: commandLine);
 
             built = SymbolModelBuilder.Build(resolved, provenance);

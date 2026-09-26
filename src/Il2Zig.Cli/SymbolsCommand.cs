@@ -58,7 +58,7 @@ public static class SymbolsCommand
             return 1;
         }
 
-        var (built, all, exitCode) = Pipeline.Run(o, commandLine, stderr);
+        var (built, all, exitCode) = Pipeline.Run(o, commandLine, DateTimeOffset.UtcNow, stderr);
         if (built is null)
         {
             return exitCode;
