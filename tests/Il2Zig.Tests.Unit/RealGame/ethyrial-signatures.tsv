@@ -1,0 +1,1046 @@
+Item_Data	Type		public class Item_Data
+Item_Data	Field	Name	public string Name
+Item_Data	Field	DisplayName	public string DisplayName
+Item_Data	Field	LookString	public string LookString
+Item_Data	Field	Sprite	public Sprite Sprite
+Item_Data	Field	SpriteURL	public string SpriteURL
+Item_Data	Field	Category	public string Category
+Item_Data	Field	PricePerUnit	public long PricePerUnit
+Item_Data	Field	AllowedOnTradingPost	public bool AllowedOnTradingPost
+Item_Data	Field	IsNotable	public bool IsNotable
+Item_Data	Field	Rarity	public Rarities Rarity
+Item_Data	Ctor		public Item_Data()
+Item_Category_Data	Type		public class Item_Category_Data : ScriptableObject
+Item_Category_Data	Field	CategoryName	public string CategoryName
+Item_Category_Data	Field	Items	public List<Item_Data> Items
+Item_Category_Data	Field	itemDictLookUp	private Dictionary<string, Item_Data> itemDictLookUp
+Item_Category_Data	Field	itemDictName	private Dictionary<string, Item_Data> itemDictName
+Item_Category_Data	Field	IsInitialized	public bool IsInitialized
+Item_Category_Data	Ctor		public Item_Category_Data()
+Item_Category_Data	Method	Initialize	public Task Initialize()
+Item_Category_Data	Method	GetItemByLookUp	public Task<Item_Data> GetItemByLookUp(string lookString)
+Item_Category_Data	Method	GetItemByName	public Task<Item_Data> GetItemByName(string name)
+EffectSettings	Type		public class EffectSettings : MonoBehaviour
+EffectSettings	Field	ColliderRadius	public float ColliderRadius
+EffectSettings	Field	EffectRadius	public float EffectRadius
+EffectSettings	Field	UseMoveVector	public bool UseMoveVector
+EffectSettings	Field	Target	public GameObject Target
+EffectSettings	Field	MoveVector	public UnityEngine.Vector3 MoveVector
+EffectSettings	Field	MoveSpeed	public float MoveSpeed
+EffectSettings	Field	IsHomingMove	public bool IsHomingMove
+EffectSettings	Field	MoveDistance	public float MoveDistance
+EffectSettings	Field	IsVisible	public bool IsVisible
+EffectSettings	Field	DeactivateTimeDelay	public float DeactivateTimeDelay
+EffectSettings	Field	DestroyTimeDelay	public float DestroyTimeDelay
+EffectSettings	Field	LayerMask	public LayerMask LayerMask
+EffectSettings	Field	CollisionEnter	private EventHandler<CollisionInfo> CollisionEnter
+EffectSettings	Field	EffectDeactivated	private EventHandler<EventArgs> EffectDeactivated
+EffectSettings	Field	lastActiveIndex	private int lastActiveIndex
+EffectSettings	Field	lastInactiveIndex	private int lastInactiveIndex
+EffectSettings	Field	currentActiveGo	private int currentActiveGo
+EffectSettings	Field	currentInactiveGo	private int currentInactiveGo
+EffectSettings	Field	deactivatedIsWait	private bool deactivatedIsWait
+BuildConstants	Type		public static class BuildConstants
+BuildConstants	Field	buildDate	public static readonly System.DateTime buildDate
+BuildConstants	Field	version	public const string version = "1.1.2.1"
+BuildConstants	Ctor		static BuildConstants()
+IContextMenuSource	Type		public interface IContextMenuSource
+IContextMenuSource	Accessor:get	ContextMenuTitle	string ContextMenuTitle { get; }
+IContextMenuSource	Method	RequestServerContextOptions	Task<List<string>> RequestServerContextOptions()
+IContextMenuSource	Method	CreateContextMenu	void CreateContextMenu(ContextMenuScript menu)
+Doodad	Type		public class Doodad : Entity
+Doodad	Field	_localTilePosition	private LocalTilePosition _localTilePosition
+Doodad	Field	_localTileRotation	private LocalTileRotation _localTileRotation
+Doodad	Field	isUsable	private bool isUsable
+Doodad	Accessor:get	AffectedByTileDFG	public override bool AffectedByTileDFG { get; }
+Doodad	Accessor:get	AddsToTileDFG	public override bool AddsToTileDFG { get; }
+Doodad	Accessor:get	IsStatic	public override bool IsStatic { get; }
+Doodad	Accessor:get	InteractionPriority	public override float InteractionPriority { get; }
+Doodad	Accessor:get	GetIgnoreMouse	protected override bool GetIgnoreMouse { get; }
+Doodad	Accessor:get	Reach	public override float Reach { get; }
+Doodad	Accessor:get	Info	public new DoodadInformation Info { get; }
+Doodad	Accessor:get	StateInfo	public new DoodadStateInformation StateInfo { get; }
+Doodad	Accessor:get	DoodadPresetInformation	public DoodadPresetInformation DoodadPresetInformation { get; }
+Doodad	Accessor:get	DFG	public override float DFG { get; }
+Doodad	Accessor:get	DFGOffset	protected virtual float DFGOffset { get; }
+Doodad	Ctor		public Doodad(EntityPresetInformation info)
+Doodad	Method	GetLocalTilePosition	public override LocalTilePosition GetLocalTilePosition()
+Doodad	Method	GetLocalTileRotation	public override LocalTileRotation GetLocalTileRotation()
+Doodad	Method	SetLocalTilePosition	public override void SetLocalTilePosition(LocalTilePosition pos)
+Doodad	Method	SetLocalTileRotation	public override void SetLocalTileRotation(LocalTileRotation pos)
+Doodad	Method	CreateNewEntityInfo	protected override EntityStateInformation CreateNewEntityInfo()
+Doodad	Method	Use	public void Use(LivingEntity usingEntity)
+Doodad	Method	UpdateCenterTransform	protected override void UpdateCenterTransform()
+Doodad	Method	UpdateLocalRotation	public void UpdateLocalRotation()
+Doodad	Method	OnEntityObjectSpawned	public override void OnEntityObjectSpawned(EntityScript entityScript)
+Doodad	Method	OnStateChanged	protected override void OnStateChanged(EntityStates newState, EntityStates oldState)
+Doodad	Method	OnEntityStateInformationReceived	public override void OnEntityStateInformationReceived(NetIncomingMessage message)
+Doodad	Method	OnEntityFieldUpdated	public override void OnEntityFieldUpdated(FieldInfoMessage _infoMessage)
+Doodad	Method	OnLookUpdated	protected override void OnLookUpdated(string lookType)
+Doodad	Method	OnShowEntity	protected override void OnShowEntity()
+Doodad	Method	CreateContextMenu	protected override void CreateContextMenu(ContextMenuScript menu)
+EntityProgressBar	Type		public class EntityProgressBar : ProgressInfoBar
+EntityProgressBar	Field	ListeningTypes	protected List<ProgressInfoType> ListeningTypes
+EntityProgressBar	Field	queuedInfos	protected Queue<ProgressInfo> queuedInfos
+EntityProgressBar	Field	entity	protected LivingEntity entity
+EntityProgressBar	Field	eventsSubscribed	private bool eventsSubscribed
+EntityProgressBar	Ctor		public EntityProgressBar()
+EntityProgressBar	Method	Awake	protected override void Awake()
+EntityProgressBar	Method	SubscribeEvents	private void SubscribeEvents()
+EntityProgressBar	Method	UnsubscribeEvents	private void UnsubscribeEvents()
+EntityProgressBar	Method	OnDestroy	private void OnDestroy()
+EntityProgressBar	Method	Update	protected void Update()
+EntityProgressBar	Method	FixedUpdate	protected sealed override void FixedUpdate()
+EntityProgressBar	Method	ProgressStarted	private void ProgressStarted(Entity sender, ProgressInfoType Type, ProgressInfo info)
+EntityProgressBar	Method	AddProgression	private void AddProgression(ProgressInfoType type, ProgressInfo info)
+EntityProgressBar	Method	ProgressEnded	private void ProgressEnded(Entity sender, ProgressInfoType Type, ProgressInfo info)
+EntityProgressBar	Method	OnProgressInfoSet	protected override void OnProgressInfoSet()
+BeautifyEffect.Beautify	Type		public class Beautify : MonoBehaviour
+BeautifyEffect.Beautify	Field	_preset	private BEAUTIFY_PRESET _preset
+BeautifyEffect.Beautify	Field	_quality	private BEAUTIFY_QUALITY _quality
+BeautifyEffect.Beautify	Field	_profile	private BeautifyProfile _profile
+BeautifyEffect.Beautify	Field	_syncWithProfile	private bool _syncWithProfile
+BeautifyEffect.Beautify	Field	_compareMode	private bool _compareMode
+BeautifyEffect.Beautify	Field	_compareSameSide	private bool _compareSameSide
+BeautifyEffect.Beautify	Field	_comparePanning	private float _comparePanning
+BeautifyEffect.Beautify	Field	_compareLineAngle	private float _compareLineAngle
+BeautifyEffect.Beautify	Field	_compareLineWidth	private float _compareLineWidth
+BeautifyEffect.Beautify	Field	_dither	private float _dither
+BeautifyEffect.Beautify	Field	_ditherDepth	private float _ditherDepth
+BeautifyEffect.Beautify	Field	_sharpenMinDepth	private float _sharpenMinDepth
+BeautifyEffect.Beautify	Field	_sharpenMaxDepth	private float _sharpenMaxDepth
+BeautifyEffect.Beautify	Field	_sharpenMinMaxDepthFallOff	private float _sharpenMinMaxDepthFallOff
+BeautifyEffect.Beautify	Field	_sharpen	private float _sharpen
+BeautifyEffect.Beautify	Field	_sharpenDepthThreshold	private float _sharpenDepthThreshold
+BeautifyEffect.Beautify	Field	_tintColor	private UnityEngine.Color _tintColor
+BeautifyEffect.Beautify	Field	_sharpenRelaxation	private float _sharpenRelaxation
+BeautifyEffect.Beautify	Field	_sharpenClamp	private float _sharpenClamp
+BeautifyEffect.Beautify	Field	_sharpenMotionSensibility	private float _sharpenMotionSensibility
+BeautifyEffect.Beautify	Field	_sharpenMotionRestoreSpeed	private float _sharpenMotionRestoreSpeed
+BeautifyEffect.Beautify	Field	_saturate	private float _saturate
+BeautifyEffect.Beautify	Field	_contrast	private float _contrast
+BeautifyEffect.Beautify	Field	_brightness	private float _brightness
+BeautifyEffect.Beautify	Field	_daltonize	private float _daltonize
+BeautifyEffect.Beautify	Field	_hardLightIntensity	private float _hardLightIntensity
+BeautifyEffect.Beautify	Field	_hardLightBlend	private float _hardLightBlend
+BeautifyEffect.Beautify	Field	_vignetting	private bool _vignetting
+BeautifyEffect.Beautify	Field	_vignettingColor	private UnityEngine.Color _vignettingColor
+BeautifyEffect.Beautify	Field	_vignettingFade	private float _vignettingFade
+BeautifyEffect.Beautify	Field	_vignettingCircularShape	private bool _vignettingCircularShape
+BeautifyEffect.Beautify	Field	_vignettingAspectRatio	private float _vignettingAspectRatio
+BeautifyEffect.Beautify	Field	_vignettingBlink	private float _vignettingBlink
+BeautifyEffect.Beautify	Field	_vignettingBlinkStyle	private BEAUTIFY_BLINK_STYLE _vignettingBlinkStyle
+BeautifyEffect.Beautify	Field	_vignettingCenter	private UnityEngine.Vector2 _vignettingCenter
+BeautifyEffect.Beautify	Field	_vignettingMask	private Texture2D _vignettingMask
+BeautifyEffect.Beautify	Field	_frame	private bool _frame
+BeautifyEffect.Beautify	Field	_frameBandHorizontalSize	private float _frameBandHorizontalSize
+BeautifyEffect.Beautify	Field	_frameBandHorizontalSmoothness	private float _frameBandHorizontalSmoothness
+BeautifyEffect.Beautify	Field	_frameBandVerticalSize	private float _frameBandVerticalSize
+BeautifyEffect.Beautify	Field	_frameBandVerticalSmoothness	private float _frameBandVerticalSmoothness
+BeautifyEffect.Beautify	Field	_frameColor	private UnityEngine.Color _frameColor
+BeautifyEffect.Beautify	Field	_frameMask	private Texture2D _frameMask
+BeautifyEffect.Beautify	Field	_lut	private bool _lut
+BeautifyEffect.Beautify	Field	_lutIntensity	private float _lutIntensity
+BeautifyEffect.Beautify	Field	_lutTexture	private Texture2D _lutTexture
+BeautifyEffect.Beautify	Field	_lutTexture3D	private Texture3D _lutTexture3D
+BeautifyEffect.Beautify	Field	_nightVision	private bool _nightVision
+BeautifyEffect.Beautify	Field	_nightVisionColor	private UnityEngine.Color _nightVisionColor
+BeautifyEffect.Beautify	Field	_outline	private bool _outline
+BeautifyEffect.Beautify	Field	_outlineColor	private UnityEngine.Color _outlineColor
+BeautifyEffect.Beautify	Field	_outlineCustomize	private bool _outlineCustomize
+BeautifyEffect.Beautify	Field	_outlineStage	private BEAUTIFY_OUTLINE_STAGE _outlineStage
+BeautifyEffect.Beautify	Field	_outlineSpread	private float _outlineSpread
+BeautifyEffect.Beautify	Field	_outlineBlurPassCount	private int _outlineBlurPassCount
+BeautifyEffect.Beautify	Field	_outlineIntensityMultiplier	private float _outlineIntensityMultiplier
+BeautifyEffect.Beautify	Field	_thermalVision	private bool _thermalVision
+BeautifyEffect.Beautify	Field	_lensDirt	private bool _lensDirt
+BeautifyEffect.Beautify	Field	_lensDirtThreshold	private float _lensDirtThreshold
+BeautifyEffect.Beautify	Field	_lensDirtIntensity	private float _lensDirtIntensity
+BeautifyEffect.Beautify	Field	_lensDirtTexture	private Texture2D _lensDirtTexture
+BeautifyEffect.Beautify	Field	_bloom	private bool _bloom
+BeautifyEffect.Beautify	Field	_bloomCullingMask	private LayerMask _bloomCullingMask
+BeautifyEffect.Beautify	Field	_bloomLayerMaskDownsampling	private float _bloomLayerMaskDownsampling
+BeautifyEffect.Beautify	Field	_bloomIntensity	private float _bloomIntensity
+BeautifyEffect.Beautify	Field	_bloomMaxBrightness	private float _bloomMaxBrightness
+BeautifyEffect.Beautify	Field	_bloomBoost0	private float _bloomBoost0
+BeautifyEffect.Beautify	Field	_bloomBoost1	private float _bloomBoost1
+BeautifyEffect.Beautify	Field	_bloomBoost2	private float _bloomBoost2
+BeautifyEffect.Beautify	Field	_bloomBoost3	private float _bloomBoost3
+BeautifyEffect.Beautify	Field	_bloomBoost4	private float _bloomBoost4
+BeautifyEffect.Beautify	Field	_bloomBoost5	private float _bloomBoost5
+BeautifyEffect.Beautify	Field	_bloomAntiflicker	private bool _bloomAntiflicker
+BeautifyEffect.Beautify	Field	_bloomUltra	private bool _bloomUltra
+BeautifyEffect.Beautify	Field	_bloomUltraResolution	private int _bloomUltraResolution
+BeautifyEffect.Beautify	Field	_bloomThreshold	private float _bloomThreshold
+BeautifyEffect.Beautify	Field	_bloomConservativeThreshold	private bool _bloomConservativeThreshold
+BeautifyEffect.Beautify	Field	_bloomTint	private UnityEngine.Color _bloomTint
+BeautifyEffect.Beautify	Field	_bloomCustomize	private bool _bloomCustomize
+BeautifyEffect.Beautify	Field	_bloomDebug	private bool _bloomDebug
+BeautifyEffect.Beautify	Field	_bloomWeight0	private float _bloomWeight0
+BeautifyEffect.Beautify	Field	_bloomWeight1	private float _bloomWeight1
+BeautifyEffect.Beautify	Field	_bloomWeight2	private float _bloomWeight2
+BeautifyEffect.Beautify	Field	_bloomWeight3	private float _bloomWeight3
+BeautifyEffect.Beautify	Field	_bloomWeight4	private float _bloomWeight4
+BeautifyEffect.Beautify	Field	_bloomWeight5	private float _bloomWeight5
+BeautifyEffect.Beautify	Field	_bloomBlur	private bool _bloomBlur
+BeautifyEffect.Beautify	Field	_bloomQuickerBlur	private bool _bloomQuickerBlur
+BeautifyEffect.Beautify	Field	_bloomDepthAtten	private float _bloomDepthAtten
+BeautifyEffect.Beautify	Field	_bloomNearAtten	private float _bloomNearAtten
+BeautifyEffect.Beautify	Field	_bloomLayerZBias	private float _bloomLayerZBias
+BeautifyEffect.Beautify	Field	_preRenderCameraEvent	private BEAUTIFY_PRERENDER_EVENT _preRenderCameraEvent
+BeautifyEffect.Beautify	Field	_anamorphicFlares	private bool _anamorphicFlares
+BeautifyEffect.Beautify	Field	_anamorphicFlaresCullingMask	private LayerMask _anamorphicFlaresCullingMask
+BeautifyEffect.Beautify	Field	_anamorphicFlaresIntensity	private float _anamorphicFlaresIntensity
+BeautifyEffect.Beautify	Field	_anamorphicFlaresAntiflicker	private bool _anamorphicFlaresAntiflicker
+BeautifyEffect.Beautify	Field	_anamorphicFlaresUltra	private bool _anamorphicFlaresUltra
+BeautifyEffect.Beautify	Field	_anamorphicFlaresUltraResolution	private int _anamorphicFlaresUltraResolution
+BeautifyEffect.Beautify	Field	_anamorphicFlaresThreshold	private float _anamorphicFlaresThreshold
+BeautifyEffect.Beautify	Field	_anamorphicFlaresSpread	private float _anamorphicFlaresSpread
+BeautifyEffect.Beautify	Field	_anamorphicFlaresVertical	private bool _anamorphicFlaresVertical
+BeautifyEffect.Beautify	Field	_anamorphicFlaresTint	private UnityEngine.Color _anamorphicFlaresTint
+BeautifyEffect.Beautify	Field	_anamorphicFlaresBlur	private bool _anamorphicFlaresBlur
+BeautifyEffect.Beautify	Field	_depthOfField	private bool _depthOfField
+BeautifyEffect.Beautify	Field	_depthOfFieldTransparencySupport	private bool _depthOfFieldTransparencySupport
+BeautifyEffect.Beautify	Field	_depthOfFieldTransparencyLayerMask	private LayerMask _depthOfFieldTransparencyLayerMask
+BeautifyEffect.Beautify	Field	_depthOfFieldTargetFocus	private Transform _depthOfFieldTargetFocus
+BeautifyEffect.Beautify	Field	_depthOfFieldDebug	private bool _depthOfFieldDebug
+BeautifyEffect.Beautify	Field	_depthOfFieldAutofocus	private bool _depthOfFieldAutofocus
+BeautifyEffect.Beautify	Field	_depthofFieldAutofocusViewportPoint	private UnityEngine.Vector2 _depthofFieldAutofocusViewportPoint
+BeautifyEffect.Beautify	Field	_depthOfFieldAutofocusMinDistance	private float _depthOfFieldAutofocusMinDistance
+BeautifyEffect.Beautify	Field	_depthOfFieldAutofocusDistanceShift	private float _depthOfFieldAutofocusDistanceShift
+BeautifyEffect.Beautify	Field	_depthOfFieldAutofocusMaxDistance	private float _depthOfFieldAutofocusMaxDistance
+BeautifyEffect.Beautify	Field	_depthOfFieldAutofocusLayerMask	private LayerMask _depthOfFieldAutofocusLayerMask
+BeautifyEffect.Beautify	Field	_depthOfFieldExclusionLayerMask	private LayerMask _depthOfFieldExclusionLayerMask
+BeautifyEffect.Beautify	Field	_depthOfFieldExclusionLayerMaskDownsampling	private float _depthOfFieldExclusionLayerMaskDownsampling
+BeautifyEffect.Beautify	Field	_depthOfFieldTransparencySupportDownsampling	private float _depthOfFieldTransparencySupportDownsampling
+BeautifyEffect.Beautify	Field	_depthOfFieldExclusionBias	private float _depthOfFieldExclusionBias
+BeautifyEffect.Beautify	Field	_depthOfFieldDistance	private float _depthOfFieldDistance
+BeautifyEffect.Beautify	Field	_depthOfFieldFocusSpeed	private float _depthOfFieldFocusSpeed
+BeautifyEffect.Beautify	Field	_depthOfFieldDownsampling	private int _depthOfFieldDownsampling
+BeautifyEffect.Beautify	Field	_depthOfFieldMaxSamples	private int _depthOfFieldMaxSamples
+BeautifyEffect.Beautify	Field	_depthOfFieldCameraSettings	private BEAUTIFY_DOF_CAMERA_SETTINGS _depthOfFieldCameraSettings
+BeautifyEffect.Beautify	Field	_depthOfFieldFocalLengthReal	private float _depthOfFieldFocalLengthReal
+BeautifyEffect.Beautify	Field	_depthOfFieldFStop	private float _depthOfFieldFStop
+BeautifyEffect.Beautify	Field	_depthOfFieldImageSensorHeight	private float _depthOfFieldImageSensorHeight
+BeautifyEffect.Beautify	Field	_depthOfFieldFocalLength	private float _depthOfFieldFocalLength
+BeautifyEffect.Beautify	Field	_depthOfFieldAperture	private float _depthOfFieldAperture
+BeautifyEffect.Beautify	Field	_depthOfFieldForegroundBlur	private bool _depthOfFieldForegroundBlur
+BeautifyEffect.Beautify	Field	_depthOfFieldForegroundBlurHQ	private bool _depthOfFieldForegroundBlurHQ
+BeautifyEffect.Beautify	Field	_depthOfFieldForegroundBlurHQSpread	private float _depthOfFieldForegroundBlurHQSpread
+BeautifyEffect.Beautify	Field	_depthOfFieldForegroundDistance	private float _depthOfFieldForegroundDistance
+BeautifyEffect.Beautify	Field	_depthOfFieldBokeh	private bool _depthOfFieldBokeh
+BeautifyEffect.Beautify	Field	_depthOfFieldBokehComposition	private BEAUTIFY_BOKEH_COMPOSITION _depthOfFieldBokehComposition
+BeautifyEffect.Beautify	Field	_depthOfFieldBokehThreshold	private float _depthOfFieldBokehThreshold
+BeautifyEffect.Beautify	Field	_depthOfFieldBokehIntensity	private float _depthOfFieldBokehIntensity
+BeautifyEffect.Beautify	Field	_depthOfFieldMaxBrightness	private float _depthOfFieldMaxBrightness
+BeautifyEffect.Beautify	Field	_depthOfFieldMaxDistance	private float _depthOfFieldMaxDistance
+BeautifyEffect.Beautify	Field	_depthOfFieldFilterMode	private FilterMode _depthOfFieldFilterMode
+BeautifyEffect.Beautify	Field	OnBeforeFocus	public OnBeforeFocusEvent OnBeforeFocus
+BeautifyEffect.Beautify	Field	_eyeAdaptation	private bool _eyeAdaptation
+BeautifyEffect.Beautify	Field	_eyeAdaptationMinExposure	private float _eyeAdaptationMinExposure
+BeautifyEffect.Beautify	Field	_eyeAdaptationMaxExposure	private float _eyeAdaptationMaxExposure
+BeautifyEffect.Beautify	Field	_eyeAdaptationSpeedToLight	private float _eyeAdaptationSpeedToLight
+BeautifyEffect.Beautify	Field	_eyeAdaptationSpeedToDark	private float _eyeAdaptationSpeedToDark
+BeautifyEffect.Beautify	Field	_eyeAdaptationInEditor	private bool _eyeAdaptationInEditor
+BeautifyEffect.Beautify	Field	_purkinje	private bool _purkinje
+BeautifyEffect.Beautify	Field	_purkinjeAmount	private float _purkinjeAmount
+BeautifyEffect.Beautify	Field	_purkinjeLuminanceThreshold	private float _purkinjeLuminanceThreshold
+BeautifyEffect.Beautify	Field	_tonemap	private BEAUTIFY_TMO _tonemap
+BeautifyEffect.Beautify	Field	_sunFlares	private bool _sunFlares
+BeautifyEffect.Beautify	Field	_sun	private Transform _sun
+BeautifyEffect.Beautify	Field	_sunFlaresLayerMask	private LayerMask _sunFlaresLayerMask
+BeautifyEffect.Beautify	Field	_sunFlaresIntensity	private float _sunFlaresIntensity
+BeautifyEffect.Beautify	Field	_sunFlaresRevealSpeed	private float _sunFlaresRevealSpeed
+BeautifyEffect.Beautify	Field	_sunFlaresHideSpeed	private float _sunFlaresHideSpeed
+BeautifyEffect.Beautify	Field	_sunFlaresSolarWindSpeed	private float _sunFlaresSolarWindSpeed
+BeautifyEffect.Beautify	Field	_sunFlaresTint	private UnityEngine.Color _sunFlaresTint
+BeautifyEffect.Beautify	Field	_sunFlaresDownsampling	private int _sunFlaresDownsampling
+BeautifyEffect.Beautify	Field	_sunFlaresSunIntensity	private float _sunFlaresSunIntensity
+BeautifyEffect.Beautify	Field	_sunFlaresSunDiskSize	private float _sunFlaresSunDiskSize
+BeautifyEffect.Beautify	Field	_sunFlaresSunRayDiffractionIntensity	private float _sunFlaresSunRayDiffractionIntensity
+BeautifyEffect.Beautify	Field	_sunFlaresSunRayDiffractionThreshold	private float _sunFlaresSunRayDiffractionThreshold
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays1Length	private float _sunFlaresCoronaRays1Length
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays1Streaks	private int _sunFlaresCoronaRays1Streaks
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays1Spread	private float _sunFlaresCoronaRays1Spread
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays1AngleOffset	private float _sunFlaresCoronaRays1AngleOffset
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays2Length	private float _sunFlaresCoronaRays2Length
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays2Streaks	private int _sunFlaresCoronaRays2Streaks
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays2Spread	private float _sunFlaresCoronaRays2Spread
+BeautifyEffect.Beautify	Field	_sunFlaresCoronaRays2AngleOffset	private float _sunFlaresCoronaRays2AngleOffset
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts1Size	private float _sunFlaresGhosts1Size
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts1Offset	private float _sunFlaresGhosts1Offset
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts1Brightness	private float _sunFlaresGhosts1Brightness
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts2Size	private float _sunFlaresGhosts2Size
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts2Offset	private float _sunFlaresGhosts2Offset
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts2Brightness	private float _sunFlaresGhosts2Brightness
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts3Size	private float _sunFlaresGhosts3Size
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts3Brightness	private float _sunFlaresGhosts3Brightness
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts3Offset	private float _sunFlaresGhosts3Offset
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts4Size	private float _sunFlaresGhosts4Size
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts4Offset	private float _sunFlaresGhosts4Offset
+BeautifyEffect.Beautify	Field	_sunFlaresGhosts4Brightness	private float _sunFlaresGhosts4Brightness
+BeautifyEffect.Beautify	Field	_sunFlaresHaloOffset	private float _sunFlaresHaloOffset
+BeautifyEffect.Beautify	Field	_sunFlaresHaloAmplitude	private float _sunFlaresHaloAmplitude
+BeautifyEffect.Beautify	Field	_sunFlaresHaloIntensity	private float _sunFlaresHaloIntensity
+BeautifyEffect.Beautify	Field	_sunFlaresRotationDeadZone	private bool _sunFlaresRotationDeadZone
+BeautifyEffect.Beautify	Field	_blur	private bool _blur
+BeautifyEffect.Beautify	Field	_blurIntensity	private float _blurIntensity
+BeautifyEffect.Beautify	Field	_downscale	private int _downscale
+BeautifyEffect.Beautify	Field	_superSampling	private int _superSampling
+BeautifyEffect.Beautify	Field	_pixelateAmount	private int _pixelateAmount
+BeautifyEffect.Beautify	Field	_pixelateDownscale	private bool _pixelateDownscale
+BeautifyEffect.Beautify	Field	_antialiasStrength	private float _antialiasStrength
+BeautifyEffect.Beautify	Field	_antialiasMaxSpread	private float _antialiasMaxSpread
+BeautifyEffect.Beautify	Field	_antialiasDepthThreshold	private float _antialiasDepthThreshold
+BeautifyEffect.Beautify	Field	_antialiasDepthAtten	private float _antialiasDepthAtten
+BeautifyEffect.Beautify	Field	_chromaticAberration	private bool _chromaticAberration
+BeautifyEffect.Beautify	Field	_chromaticAberrationIntensity	private float _chromaticAberrationIntensity
+BeautifyEffect.Beautify	Field	_chromaticAberrationSmoothing	private float _chromaticAberrationSmoothing
+BeautifyEffect.Beautify	Field	isDirty	public bool isDirty
+BeautifyEffect.Beautify	Field	_beautify	private static Beautify _beautify
+BeautifyEffect.Beautify	Field	bMatDesktop	private Material bMatDesktop
+BeautifyEffect.Beautify	Field	bMatMobile	private Material bMatMobile
+BeautifyEffect.Beautify	Field	bMatBasic	private Material bMatBasic
+BeautifyEffect.Beautify	Field	ColorTransparent	private static UnityEngine.Color ColorTransparent
+BeautifyEffect.Beautify	Field	bMat	private Material bMat
+BeautifyEffect.Beautify	Field	currentCamera	private Camera currentCamera
+BeautifyEffect.Beautify	Field	camPrevPos	private UnityEngine.Vector3 camPrevPos
+BeautifyEffect.Beautify	Field	camPrevRotation	private UnityEngine.Quaternion camPrevRotation
+BeautifyEffect.Beautify	Field	currSens	private float currSens
+BeautifyEffect.Beautify	Field	renderPass	private int renderPass
+BeautifyEffect.Beautify	Field	rtFormat	private RenderTextureFormat rtFormat
+BeautifyEffect.Beautify	Field	rtEAacum	private RenderTexture rtEAacum
+BeautifyEffect.Beautify	Field	rtEAHist	private RenderTexture rtEAHist
+BeautifyEffect.Beautify	Field	dofPrevDistance	private float dofPrevDistance
+BeautifyEffect.Beautify	Field	dofLastAutofocusDistance	private float dofLastAutofocusDistance
+BeautifyEffect.Beautify	Field	dofLastBokehData	private UnityEngine.Vector4 dofLastBokehData
+BeautifyEffect.Beautify	Field	depthCam	private Camera depthCam
+BeautifyEffect.Beautify	Field	depthCamObj	private GameObject depthCamObj
+BeautifyEffect.Beautify	Field	shaderKeywords	private List<string> shaderKeywords
+BeautifyEffect.Beautify	Field	depthShader	private Shader depthShader
+BeautifyEffect.Beautify	Field	dofExclusionShader	private Shader dofExclusionShader
+BeautifyEffect.Beautify	Field	shouldUpdateMaterialProperties	private bool shouldUpdateMaterialProperties
+BeautifyEffect.Beautify	Field	BEAUTIFY_BUILD_HINT	private const string BEAUTIFY_BUILD_HINT = "BeautifyBuildHint104b2"
+BeautifyEffect.Beautify	Field	sunFlareCurrentIntensity	private float sunFlareCurrentIntensity
+BeautifyEffect.Beautify	Field	sunIsSpotlight	private bool sunIsSpotlight
+BeautifyEffect.Beautify	Field	sunLastScrPos	private UnityEngine.Vector4 sunLastScrPos
+BeautifyEffect.Beautify	Field	sunLastRot	private float sunLastRot
+BeautifyEffect.Beautify	Field	flareNoise	private Texture2D flareNoise
+BeautifyEffect.Beautify	Field	dofDepthTexture	private RenderTexture dofDepthTexture
+BeautifyEffect.Beautify	Field	dofExclusionTexture	private RenderTexture dofExclusionTexture
+BeautifyEffect.Beautify	Field	bloomSourceTexture	private RenderTexture bloomSourceTexture
+BeautifyEffect.Beautify	Field	bloomSourceDepthTexture	private RenderTexture bloomSourceDepthTexture
+BeautifyEffect.Beautify	Field	bloomSourceTextureRightEye	private RenderTexture bloomSourceTextureRightEye
+BeautifyEffect.Beautify	Field	bloomSourceDepthTextureRightEye	private RenderTexture bloomSourceDepthTextureRightEye
+BeautifyEffect.Beautify	Field	anamorphicFlaresSourceTexture	private RenderTexture anamorphicFlaresSourceTexture
+BeautifyEffect.Beautify	Field	anamorphicFlaresSourceDepthTexture	private RenderTexture anamorphicFlaresSourceDepthTexture
+BeautifyEffect.Beautify	Field	anamorphicFlaresSourceTextureRightEye	private RenderTexture anamorphicFlaresSourceTextureRightEye
+BeautifyEffect.Beautify	Field	anamorphicFlaresSourceDepthTextureRightEye	private RenderTexture anamorphicFlaresSourceDepthTextureRightEye
+BeautifyEffect.Beautify	Field	pixelateTexture	private RenderTexture pixelateTexture
+BeautifyEffect.Beautify	Field	rtDescBase	private RenderTextureDescriptor rtDescBase
+BeautifyEffect.Beautify	Field	sunFlareTime	private float sunFlareTime
+BeautifyEffect.Beautify	Field	dofCurrentLayerMaskValue	private int dofCurrentLayerMaskValue
+BeautifyEffect.Beautify	Field	bloomCurrentLayerMaskValue	private int bloomCurrentLayerMaskValue
+BeautifyEffect.Beautify	Field	anamorphicFlaresCurrentLayerMaskValue	private int anamorphicFlaresCurrentLayerMaskValue
+BeautifyEffect.Beautify	Field	eyeWidth	private int eyeWidth
+BeautifyEffect.Beautify	Field	eyeHeight	private int eyeHeight
+BeautifyEffect.Beautify	Field	isSuperSamplingActive	private bool isSuperSamplingActive
+BeautifyEffect.Beautify	Field	rtOutlineColorFormat	private RenderTextureFormat rtOutlineColorFormat
+BeautifyEffect.Beautify	Field	isVRActive	private bool isVRActive
+BeautifyEffect.Beautify	Field	linearColorSpace	private bool linearColorSpace
+BeautifyEffect.Beautify	Accessor:get	renderScale	private float renderScale { get; }
+BeautifyEffect.Beautify	Accessor:get	instance	public static Beautify instance { get; }
+BeautifyEffect.Beautify	Accessor:get	cameraEffect	public Camera cameraEffect { get; }
+BeautifyEffect.Beautify	Accessor:get	depthOfFieldCurrentFocalPointDistance	public float depthOfFieldCurrentFocalPointDistance { get; }
+BeautifyEffect.Beautify	Ctor		public Beautify()
+BeautifyEffect.Beautify	Ctor		static Beautify()
+BeautifyEffect.Beautify	Method	OnEnable	private void OnEnable()
+BeautifyEffect.Beautify	Method	OnDestroy	private void OnDestroy()
+BeautifyEffect.Beautify	Method	Reset	private void Reset()
+BeautifyEffect.Beautify	Method	OnValidate	private void OnValidate()
+BeautifyEffect.Beautify	Method	LateUpdate	private void LateUpdate()
+BeautifyEffect.Beautify	Method	OnPreCull	private void OnPreCull()
+BeautifyEffect.Beautify	Method	DoOnPreRenderTasks	private void DoOnPreRenderTasks()
+BeautifyEffect.Beautify	Method	OnPreRender	private void OnPreRender()
+BeautifyEffect.Beautify	Method	CleanUpRT	private void CleanUpRT()
+BeautifyEffect.Beautify	Method	GetDefaultRenderTextureDescriptor	private RenderTextureDescriptor GetDefaultRenderTextureDescriptor()
+BeautifyEffect.Beautify	Method	CheckDoFTransparencySupport	private void CheckDoFTransparencySupport()
+BeautifyEffect.Beautify	Method	CheckDoFExclusionMask	private void CheckDoFExclusionMask()
+BeautifyEffect.Beautify	Method	CheckBloomCullingLayer	private void CheckBloomCullingLayer()
+BeautifyEffect.Beautify	Method	RenderLeftEyeDepth	private void RenderLeftEyeDepth()
+BeautifyEffect.Beautify	Method	RenderRightEyeDepth	private void RenderRightEyeDepth()
+BeautifyEffect.Beautify	Method	RenderLeftEyeDepthAF	private void RenderLeftEyeDepthAF()
+BeautifyEffect.Beautify	Method	RenderRightEyeDepthAF	private void RenderRightEyeDepthAF()
+BeautifyEffect.Beautify	Method	GetRawCopyPass	private int GetRawCopyPass()
+BeautifyEffect.Beautify	Method	OnRenderImage	protected virtual void OnRenderImage(RenderTexture source, RenderTexture destination)
+BeautifyEffect.Beautify	Method	SeparateOutlinePass	private void SeparateOutlinePass(RenderTexture source)
+BeautifyEffect.Beautify	Method	OnPostRender	private void OnPostRender()
+BeautifyEffect.Beautify	Method	BlurThis	private void BlurThis(RenderTexture rt, float blurScale = 1f)
+BeautifyEffect.Beautify	Method	BlurThisOutline	private void BlurThisOutline(RenderTexture rt, float blurScale = 1f, int downscale = 1)
+BeautifyEffect.Beautify	Method	BlurThisDownscaling	private void BlurThisDownscaling(RenderTexture rt, RenderTexture downscaled, float blurScale = 1f)
+BeautifyEffect.Beautify	Method	BlurThisOneDirection	private RenderTexture BlurThisOneDirection(RenderTexture rt, bool vertical, float blurScale = 1f)
+BeautifyEffect.Beautify	Method	BlurThisDoF	private void BlurThisDoF(RenderTexture rt, int renderPass)
+BeautifyEffect.Beautify	Method	BlurThisAlpha	private void BlurThisAlpha(RenderTexture rt, float blurScale = 1f)
+BeautifyEffect.Beautify	Method	OnDidApplyAnimationProperties	public void OnDidApplyAnimationProperties()
+BeautifyEffect.Beautify	Method	UpdateQualitySettings	public void UpdateQualitySettings()
+BeautifyEffect.Beautify	Method	UpdateMaterialProperties	public void UpdateMaterialProperties()
+BeautifyEffect.Beautify	Method	UpdateMaterialPropertiesNow	public void UpdateMaterialPropertiesNow()
+BeautifyEffect.Beautify	Method	UpdateMaterialBloomIntensityAndThreshold	private void UpdateMaterialBloomIntensityAndThreshold()
+BeautifyEffect.Beautify	Method	UpdateMaterialAnamorphicIntensityAndThreshold	private void UpdateMaterialAnamorphicIntensityAndThreshold()
+BeautifyEffect.Beautify	Method	UpdateSharpenParams	private void UpdateSharpenParams(float sharpen)
+BeautifyEffect.Beautify	Method	UpdateDepthOfFieldData	private void UpdateDepthOfFieldData()
+BeautifyEffect.Beautify	Method	UpdateDepthOfFieldBlurData	private void UpdateDepthOfFieldBlurData(UnityEngine.Vector2 blurDir)
+BeautifyEffect.Beautify	Method	UpdateDoFAutofocusDistance	private void UpdateDoFAutofocusDistance()
+BeautifyEffect.Beautify	Method	Blink	public void Blink(float duration, float maxValue = 1f)
+BeautifyEffect.Beautify	Method	DoBlink	private IEnumerator DoBlink(float duration, float maxValue)
+System.String	Field	StackallocIntBufferSizeLimit	private const int StackallocIntBufferSizeLimit = 128
+System.String	Field	PROBABILISTICMAP_BLOCK_INDEX_MASK	private const int PROBABILISTICMAP_BLOCK_INDEX_MASK = 7
+System.String	Field	PROBABILISTICMAP_BLOCK_INDEX_SHIFT	private const int PROBABILISTICMAP_BLOCK_INDEX_SHIFT = 3
+System.String	Field	PROBABILISTICMAP_SIZE	private const int PROBABILISTICMAP_SIZE = 8
+System.String	Field	_stringLength	private int _stringLength
+System.String	Field	_firstChar	private char _firstChar
+System.String	Field	Empty	public static readonly string Empty
+System.String	Accessor:get	Length	public int Length { get; }
+System.String	Ctor		public unsafe String(char* value)
+System.String	Ctor		public unsafe String(char* value, int startIndex, int length)
+System.String	Ctor		public unsafe String(sbyte* value, int startIndex, int length)
+System.String	Ctor		public unsafe String(sbyte* value, int startIndex, int length, Encoding enc)
+System.String	Ctor		public String(char c, int count)
+System.String	Ctor		public String(ReadOnlySpan<char> value)
+System.String	Method	EqualsHelper	private static bool EqualsHelper(string strA, string strB)
+System.String	Method	CompareOrdinalHelper	private static int CompareOrdinalHelper(string strA, int indexA, int countA, string strB, int indexB, int countB)
+System.String	Method	CompareOrdinalHelper	private static int CompareOrdinalHelper(string strA, string strB)
+System.String	Method	Compare	public static int Compare(string strA, string strB)
+System.String	Method	Compare	public static int Compare(string strA, string strB, bool ignoreCase)
+System.String	Method	Compare	public static int Compare(string strA, string strB, StringComparison comparisonType)
+System.String	Method	Compare	public static int Compare(string strA, string strB, CultureInfo culture, CompareOptions options)
+System.String	Method	Compare	public static int Compare(string strA, string strB, bool ignoreCase, CultureInfo culture)
+System.String	Method	Compare	public static int Compare(string strA, int indexA, string strB, int indexB, int length)
+System.String	Method	Compare	public static int Compare(string strA, int indexA, string strB, int indexB, int length, bool ignoreCase)
+System.String	Method	Compare	public static int Compare(string strA, int indexA, string strB, int indexB, int length, StringComparison comparisonType)
+System.String	Method	CompareOrdinal	public static int CompareOrdinal(string strA, string strB)
+System.String	Method	CompareOrdinal	internal static int CompareOrdinal(ReadOnlySpan<char> strA, ReadOnlySpan<char> strB)
+System.String	Method	CompareOrdinal	public static int CompareOrdinal(string strA, int indexA, string strB, int indexB, int length)
+System.String	Method	CompareTo	public int CompareTo(object value)
+System.String	Method	CompareTo	public int CompareTo(string strB)
+System.String	Method	EndsWith	public bool EndsWith(string value)
+System.String	Method	EndsWith	public bool EndsWith(string value, StringComparison comparisonType)
+System.String	Method	Equals	public override bool Equals(object obj)
+System.String	Method	Equals	public bool Equals(string value)
+System.String	Method	Equals	public bool Equals(string value, StringComparison comparisonType)
+System.String	Method	Equals	public static bool Equals(string a, string b)
+System.String	Method	Equals	public static bool Equals(string a, string b, StringComparison comparisonType)
+System.String	Method	op_Equality	public static bool operator ==(string a, string b)
+System.String	Method	op_Inequality	public static bool operator !=(string a, string b)
+System.String	Method	GetHashCode	public override int GetHashCode()
+System.String	Method	GetLegacyNonRandomizedHashCode	internal int GetLegacyNonRandomizedHashCode()
+System.String	Method	StartsWith	public bool StartsWith(string value)
+System.String	Method	StartsWith	public bool StartsWith(string value, StringComparison comparisonType)
+System.String	Method	CheckStringComparison	internal static void CheckStringComparison(StringComparison comparisonType)
+System.String	Method	Ctor	private static unsafe string Ctor(char* ptr)
+System.String	Method	Ctor	private static unsafe string Ctor(char* ptr, int startIndex, int length)
+System.String	Method	Ctor	private static unsafe string Ctor(sbyte* value, int startIndex, int length)
+System.String	Method	CreateStringForSByteConstructor	private static unsafe string CreateStringForSByteConstructor(byte* pb, int numBytes)
+System.String	Method	Ctor	private static unsafe string Ctor(sbyte* value, int startIndex, int length, Encoding enc)
+System.String	Method	Ctor	private static string Ctor(char c, int count)
+System.String	Method	Ctor	private static string Ctor(ReadOnlySpan<char> value)
+System.String	Method	op_Implicit	public static implicit operator ReadOnlySpan<char>(string value)
+System.String	Method	Clone	public object Clone()
+System.String	Method	Copy	public static string Copy(string str)
+System.String	Method	IsNullOrEmpty	public static bool IsNullOrEmpty(string value)
+System.String	Method	IsNullOrWhiteSpace	public static bool IsNullOrWhiteSpace(string value)
+System.String	Method	GetRawStringData	internal ref char GetRawStringData()
+System.String	Method	CreateStringFromEncoding	internal static unsafe string CreateStringFromEncoding(byte* bytes, int byteLength, Encoding encoding)
+System.String	Method	CreateFromChar	internal static string CreateFromChar(char c)
+System.String	Method	wstrcpy	internal static unsafe void wstrcpy(char* dmem, char* smem, int charCount)
+System.String	Method	ToString	public override string ToString()
+System.String	Method	ToString	public string ToString(IFormatProvider provider)
+System.String	ExplicitImpl	IEnumerable.GetEnumerator	IEnumerator IEnumerable.GetEnumerator()
+System.String	Method	wcslen	internal static unsafe int wcslen(char* ptr)
+System.String	Method	GetTypeCode	public TypeCode GetTypeCode()
+System.String	ExplicitImpl	IConvertible.ToBoolean	bool IConvertible.ToBoolean(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToChar	char IConvertible.ToChar(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToSByte	sbyte IConvertible.ToSByte(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToByte	byte IConvertible.ToByte(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToInt16	short IConvertible.ToInt16(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToUInt16	ushort IConvertible.ToUInt16(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToInt32	int IConvertible.ToInt32(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToUInt32	uint IConvertible.ToUInt32(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToInt64	long IConvertible.ToInt64(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToUInt64	ulong IConvertible.ToUInt64(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToSingle	float IConvertible.ToSingle(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToDouble	double IConvertible.ToDouble(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToDecimal	decimal IConvertible.ToDecimal(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToDateTime	System.DateTime IConvertible.ToDateTime(IFormatProvider provider)
+System.String	ExplicitImpl	IConvertible.ToType	object IConvertible.ToType(System.Type type, IFormatProvider provider)
+System.String	Method	Normalize	public string Normalize(NormalizationForm normalizationForm)
+System.String	Method	FillStringChecked	private static void FillStringChecked(string dest, int destPos, string src)
+System.String	Method	Concat	public static string Concat(object arg0, object arg1)
+System.String	Method	Concat	public static string Concat(object arg0, object arg1, object arg2)
+System.String	Method	Concat	public static string Concat(IEnumerable<string> values)
+System.String	Method	Concat	public static string Concat(string str0, string str1)
+System.String	Method	Concat	public static string Concat(string str0, string str1, string str2)
+System.String	Method	Concat	public static string Concat(string str0, string str1, string str2, string str3)
+System.String	Method	Format	public static string Format(string format, object arg0)
+System.String	Method	Format	public static string Format(string format, object arg0, object arg1)
+System.String	Method	Format	public static string Format(string format, object arg0, object arg1, object arg2)
+System.String	Method	Format	public static string Format(IFormatProvider provider, string format, object arg0)
+System.String	Method	Format	public static string Format(IFormatProvider provider, string format, object arg0, object arg1)
+System.String	Method	Format	public static string Format(IFormatProvider provider, string format, object arg0, object arg1, object arg2)
+System.String	Method	FormatHelper	private static string FormatHelper(IFormatProvider provider, string format, ParamsArray args)
+System.String	Method	Insert	public string Insert(int startIndex, string value)
+System.String	Method	Join	public static string Join(string separator, IEnumerable<string> values)
+System.String	Method	PadLeft	public string PadLeft(int totalWidth, char paddingChar)
+System.String	Method	PadRight	public string PadRight(int totalWidth, char paddingChar)
+System.String	Method	Remove	public string Remove(int startIndex, int count)
+System.String	Method	Remove	public string Remove(int startIndex)
+System.String	Method	Replace	public string Replace(char oldChar, char newChar)
+System.String	Method	Replace	public string Replace(string oldValue, string newValue)
+System.String	Method	ReplaceHelper	private string ReplaceHelper(int oldValueLength, string newValue, ReadOnlySpan<int> indices)
+System.String	Method	MakeSeparatorList	private void MakeSeparatorList(ReadOnlySpan<char> separators, ref ValueListBuilder<int> sepListBuilder)
+System.String	Method	MakeSeparatorList	private void MakeSeparatorList(string separator, ref ValueListBuilder<int> sepListBuilder)
+System.String	Method	Substring	public string Substring(int startIndex)
+System.String	Method	Substring	public string Substring(int startIndex, int length)
+System.String	Method	InternalSubString	private string InternalSubString(int startIndex, int length)
+System.String	Method	ToLower	public string ToLower()
+System.String	Method	ToLower	public string ToLower(CultureInfo culture)
+System.String	Method	ToLowerInvariant	public string ToLowerInvariant()
+System.String	Method	ToUpper	public string ToUpper()
+System.String	Method	ToUpper	public string ToUpper(CultureInfo culture)
+System.String	Method	ToUpperInvariant	public string ToUpperInvariant()
+System.String	Method	Trim	public string Trim()
+System.String	Method	Trim	public string Trim(char trimChar)
+System.String	Method	TrimStart	public string TrimStart()
+System.String	Method	TrimStart	public string TrimStart(char trimChar)
+System.String	Method	TrimEnd	public string TrimEnd()
+System.String	Method	TrimEnd	public string TrimEnd(char trimChar)
+System.String	Method	TrimWhiteSpaceHelper	private string TrimWhiteSpaceHelper(TrimType trimType)
+System.String	Method	TrimHelper	private unsafe string TrimHelper(char* trimChars, int trimCharsLength, TrimType trimType)
+System.String	Method	CreateTrimmedString	private string CreateTrimmedString(int start, int end)
+System.String	Method	Contains	public bool Contains(string value)
+System.String	Method	Contains	public bool Contains(string value, StringComparison comparisonType)
+System.String	Method	Contains	public bool Contains(char value)
+System.String	Method	Contains	public bool Contains(char value, StringComparison comparisonType)
+System.String	Method	IndexOf	public int IndexOf(char value)
+System.String	Method	IndexOf	public int IndexOf(char value, int startIndex)
+System.String	Method	IndexOf	public int IndexOf(char value, StringComparison comparisonType)
+System.String	Method	IndexOf	public int IndexOf(char value, int startIndex, int count)
+System.String	Method	IndexOfAny	private int IndexOfAny(char value1, char value2, int startIndex, int count)
+System.String	Method	IndexOfAny	private int IndexOfAny(char value1, char value2, char value3, int startIndex, int count)
+System.String	Method	InitializeProbabilisticMap	private static unsafe void InitializeProbabilisticMap(uint* charMap, ReadOnlySpan<char> anyOf)
+System.String	Method	IsCharBitSet	private static unsafe bool IsCharBitSet(uint* charMap, byte value)
+System.String	Method	SetCharBit	private static unsafe void SetCharBit(uint* charMap, byte value)
+System.String	Method	IndexOf	public int IndexOf(string value)
+System.String	Method	IndexOf	public int IndexOf(string value, int startIndex)
+System.String	Method	IndexOf	public int IndexOf(string value, StringComparison comparisonType)
+System.String	Method	IndexOf	public int IndexOf(string value, int startIndex, StringComparison comparisonType)
+System.String	Method	IndexOf	public int IndexOf(string value, int startIndex, int count, StringComparison comparisonType)
+System.String	Method	LastIndexOf	public int LastIndexOf(char value)
+System.String	Method	LastIndexOf	public int LastIndexOf(char value, int startIndex)
+System.String	Method	LastIndexOf	public int LastIndexOf(char value, int startIndex, int count)
+System.String	Method	LastIndexOf	public int LastIndexOf(string value)
+System.String	Method	LastIndexOf	public int LastIndexOf(string value, StringComparison comparisonType)
+System.String	Method	LastIndexOf	public int LastIndexOf(string value, int startIndex, StringComparison comparisonType)
+System.String	Method	LastIndexOf	public int LastIndexOf(string value, int startIndex, int count, StringComparison comparisonType)
+System.String	Method	IndexOfUnchecked	internal int IndexOfUnchecked(string value, int startIndex, int count)
+System.String	Method	IndexOfUncheckedIgnoreCase	internal int IndexOfUncheckedIgnoreCase(string value, int startIndex, int count)
+System.String	Method	LastIndexOfUnchecked	internal int LastIndexOfUnchecked(string value, int startIndex, int count)
+System.String	Method	LastIndexOfUncheckedIgnoreCase	internal int LastIndexOfUncheckedIgnoreCase(string value, int startIndex, int count)
+System.String	Method	StartsWithOrdinalUnchecked	internal bool StartsWithOrdinalUnchecked(string value)
+System.String	Method	FastAllocateString	internal static string FastAllocateString(int length)
+System.String	Method	InternalIntern	private static string InternalIntern(string str)
+System.String	Method	memset	private static unsafe void memset(byte* dest, int val, int len)
+System.String	Method	memcpy	private static unsafe void memcpy(byte* dest, byte* src, int size)
+System.String	Method	bzero	internal static unsafe void bzero(byte* dest, int len)
+System.String	Method	bzero_aligned_1	internal static unsafe void bzero_aligned_1(byte* dest, int len)
+System.String	Method	bzero_aligned_2	internal static unsafe void bzero_aligned_2(byte* dest, int len)
+System.String	Method	bzero_aligned_4	internal static unsafe void bzero_aligned_4(byte* dest, int len)
+System.String	Method	bzero_aligned_8	internal static unsafe void bzero_aligned_8(byte* dest, int len)
+System.String	Method	memcpy_aligned_1	internal static unsafe void memcpy_aligned_1(byte* dest, byte* src, int size)
+System.String	Method	memcpy_aligned_2	internal static unsafe void memcpy_aligned_2(byte* dest, byte* src, int size)
+System.String	Method	memcpy_aligned_4	internal static unsafe void memcpy_aligned_4(byte* dest, byte* src, int size)
+System.String	Method	memcpy_aligned_8	internal static unsafe void memcpy_aligned_8(byte* dest, byte* src, int size)
+System.String	Method	CreateString	private unsafe string CreateString(sbyte* value, int startIndex, int length)
+System.String	Method	CreateString	private unsafe string CreateString(char* value)
+System.String	Method	CreateString	private unsafe string CreateString(char* value, int startIndex, int length)
+System.String	Method	CreateString	private string CreateString(char c, int count)
+System.String	Method	CreateString	private unsafe string CreateString(sbyte* value, int startIndex, int length, Encoding enc)
+System.String	Method	CreateString	private string CreateString(ReadOnlySpan<char> value)
+System.String	Method	Intern	public static string Intern(string str)
+System.Guid	Type		public struct Guid : IFormattable, IComparable, IComparable<Guid>, IEquatable<Guid>, ISpanFormattable
+System.Guid	Field	Empty	public static readonly Guid Empty
+System.Guid	Field	_a	private int _a
+System.Guid	Field	_b	private short _b
+System.Guid	Field	_c	private short _c
+System.Guid	Field	_d	private byte _d
+System.Guid	Field	_e	private byte _e
+System.Guid	Field	_f	private byte _f
+System.Guid	Field	_g	private byte _g
+System.Guid	Field	_h	private byte _h
+System.Guid	Field	_i	private byte _i
+System.Guid	Field	_j	private byte _j
+System.Guid	Field	_k	private byte _k
+System.Guid	Ctor		public Guid(ReadOnlySpan<byte> b)
+System.Guid	Ctor		public Guid(int a, short b, short c, byte d, byte e, byte f, byte g, byte h, byte i, byte j, byte k)
+System.Guid	Ctor		public Guid(string g)
+System.Guid	Method	NewGuid	public static Guid NewGuid()
+System.Guid	Method	Parse	public static Guid Parse(string input)
+System.Guid	Method	Parse	public static Guid Parse(ReadOnlySpan<char> input)
+System.Guid	Method	TryParse	public static bool TryParse(string input, out Guid result)
+System.Guid	Method	TryParse	public static bool TryParse(ReadOnlySpan<char> input, out Guid result)
+System.Guid	Method	TryParseExact	public static bool TryParseExact(string input, string format, out Guid result)
+System.Guid	Method	TryParseExact	public static bool TryParseExact(ReadOnlySpan<char> input, ReadOnlySpan<char> format, out Guid result)
+System.Guid	Method	TryParseGuid	private static bool TryParseGuid(ReadOnlySpan<char> guidString, GuidStyles flags, ref GuidResult result)
+System.Guid	Method	TryParseGuidWithHexPrefix	private static bool TryParseGuidWithHexPrefix(ReadOnlySpan<char> guidString, ref GuidResult result)
+System.Guid	Method	TryParseGuidWithNoStyle	private static bool TryParseGuidWithNoStyle(ReadOnlySpan<char> guidString, ref GuidResult result)
+System.Guid	Method	TryParseGuidWithDashes	private static bool TryParseGuidWithDashes(ReadOnlySpan<char> guidString, ref GuidResult result)
+System.Guid	Method	StringToShort	private static bool StringToShort(ReadOnlySpan<char> str, int requiredLength, int flags, out short result, ref GuidResult parseResult)
+System.Guid	Method	StringToShort	private static bool StringToShort(ReadOnlySpan<char> str, ref int parsePos, int requiredLength, int flags, out short result, ref GuidResult parseResult)
+System.Guid	Method	StringToInt	private static bool StringToInt(ReadOnlySpan<char> str, int requiredLength, int flags, out int result, ref GuidResult parseResult)
+System.Guid	Method	StringToInt	private static bool StringToInt(ReadOnlySpan<char> str, ref int parsePos, int requiredLength, int flags, out int result, ref GuidResult parseResult)
+System.Guid	Method	StringToLong	private static bool StringToLong(ReadOnlySpan<char> str, ref int parsePos, int flags, out long result, ref GuidResult parseResult)
+System.Guid	Method	EatAllWhitespace	private static ReadOnlySpan<char> EatAllWhitespace(ReadOnlySpan<char> str)
+System.Guid	Method	IsHexPrefix	private static bool IsHexPrefix(ReadOnlySpan<char> str, int i)
+System.Guid	Method	WriteByteHelper	private void WriteByteHelper(Span<byte> destination)
+System.Guid	Method	ToString	public override string ToString()
+System.Guid	Method	GetHashCode	public override int GetHashCode()
+System.Guid	Method	Equals	public override bool Equals(object o)
+System.Guid	Method	Equals	public bool Equals(Guid g)
+System.Guid	Method	GetResult	private int GetResult(uint me, uint them)
+System.Guid	Method	CompareTo	public int CompareTo(object value)
+System.Guid	Method	CompareTo	public int CompareTo(Guid value)
+System.Guid	Method	op_Equality	public static bool operator ==(Guid a, Guid b)
+System.Guid	Method	op_Inequality	public static bool operator !=(Guid a, Guid b)
+System.Guid	Method	ToString	public string ToString(string format)
+System.Guid	Method	HexToChar	private static char HexToChar(int a)
+System.Guid	Method	HexsToChars	private static unsafe int HexsToChars(char* guidChars, int a, int b)
+System.Guid	Method	HexsToCharsHexOutput	private static unsafe int HexsToCharsHexOutput(char* guidChars, int a, int b)
+System.Guid	Method	ToString	public string ToString(string format, IFormatProvider provider)
+System.Guid	Method	TryFormat	public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default)
+System.Guid	ExplicitImpl	ISpanFormattable.TryFormat	bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
+System.IDisposable	Type		public interface IDisposable
+System.IDisposable	Method	Dispose	void Dispose()
+System.Math	Type		public static class Math
+System.Math	Field	doubleRoundLimit	private static double doubleRoundLimit
+System.Math	Ctor		static Math()
+System.Math	Method	Abs	public static int Abs(int value)
+System.Math	Method	Abs	public static long Abs(long value)
+System.Math	Method	Abs	public static decimal Abs(decimal value)
+System.Math	Method	ThrowAbsOverflow	private static void ThrowAbsOverflow()
+System.Math	Method	DivRem	public static int DivRem(int a, int b, out int result)
+System.Math	Method	Clamp	public static int Clamp(int value, int min, int max)
+System.Math	Method	Clamp	public static long Clamp(long value, long min, long max)
+System.Math	Method	Clamp	public static float Clamp(float value, float min, float max)
+System.Math	Method	Log	public static double Log(double a, double newBase)
+System.Math	Method	Max	public static byte Max(byte val1, byte val2)
+System.Math	Method	Max	public static decimal Max(decimal val1, decimal val2)
+System.Math	Method	Max	public static double Max(double val1, double val2)
+System.Math	Method	Max	public static short Max(short val1, short val2)
+System.Math	Method	Max	public static int Max(int val1, int val2)
+System.Math	Method	Max	public static long Max(long val1, long val2)
+System.Math	Method	Max	public static sbyte Max(sbyte val1, sbyte val2)
+System.Math	Method	Max	public static float Max(float val1, float val2)
+System.Math	Method	Max	public static ushort Max(ushort val1, ushort val2)
+System.Math	Method	Max	public static uint Max(uint val1, uint val2)
+System.Math	Method	Max	public static ulong Max(ulong val1, ulong val2)
+System.Math	Method	Min	public static byte Min(byte val1, byte val2)
+System.Math	Method	Min	public static decimal Min(decimal val1, decimal val2)
+System.Math	Method	Min	public static double Min(double val1, double val2)
+System.Math	Method	Min	public static short Min(short val1, short val2)
+System.Math	Method	Min	public static int Min(int val1, int val2)
+System.Math	Method	Min	public static long Min(long val1, long val2)
+System.Math	Method	Min	public static sbyte Min(sbyte val1, sbyte val2)
+System.Math	Method	Min	public static float Min(float val1, float val2)
+System.Math	Method	Min	public static ushort Min(ushort val1, ushort val2)
+System.Math	Method	Min	public static uint Min(uint val1, uint val2)
+System.Math	Method	Min	public static ulong Min(ulong val1, ulong val2)
+System.Math	Method	Round	public static decimal Round(decimal d)
+System.Math	Method	Round	public static decimal Round(decimal d, int decimals)
+System.Math	Method	Round	public static double Round(double a)
+System.Math	Method	Round	public static double Round(double value, int digits)
+System.Math	Method	Round	public static double Round(double value, MidpointRounding mode)
+System.Math	Method	Round	public static double Round(double value, int digits, MidpointRounding mode)
+System.Math	Method	Sign	public static int Sign(double value)
+System.Math	Method	Sign	public static int Sign(long value)
+System.Math	Method	Sign	public static int Sign(float value)
+System.Math	Method	Truncate	public static decimal Truncate(decimal d)
+System.Math	Method	Truncate	public static double Truncate(double d)
+System.Math	Method	Abs	public static double Abs(double value)
+System.Math	Method	Abs	public static float Abs(float value)
+System.Math	Method	Acos	public static double Acos(double d)
+System.Math	Method	Asin	public static double Asin(double d)
+System.Math	Method	Atan	public static double Atan(double d)
+System.Math	Method	Atan2	public static double Atan2(double y, double x)
+System.Math	Method	Ceiling	public static double Ceiling(double a)
+System.Math	Method	Cos	public static double Cos(double d)
+System.Math	Method	Exp	public static double Exp(double d)
+System.Math	Method	Floor	public static double Floor(double d)
+System.Math	Method	Log	public static double Log(double d)
+System.Math	Method	Log10	public static double Log10(double d)
+System.Math	Method	Pow	public static double Pow(double x, double y)
+System.Math	Method	Sin	public static double Sin(double a)
+System.Math	Method	Sqrt	public static double Sqrt(double d)
+System.Math	Method	Tan	public static double Tan(double a)
+System.Math	Method	ModF	private static unsafe double ModF(double x, double* intptr)
+System.Nullable`1	Type		public struct Nullable<T>
+System.Nullable`1	Field	hasValue	private readonly bool hasValue
+System.Nullable`1	Field	value	internal T value
+System.Nullable`1	Accessor:get	HasValue	public bool HasValue { get; }
+System.Nullable`1	Accessor:get	Value	public T Value { get; }
+System.Nullable`1	Ctor		public Nullable(T value)
+System.Nullable`1	Method	GetValueOrDefault	public T GetValueOrDefault()
+System.Nullable`1	Method	GetValueOrDefault	public T GetValueOrDefault(T defaultValue)
+System.Nullable`1	Method	Equals	public override bool Equals(object other)
+System.Nullable`1	Method	GetHashCode	public override int GetHashCode()
+System.Nullable`1	Method	ToString	public override string ToString()
+System.Random	Type		public class Random
+System.Random	Field	_inext	private int _inext
+System.Random	Field	_inextp	private int _inextp
+System.Random	Field	t_threadRandom	private static Random t_threadRandom
+System.Random	Field	s_globalRandom	private static readonly Random s_globalRandom
+System.Random	Ctor		public Random()
+System.Random	Ctor		public Random(int Seed)
+System.Random	Ctor		static Random()
+System.Random	Method	Sample	protected virtual double Sample()
+System.Random	Method	InternalSample	private int InternalSample()
+System.Random	Method	GenerateSeed	private static int GenerateSeed()
+System.Random	Method	GenerateGlobalSeed	private static int GenerateGlobalSeed()
+System.Random	Method	Next	public virtual int Next()
+System.Random	Method	GetSampleForLargeRange	private double GetSampleForLargeRange()
+System.Random	Method	Next	public virtual int Next(int minValue, int maxValue)
+System.Random	Method	Next	public virtual int Next(int maxValue)
+System.Random	Method	NextDouble	public virtual double NextDouble()
+System.Decimal	Type		public struct Decimal : IFormattable, IComparable, IConvertible, IComparable<decimal>, IEquatable<decimal>, IDeserializationCallback, ISpanFormattable
+System.Decimal	Field	Zero	public static readonly decimal Zero
+System.Decimal	Field	One	public static readonly decimal One
+System.Decimal	Field	MinusOne	public static readonly decimal MinusOne
+System.Decimal	Field	MaxValue	public static readonly decimal MaxValue
+System.Decimal	Field	MinValue	public static readonly decimal MinValue
+System.Decimal	Field	flags	private readonly int flags
+System.Decimal	Field	hi	private readonly int hi
+System.Decimal	Field	lo	private readonly int lo
+System.Decimal	Field	mid	private readonly int mid
+System.Decimal	Field	ulomidLE	private readonly ulong ulomidLE
+System.Decimal	Accessor:get	High	internal uint High { get; }
+System.Decimal	Accessor:get	Low	internal uint Low { get; }
+System.Decimal	Accessor:get	Mid	internal uint Mid { get; }
+System.Decimal	Accessor:get	IsNegative	internal bool IsNegative { get; }
+System.Decimal	Accessor:get	Scale	internal int Scale { get; }
+System.Decimal	Accessor:get	Low64	private ulong Low64 { get; }
+System.Decimal	Ctor		public Decimal(int value)
+System.Decimal	Ctor		public Decimal(uint value)
+System.Decimal	Ctor		public Decimal(long value)
+System.Decimal	Ctor		public Decimal(ulong value)
+System.Decimal	Ctor		public Decimal(float value)
+System.Decimal	Ctor		public Decimal(double value)
+System.Decimal	Ctor		public Decimal(int lo, int mid, int hi, bool isNegative, byte scale)
+System.Decimal	Ctor		static Decimal()
+System.Decimal	Method	AsMutable	private static ref DecCalc AsMutable(ref decimal d)
+System.Decimal	Method	DecDivMod1E9	internal static uint DecDivMod1E9(ref decimal value)
+System.Decimal	Method	IsValid	private static bool IsValid(int flags)
+System.Decimal	ExplicitImpl	IDeserializationCallback.OnDeserialization	void IDeserializationCallback.OnDeserialization(object sender)
+System.Decimal	Method	Abs	internal static decimal Abs(ref decimal d)
+System.Decimal	Method	Add	public static decimal Add(decimal d1, decimal d2)
+System.Decimal	Method	Compare	public static int Compare(decimal d1, decimal d2)
+System.Decimal	Method	CompareTo	public int CompareTo(object value)
+System.Decimal	Method	CompareTo	public int CompareTo(decimal value)
+System.Decimal	Method	Divide	public static decimal Divide(decimal d1, decimal d2)
+System.Decimal	Method	Equals	public override bool Equals(object value)
+System.Decimal	Method	Equals	public bool Equals(decimal value)
+System.Decimal	Method	GetHashCode	public override int GetHashCode()
+System.Decimal	Method	ToString	public override string ToString()
+System.Decimal	Method	ToString	public string ToString(IFormatProvider provider)
+System.Decimal	Method	ToString	public string ToString(string format, IFormatProvider provider)
+System.Decimal	Method	TryFormat	public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+System.Decimal	Method	Parse	public static decimal Parse(string s, IFormatProvider provider)
+System.Decimal	Method	Parse	public static decimal Parse(string s, NumberStyles style, IFormatProvider provider)
+System.Decimal	Method	TryParse	public static bool TryParse(string s, NumberStyles style, IFormatProvider provider, out decimal result)
+System.Decimal	Method	Max	internal static ref decimal Max(ref decimal d1, ref decimal d2)
+System.Decimal	Method	Min	internal static ref decimal Min(ref decimal d1, ref decimal d2)
+System.Decimal	Method	Multiply	public static decimal Multiply(decimal d1, decimal d2)
+System.Decimal	Method	Negate	public static decimal Negate(decimal d)
+System.Decimal	Method	Round	public static decimal Round(decimal d, int decimals)
+System.Decimal	Method	Round	private static decimal Round(ref decimal d, int decimals, MidpointRounding mode)
+System.Decimal	Method	ToByte	public static byte ToByte(decimal value)
+System.Decimal	Method	ToSByte	public static sbyte ToSByte(decimal value)
+System.Decimal	Method	ToInt16	public static short ToInt16(decimal value)
+System.Decimal	Method	ToDouble	public static double ToDouble(decimal d)
+System.Decimal	Method	ToInt32	public static int ToInt32(decimal d)
+System.Decimal	Method	ToInt64	public static long ToInt64(decimal d)
+System.Decimal	Method	ToUInt16	public static ushort ToUInt16(decimal value)
+System.Decimal	Method	ToUInt32	public static uint ToUInt32(decimal d)
+System.Decimal	Method	ToUInt64	public static ulong ToUInt64(decimal d)
+System.Decimal	Method	ToSingle	public static float ToSingle(decimal d)
+System.Decimal	Method	Truncate	public static decimal Truncate(decimal d)
+System.Decimal	Method	Truncate	private static void Truncate(ref decimal d)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(byte value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(sbyte value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(short value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(ushort value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(char value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(int value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(uint value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(long value)
+System.Decimal	Method	op_Implicit	public static implicit operator decimal(ulong value)
+System.Decimal	Method	op_Explicit	public static explicit operator decimal(float value)
+System.Decimal	Method	op_Explicit	public static explicit operator decimal(double value)
+System.Decimal	Method	op_Explicit	public static explicit operator int(decimal value)
+System.Decimal	Method	op_Explicit	public static explicit operator long(decimal value)
+System.Decimal	Method	op_Explicit	public static explicit operator ulong(decimal value)
+System.Decimal	Method	op_Explicit	public static explicit operator float(decimal value)
+System.Decimal	Method	op_Explicit	public static explicit operator double(decimal value)
+System.Decimal	Method	op_UnaryNegation	public static decimal operator -(decimal d)
+System.Decimal	Method	op_Increment	public static decimal operator ++(decimal d)
+System.Decimal	Method	op_Addition	public static decimal operator +(decimal d1, decimal d2)
+System.Decimal	Method	op_Subtraction	public static decimal operator -(decimal d1, decimal d2)
+System.Decimal	Method	op_Multiply	public static decimal operator *(decimal d1, decimal d2)
+System.Decimal	Method	op_Division	public static decimal operator /(decimal d1, decimal d2)
+System.Decimal	Method	op_Equality	public static bool operator ==(decimal d1, decimal d2)
+System.Decimal	Method	op_Inequality	public static bool operator !=(decimal d1, decimal d2)
+System.Decimal	Method	op_LessThan	public static bool operator <(decimal d1, decimal d2)
+System.Decimal	Method	op_LessThanOrEqual	public static bool operator <=(decimal d1, decimal d2)
+System.Decimal	Method	op_GreaterThan	public static bool operator >(decimal d1, decimal d2)
+System.Decimal	Method	op_GreaterThanOrEqual	public static bool operator >=(decimal d1, decimal d2)
+System.Decimal	Method	GetTypeCode	public TypeCode GetTypeCode()
+System.Decimal	ExplicitImpl	IConvertible.ToBoolean	bool IConvertible.ToBoolean(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToChar	char IConvertible.ToChar(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToSByte	sbyte IConvertible.ToSByte(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToByte	byte IConvertible.ToByte(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToInt16	short IConvertible.ToInt16(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToUInt16	ushort IConvertible.ToUInt16(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToInt32	int IConvertible.ToInt32(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToUInt32	uint IConvertible.ToUInt32(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToInt64	long IConvertible.ToInt64(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToUInt64	ulong IConvertible.ToUInt64(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToSingle	float IConvertible.ToSingle(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToDouble	double IConvertible.ToDouble(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToDecimal	decimal IConvertible.ToDecimal(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToDateTime	System.DateTime IConvertible.ToDateTime(IFormatProvider provider)
+System.Decimal	ExplicitImpl	IConvertible.ToType	object IConvertible.ToType(System.Type type, IFormatProvider provider)
+System.Collections.Generic.List`1	Field	_size	private int _size
+System.Collections.Generic.List`1	Field	_version	private int _version
+System.Collections.Generic.List`1	Field	_syncRoot	private object _syncRoot
+System.Collections.Generic.List`1	Accessor:get	Count	public int Count { get; }
+System.Collections.Generic.List`1	Ctor		public List()
+System.Collections.Generic.List`1	Ctor		public List(int capacity)
+System.Collections.Generic.List`1	Ctor		public List(IEnumerable<T> collection)
+System.Collections.Generic.List`1	Ctor		static List()
+System.Collections.Generic.List`1	Method	IsCompatibleObject	private static bool IsCompatibleObject(object value)
+System.Collections.Generic.List`1	Method	Add	public void Add(T item)
+System.Collections.Generic.List`1	Method	AddWithResize	private void AddWithResize(T item)
+System.Collections.Generic.List`1	ExplicitImpl	IList.Add	int IList.Add(object item)
+System.Collections.Generic.List`1	Method	AddRange	public void AddRange(IEnumerable<T> collection)
+System.Collections.Generic.List`1	Method	AsReadOnly	public ReadOnlyCollection<T> AsReadOnly()
+System.Collections.Generic.List`1	Method	BinarySearch	public int BinarySearch(int index, int count, T item, IComparer<T> comparer)
+System.Collections.Generic.List`1	Method	BinarySearch	public int BinarySearch(T item)
+System.Collections.Generic.List`1	Method	BinarySearch	public int BinarySearch(T item, IComparer<T> comparer)
+System.Collections.Generic.List`1	Method	Clear	public void Clear()
+System.Collections.Generic.List`1	Method	Contains	public bool Contains(T item)
+System.Collections.Generic.List`1	ExplicitImpl	IList.Contains	bool IList.Contains(object item)
+System.Collections.Generic.List`1	ExplicitImpl	ICollection.CopyTo	void ICollection.CopyTo(Array array, int arrayIndex)
+System.Collections.Generic.List`1	Method	EnsureCapacity	private void EnsureCapacity(int min)
+System.Collections.Generic.List`1	Method	Exists	public bool Exists(Predicate<T> match)
+System.Collections.Generic.List`1	Method	Find	public T Find(Predicate<T> match)
+System.Collections.Generic.List`1	Method	FindAll	public List<T> FindAll(Predicate<T> match)
+System.Collections.Generic.List`1	Method	FindIndex	public int FindIndex(Predicate<T> match)
+System.Collections.Generic.List`1	Method	FindIndex	public int FindIndex(int startIndex, Predicate<T> match)
+System.Collections.Generic.List`1	Method	FindIndex	public int FindIndex(int startIndex, int count, Predicate<T> match)
+System.Collections.Generic.List`1	Method	FindLast	public T FindLast(Predicate<T> match)
+System.Collections.Generic.List`1	Method	ForEach	public void ForEach(Action<T> action)
+System.Collections.Generic.List`1	ExplicitImpl	IEnumerable<T>.GetEnumerator	IEnumerator<T> IEnumerable<T>.GetEnumerator()
+System.Collections.Generic.List`1	ExplicitImpl	IEnumerable.GetEnumerator	IEnumerator IEnumerable.GetEnumerator()
+System.Collections.Generic.List`1	Method	GetRange	public List<T> GetRange(int index, int count)
+System.Collections.Generic.List`1	Method	IndexOf	public int IndexOf(T item)
+System.Collections.Generic.List`1	ExplicitImpl	IList.IndexOf	int IList.IndexOf(object item)
+System.Collections.Generic.List`1	Method	Insert	public void Insert(int index, T item)
+System.Collections.Generic.List`1	ExplicitImpl	IList.Insert	void IList.Insert(int index, object item)
+System.Collections.Generic.List`1	Method	InsertRange	public void InsertRange(int index, IEnumerable<T> collection)
+System.Collections.Generic.List`1	Method	Remove	public bool Remove(T item)
+System.Collections.Generic.List`1	ExplicitImpl	IList.Remove	void IList.Remove(object item)
+System.Collections.Generic.List`1	Method	RemoveAll	public int RemoveAll(Predicate<T> match)
+System.Collections.Generic.List`1	Method	RemoveAt	public void RemoveAt(int index)
+System.Collections.Generic.List`1	Method	RemoveRange	public void RemoveRange(int index, int count)
+System.Collections.Generic.List`1	Method	Reverse	public void Reverse()
+System.Collections.Generic.List`1	Method	Reverse	public void Reverse(int index, int count)
+System.Collections.Generic.List`1	Method	Sort	public void Sort()
+System.Collections.Generic.List`1	Method	Sort	public void Sort(IComparer<T> comparer)
+System.Collections.Generic.List`1	Method	Sort	public void Sort(int index, int count, IComparer<T> comparer)
+System.Collections.Generic.List`1	Method	Sort	public void Sort(Comparison<T> comparison)
+System.Collections.Generic.List`1	Method	TrimExcess	public void TrimExcess()
+System.Collections.Generic.List`1	Method	TrueForAll	public bool TrueForAll(Predicate<T> match)
+System.Collections.Generic.List`1	Method	AddEnumerable	private void AddEnumerable(IEnumerable<T> enumerable)
+UnityEngine.Color32	Type		public struct Color32 : IEquatable<Color32>, IFormattable
+UnityEngine.Color32	Field	rgba	private int rgba
+UnityEngine.Color32	Field	r	public byte r
+UnityEngine.Color32	Field	g	public byte g
+UnityEngine.Color32	Field	b	public byte b
+UnityEngine.Color32	Field	a	public byte a
+UnityEngine.Color32	Ctor		public Color32(byte r, byte g, byte b, byte a)
+UnityEngine.Color32	Method	op_Implicit	public static implicit operator Color32(UnityEngine.Color c)
+UnityEngine.Color32	Method	op_Implicit	public static implicit operator UnityEngine.Color(Color32 c)
+UnityEngine.Color32	Method	LerpUnclamped	public static Color32 LerpUnclamped(Color32 a, Color32 b, float t)
+UnityEngine.Color32	Method	GetHashCode	public override int GetHashCode()
+UnityEngine.Color32	Method	Equals	public override bool Equals(object other)
+UnityEngine.Color32	Method	Equals	public bool Equals(Color32 other)
+UnityEngine.Color32	Method	ToString	public override string ToString()
+UnityEngine.Color32	Method	ToString	public string ToString(string format, IFormatProvider formatProvider)
+UnityEngine.Vector3	Type		public struct Vector3 : IEquatable<UnityEngine.Vector3>, IFormattable
+UnityEngine.Vector3	Field	x	public float x
+UnityEngine.Vector3	Field	y	public float y
+UnityEngine.Vector3	Field	z	public float z
+UnityEngine.Vector3	Field	zeroVector	private static readonly Vector3 zeroVector
+UnityEngine.Vector3	Field	oneVector	private static readonly Vector3 oneVector
+UnityEngine.Vector3	Field	upVector	private static readonly Vector3 upVector
+UnityEngine.Vector3	Field	downVector	private static readonly Vector3 downVector
+UnityEngine.Vector3	Field	leftVector	private static readonly Vector3 leftVector
+UnityEngine.Vector3	Field	rightVector	private static readonly Vector3 rightVector
+UnityEngine.Vector3	Field	forwardVector	private static readonly Vector3 forwardVector
+UnityEngine.Vector3	Field	backVector	private static readonly Vector3 backVector
+UnityEngine.Vector3	Field	positiveInfinityVector	private static readonly Vector3 positiveInfinityVector
+UnityEngine.Vector3	Field	negativeInfinityVector	private static readonly Vector3 negativeInfinityVector
+UnityEngine.Vector3	Accessor:get	normalized	public Vector3 normalized { get; }
+UnityEngine.Vector3	Accessor:get	magnitude	public float magnitude { get; }
+UnityEngine.Vector3	Accessor:get	sqrMagnitude	public float sqrMagnitude { get; }
+UnityEngine.Vector3	Accessor:get	zero	public static Vector3 zero { get; }
+UnityEngine.Vector3	Accessor:get	one	public static Vector3 one { get; }
+UnityEngine.Vector3	Accessor:get	forward	public static Vector3 forward { get; }
+UnityEngine.Vector3	Accessor:get	back	public static Vector3 back { get; }
+UnityEngine.Vector3	Accessor:get	up	public static Vector3 up { get; }
+UnityEngine.Vector3	Accessor:get	down	public static Vector3 down { get; }
+UnityEngine.Vector3	Accessor:get	left	public static Vector3 left { get; }
+UnityEngine.Vector3	Accessor:get	right	public static Vector3 right { get; }
+UnityEngine.Vector3	Ctor		public Vector3(float x, float y, float z)
+UnityEngine.Vector3	Ctor		public Vector3(float x, float y)
+UnityEngine.Vector3	Ctor		static Vector3()
+UnityEngine.Vector3	Method	Slerp	public static Vector3 Slerp(Vector3 a, Vector3 b, float t)
+UnityEngine.Vector3	Method	RotateTowards	public static Vector3 RotateTowards(Vector3 current, Vector3 target, float maxRadiansDelta, float maxMagnitudeDelta)
+UnityEngine.Vector3	Method	Lerp	public static Vector3 Lerp(Vector3 a, Vector3 b, float t)
+UnityEngine.Vector3	Method	LerpUnclamped	public static Vector3 LerpUnclamped(Vector3 a, Vector3 b, float t)
+UnityEngine.Vector3	Method	MoveTowards	public static Vector3 MoveTowards(Vector3 current, Vector3 target, float maxDistanceDelta)
+UnityEngine.Vector3	Method	SmoothDamp	public static Vector3 SmoothDamp(Vector3 current, Vector3 target, ref Vector3 currentVelocity, float smoothTime)
+UnityEngine.Vector3	Method	Scale	public static Vector3 Scale(Vector3 a, Vector3 b)
+UnityEngine.Vector3	Method	Scale	public void Scale(Vector3 scale)
+UnityEngine.Vector3	Method	Cross	public static Vector3 Cross(Vector3 lhs, Vector3 rhs)
+UnityEngine.Vector3	Method	GetHashCode	public override int GetHashCode()
+UnityEngine.Vector3	Method	Equals	public override bool Equals(object other)
+UnityEngine.Vector3	Method	Equals	public bool Equals(Vector3 other)
+UnityEngine.Vector3	Method	Normalize	public static Vector3 Normalize(Vector3 value)
+UnityEngine.Vector3	Method	Normalize	public void Normalize()
+UnityEngine.Vector3	Method	Dot	public static float Dot(Vector3 lhs, Vector3 rhs)
+UnityEngine.Vector3	Method	Project	public static Vector3 Project(Vector3 vector, Vector3 onNormal)
+UnityEngine.Vector3	Method	ProjectOnPlane	public static Vector3 ProjectOnPlane(Vector3 vector, Vector3 planeNormal)
+UnityEngine.Vector3	Method	Angle	public static float Angle(Vector3 from, Vector3 to)
+UnityEngine.Vector3	Method	SignedAngle	public static float SignedAngle(Vector3 from, Vector3 to, Vector3 axis)
+UnityEngine.Vector3	Method	Distance	public static float Distance(Vector3 a, Vector3 b)
+UnityEngine.Vector3	Method	ClampMagnitude	public static Vector3 ClampMagnitude(Vector3 vector, float maxLength)
+UnityEngine.Vector3	Method	Magnitude	public static float Magnitude(Vector3 vector)
+UnityEngine.Vector3	Method	SqrMagnitude	public static float SqrMagnitude(Vector3 vector)
+UnityEngine.Vector3	Method	Min	public static Vector3 Min(Vector3 lhs, Vector3 rhs)
+UnityEngine.Vector3	Method	Max	public static Vector3 Max(Vector3 lhs, Vector3 rhs)
+UnityEngine.Vector3	Method	op_Addition	public static Vector3 operator +(Vector3 a, Vector3 b)
+UnityEngine.Vector3	Method	op_Subtraction	public static Vector3 operator -(Vector3 a, Vector3 b)
+UnityEngine.Vector3	Method	op_UnaryNegation	public static Vector3 operator -(Vector3 a)
+UnityEngine.Vector3	Method	op_Multiply	public static Vector3 operator *(Vector3 a, float d)
+UnityEngine.Vector3	Method	op_Multiply	public static Vector3 operator *(float d, Vector3 a)
+UnityEngine.Vector3	Method	op_Division	public static Vector3 operator /(Vector3 a, float d)
+UnityEngine.Vector3	Method	op_Equality	public static bool operator ==(Vector3 lhs, Vector3 rhs)
+UnityEngine.Vector3	Method	op_Inequality	public static bool operator !=(Vector3 lhs, Vector3 rhs)
+UnityEngine.Vector3	Method	ToString	public override string ToString()
+UnityEngine.Vector3	Method	ToString	public string ToString(string format, IFormatProvider formatProvider)
+UnityEngine.GameObject	Type		public sealed class GameObject : UnityEngine.Object
+UnityEngine.GameObject	Accessor:get	gameObject	public GameObject gameObject { get; }
+UnityEngine.GameObject	Ctor		public GameObject(string name)
+UnityEngine.GameObject	Ctor		public GameObject()
+UnityEngine.GameObject	Method	CreatePrimitive	public static GameObject CreatePrimitive(PrimitiveType type)
+UnityEngine.GameObject	Method	GetComponent	public UnityEngine.Component GetComponent(System.Type type)
+UnityEngine.GameObject	Method	GetComponentFastPath	internal void GetComponentFastPath(System.Type type, nint oneFurtherThanResultValue)
+UnityEngine.GameObject	Method	GetComponentInChildren	public UnityEngine.Component GetComponentInChildren(System.Type type, bool includeInactive)
+UnityEngine.GameObject	Method	GetComponentInParent	public UnityEngine.Component GetComponentInParent(System.Type type, bool includeInactive)
+UnityEngine.GameObject	Method	GetComponentsInternal	private Array GetComponentsInternal(System.Type type, bool useSearchTypeAsArrayReturnType, bool recursive, bool includeInactive, bool reverse, object resultList)
+UnityEngine.GameObject	Method	TryGetComponent	public bool TryGetComponent(System.Type type, out UnityEngine.Component component)
+UnityEngine.GameObject	Method	TryGetComponentInternal	internal UnityEngine.Component TryGetComponentInternal(System.Type type)
+UnityEngine.GameObject	Method	TryGetComponentFastPath	internal void TryGetComponentFastPath(System.Type type, nint oneFurtherThanResultValue)
+UnityEngine.GameObject	Method	SendMessage	public void SendMessage(string methodName, SendMessageOptions options)
+UnityEngine.GameObject	Method	BroadcastMessage	public void BroadcastMessage(string methodName, SendMessageOptions options)
+UnityEngine.GameObject	Method	Internal_AddComponentWithType	private UnityEngine.Component Internal_AddComponentWithType(System.Type componentType)
+UnityEngine.GameObject	Method	AddComponent	public UnityEngine.Component AddComponent(System.Type componentType)
+UnityEngine.GameObject	Method	SetActive	public void SetActive(bool value)
+UnityEngine.GameObject	Method	CompareTag	public bool CompareTag(string tag)
+UnityEngine.GameObject	Method	CompareTag_Internal	private bool CompareTag_Internal(string tag)
+UnityEngine.GameObject	Method	Find	public static GameObject Find(string name)
+UnityEngine.GameObject	Method	CreatePrimitive_Injected	private static nint CreatePrimitive_Injected(PrimitiveType type)
+UnityEngine.GameObject	Method	GetComponent_Injected	private static nint GetComponent_Injected(nint _unity_self, System.Type type)
+UnityEngine.GameObject	Method	GetComponentFastPath_Injected	private static void GetComponentFastPath_Injected(nint _unity_self, System.Type type, nint oneFurtherThanResultValue)
+UnityEngine.GameObject	Method	GetComponentInChildren_Injected	private static nint GetComponentInChildren_Injected(nint _unity_self, System.Type type, bool includeInactive)
+UnityEngine.GameObject	Method	GetComponentInParent_Injected	private static nint GetComponentInParent_Injected(nint _unity_self, System.Type type, bool includeInactive)
+UnityEngine.GameObject	Method	GetComponentsInternal_Injected	private static Array GetComponentsInternal_Injected(nint _unity_self, System.Type type, bool useSearchTypeAsArrayReturnType, bool recursive, bool includeInactive, bool reverse, object resultList)
+UnityEngine.GameObject	Method	TryGetComponentInternal_Injected	private static nint TryGetComponentInternal_Injected(nint _unity_self, System.Type type)
+UnityEngine.GameObject	Method	TryGetComponentFastPath_Injected	private static void TryGetComponentFastPath_Injected(nint _unity_self, System.Type type, nint oneFurtherThanResultValue)
+UnityEngine.GameObject	Method	Internal_AddComponentWithType_Injected	private static nint Internal_AddComponentWithType_Injected(nint _unity_self, System.Type componentType)
+UnityEngine.GameObject	Method	get_transform_Injected	private static nint get_transform_Injected(nint _unity_self)
+UnityEngine.GameObject	Method	get_layer_Injected	private static int get_layer_Injected(nint _unity_self)
+UnityEngine.GameObject	Method	set_layer_Injected	private static void set_layer_Injected(nint _unity_self, int value)
+UnityEngine.GameObject	Method	SetActive_Injected	private static void SetActive_Injected(nint _unity_self, bool value)
+UnityEngine.GameObject	Method	get_activeSelf_Injected	private static bool get_activeSelf_Injected(nint _unity_self)
+UnityEngine.GameObject	Method	get_activeInHierarchy_Injected	private static bool get_activeInHierarchy_Injected(nint _unity_self)
+UnityEngine.GameObject	Method	set_tag_Injected	private static void set_tag_Injected(nint _unity_self, ref ManagedSpanWrapper value)
+UnityEngine.GameObject	Method	CompareTag_Internal_Injected	private static bool CompareTag_Internal_Injected(nint _unity_self, ref ManagedSpanWrapper tag)
+UnityEngine.GameObject	Method	Find_Injected	private static nint Find_Injected(ref ManagedSpanWrapper name)
+UnityEngine.GameObject	Method	get_sceneCullingMask_Injected	private static ulong get_sceneCullingMask_Injected(nint _unity_self)
+UnityEngine.Transform	Type		public class Transform : UnityEngine.Component, IEnumerable
+UnityEngine.Transform	Accessor:get	right	public UnityEngine.Vector3 right { get; }
+UnityEngine.Transform	Accessor:get	worldToLocalMatrix	public UnityEngine.Matrix4x4 worldToLocalMatrix { get; }
+UnityEngine.Transform	Accessor:get	localToWorldMatrix	public UnityEngine.Matrix4x4 localToWorldMatrix { get; }
+UnityEngine.Transform	Accessor:get	root	public Transform root { get; }
+UnityEngine.Transform	Ctor		protected Transform()
+UnityEngine.Transform	Method	GetParent	private Transform GetParent()
+UnityEngine.Transform	Method	SetParent	public void SetParent(Transform p)
+UnityEngine.Transform	Method	SetParent	public void SetParent(Transform parent, bool worldPositionStays)
+UnityEngine.Transform	Method	SetPositionAndRotation	public void SetPositionAndRotation(UnityEngine.Vector3 position, UnityEngine.Quaternion rotation)
+UnityEngine.Transform	Method	SetLocalPositionAndRotation	public void SetLocalPositionAndRotation(UnityEngine.Vector3 localPosition, UnityEngine.Quaternion localRotation)
+UnityEngine.Transform	Method	Rotate	public void Rotate(UnityEngine.Vector3 eulers)
+UnityEngine.Transform	Method	Rotate	public void Rotate(float xAngle, float yAngle, float zAngle)
+UnityEngine.Transform	Method	RotateAroundInternal	internal void RotateAroundInternal(UnityEngine.Vector3 axis, float angle)
+UnityEngine.Transform	Method	Rotate	public void Rotate(UnityEngine.Vector3 axis, float angle)
+UnityEngine.Transform	Method	RotateAround	public void RotateAround(UnityEngine.Vector3 point, UnityEngine.Vector3 axis, float angle)
+UnityEngine.Transform	Method	LookAt	public void LookAt(Transform target)
+UnityEngine.Transform	Method	LookAt	public void LookAt(UnityEngine.Vector3 worldPosition)
+UnityEngine.Transform	Method	Internal_LookAt	private void Internal_LookAt(UnityEngine.Vector3 worldPosition, UnityEngine.Vector3 worldUp)
+UnityEngine.Transform	Method	TransformDirection	public UnityEngine.Vector3 TransformDirection(UnityEngine.Vector3 direction)
+UnityEngine.Transform	Method	TransformDirection	public UnityEngine.Vector3 TransformDirection(float x, float y, float z)
+UnityEngine.Transform	Method	InverseTransformDirection	public UnityEngine.Vector3 InverseTransformDirection(UnityEngine.Vector3 direction)
+UnityEngine.Transform	Method	TransformVector	public UnityEngine.Vector3 TransformVector(UnityEngine.Vector3 vector)
+UnityEngine.Transform	Method	TransformPoint	public UnityEngine.Vector3 TransformPoint(UnityEngine.Vector3 position)
+UnityEngine.Transform	Method	TransformPoint	public UnityEngine.Vector3 TransformPoint(float x, float y, float z)
+UnityEngine.Transform	Method	InverseTransformPoint	public UnityEngine.Vector3 InverseTransformPoint(UnityEngine.Vector3 position)
+UnityEngine.Transform	Method	GetRoot	private Transform GetRoot()
+UnityEngine.Transform	Method	SetAsFirstSibling	public void SetAsFirstSibling()
+UnityEngine.Transform	Method	SetAsLastSibling	public void SetAsLastSibling()
+UnityEngine.Transform	Method	SetSiblingIndex	public void SetSiblingIndex(int index)
+UnityEngine.Transform	Method	GetSiblingIndex	public int GetSiblingIndex()
+UnityEngine.Transform	Method	Find	public Transform Find(string n)
+UnityEngine.Transform	Method	GetEnumerator	public IEnumerator GetEnumerator()
+UnityEngine.Transform	Method	GetChild	public Transform GetChild(int index)
+UnityEngine.Transform	Method	set_position_Injected	private static void set_position_Injected(nint _unity_self, in UnityEngine.Vector3 value)
+UnityEngine.Transform	Method	set_localPosition_Injected	private static void set_localPosition_Injected(nint _unity_self, in UnityEngine.Vector3 value)
+UnityEngine.Transform	Method	set_rotation_Injected	private static void set_rotation_Injected(nint _unity_self, in UnityEngine.Quaternion value)
+UnityEngine.Transform	Method	set_localRotation_Injected	private static void set_localRotation_Injected(nint _unity_self, in UnityEngine.Quaternion value)
+UnityEngine.Transform	Method	set_localScale_Injected	private static void set_localScale_Injected(nint _unity_self, in UnityEngine.Vector3 value)
+UnityEngine.Transform	Method	GetParent_Injected	private static nint GetParent_Injected(nint _unity_self)
+UnityEngine.Transform	Method	SetParent_Injected	private static void SetParent_Injected(nint _unity_self, nint parent, bool worldPositionStays)
+UnityEngine.Transform	Method	SetPositionAndRotation_Injected	private static void SetPositionAndRotation_Injected(nint _unity_self, in UnityEngine.Vector3 position, in UnityEngine.Quaternion rotation)
+UnityEngine.Transform	Method	SetLocalPositionAndRotation_Injected	private static void SetLocalPositionAndRotation_Injected(nint _unity_self, in UnityEngine.Vector3 localPosition, in UnityEngine.Quaternion localRotation)
+UnityEngine.Transform	Method	RotateAroundInternal_Injected	private static void RotateAroundInternal_Injected(nint _unity_self, in UnityEngine.Vector3 axis, float angle)
+UnityEngine.Transform	Method	Internal_LookAt_Injected	private static void Internal_LookAt_Injected(nint _unity_self, in UnityEngine.Vector3 worldPosition, in UnityEngine.Vector3 worldUp)
+UnityEngine.Transform	Method	GetRoot_Injected	private static nint GetRoot_Injected(nint _unity_self)
+UnityEngine.Transform	Method	get_childCount_Injected	private static int get_childCount_Injected(nint _unity_self)
+UnityEngine.Transform	Method	SetAsFirstSibling_Injected	private static void SetAsFirstSibling_Injected(nint _unity_self)
+UnityEngine.Transform	Method	SetAsLastSibling_Injected	private static void SetAsLastSibling_Injected(nint _unity_self)
+UnityEngine.Transform	Method	SetSiblingIndex_Injected	private static void SetSiblingIndex_Injected(nint _unity_self, int index)
+UnityEngine.Transform	Method	GetSiblingIndex_Injected	private static int GetSiblingIndex_Injected(nint _unity_self)
+UnityEngine.Transform	Method	IsChildOf_Injected	private static bool IsChildOf_Injected(nint _unity_self, nint parent)
+UnityEngine.Transform	Method	get_hasChanged_Injected	private static bool get_hasChanged_Injected(nint _unity_self)
+UnityEngine.Transform	Method	set_hasChanged_Injected	private static void set_hasChanged_Injected(nint _unity_self, bool value)
+UnityEngine.Transform	Method	GetChild_Injected	private static nint GetChild_Injected(nint _unity_self, int index)
+RPGLibrary.Rarities	Type		public enum Rarities
+System.Action	Type		public delegate void Action()

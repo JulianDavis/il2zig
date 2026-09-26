@@ -212,6 +212,15 @@ public static class CSharpSignatures
             sb.Append("static ");
         }
 
+        // Golden-test finding (coordinator review item 3): a method whose signature mentions a
+        // pointer type anywhere (parameter, by-ref parameter, or return type) requires the `unsafe`
+        // modifier in real C# source — the metadata carries no explicit "is this unsafe" bit, so
+        // this is derived structurally, the same way "new"/explicit-impl are.
+        if (IsUnsafeSignature(method))
+        {
+            sb.Append("unsafe ");
+        }
+
         if (method.Kind == MethodKind.Constructor)
         {
             sb.Append(declaringType is null ? method.Name : SimpleTypeName(declaringType));
@@ -303,8 +312,11 @@ public static class CSharpSignatures
                     return "?";
                 }
 
-                // System.String and System.Object are TypeRef.Definitions, not TypeRef.Primitives
-                // (doc 06 §1.4), but still get their C# keyword alias like any other primitive.
+                // System.String, System.Object and System.Decimal are TypeRef.Definitions, not
+                // TypeRef.Primitives (doc 06 §1.4 -- decimal has no dedicated IL opcode/primitive
+                // kind, it is an ordinary struct), but all three still get their C# keyword alias
+                // like any other primitive (golden-test finding, coordinator review item 3: Redux's
+                // IConvertible.ToDecimal prints "decimal", not "Decimal").
                 if (EmitContext.IsSystemString(t))
                 {
                     return "string";
@@ -313,6 +325,11 @@ public static class CSharpSignatures
                 if (EmitContext.IsSystemObject(t))
                 {
                     return "object";
+                }
+
+                if (IsSystemDecimal(t))
+                {
+                    return "decimal";
                 }
 
                 return QualifiedTypeName(t, ctx);
@@ -483,6 +500,19 @@ public static class CSharpSignatures
                 sb.Append("override ");
             }
         }
+        else if (method.Kind is not (MethodKind.Constructor or MethodKind.StaticConstructor)
+            && HidesBaseMember(method, declaringType, ctx))
+        {
+            // Golden-test finding (coordinator review item 3, UnityEngine.Doodad.Info/StateInfo): an
+            // ordinary, non-virtual, non-abstract instance method/accessor that hides a same-named
+            // base member needs no vtable slot at all, so it carries none of NewSlot/Virtual/Abstract
+            // — "new" is the only signal C# source has here, and it is purely a same-name/arity fact
+            // about the base-type chain, not visible in this method's own attributes. Constructors
+            // are excluded even though their metadata Name is also literally shared (".ctor") across
+            // every type with a base constructor of the same arity — a constructor is never
+            // "inherited" or "hidden" in C# at all, so that coincidence means nothing here.
+            sb.Append("new ");
+        }
     }
 
     /// <summary>
@@ -514,6 +544,11 @@ public static class CSharpSignatures
             foreach (var mid in baseType.Methods)
             {
                 var m = ctx.Method(mid);
+                if (m.Kind is MethodKind.Constructor or MethodKind.StaticConstructor)
+                {
+                    continue; // never "hidden"/"inherited" in C#, regardless of name/arity coincidence.
+                }
+
                 if (string.Equals(m.Name, method.Name, StringComparison.Ordinal)
                     && m.Parameters.Length == method.Parameters.Length
                     && (m.Attributes & MethodAttributes.Static) == 0)
@@ -756,6 +791,23 @@ public static class CSharpSignatures
 
         return QualifiedTypeName(declaring, ctx) + "." + name;
     }
+
+    /// <summary>True when <paramref name="method"/>'s return type or any parameter type mentions a
+    /// pointer anywhere (through a <c>ref</c>/<c>out</c>/<c>in</c> wrapper too) — the C# source-level
+    /// signal for the <c>unsafe</c> modifier. Structural, not a metadata flag: IL/metadata has no
+    /// "this member is unsafe" bit of its own.</summary>
+    private static bool IsUnsafeSignature(MethodSymbol method) =>
+        ContainsPointer(method.ReturnType) || method.Parameters.Any(p => ContainsPointer(p.Type));
+
+    private static bool ContainsPointer(TypeRef type) => type switch
+    {
+        TypeRef.Pointer => true,
+        TypeRef.ByRef byRef => ContainsPointer(byRef.Referent),
+        _ => false,
+    };
+
+    private static bool IsSystemDecimal(TypeSymbol t) =>
+        t.Namespace == "System" && t.Name == "Decimal" && t.DeclaringType is null;
 
     private static bool IsSystemObjectOrValueType(TypeId id, EmitContext ctx) =>
         ctx.TryType(id) is { } t && t.DeclaringType is null &&
