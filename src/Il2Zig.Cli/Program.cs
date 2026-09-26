@@ -48,8 +48,10 @@ switch (args[0])
     case "symbols":
         return Il2Zig.Cli.SymbolsCommand.Run(args[1..], Console.Out, Console.Error);
 
-    // C-4 (M4) and later. Until then these report honestly rather than half-working.
     case "generate":
+        return Il2Zig.Cli.GenerateCommand.Run(args[1..], Console.Out, Console.Error);
+
+    // C-5/schema import-export land later. Until then these report honestly rather than half-working.
     case "diff":
     case "schema":
         return NotImplemented(args[0]);
