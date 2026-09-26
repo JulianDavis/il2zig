@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Il2Zig.Tests.Unit", "tests\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Il2Zig.Tests.Integration", "tests\Il2Zig.Tests.Integration\Il2Zig.Tests.Integration.csproj", "{C6892896-CAA0-4003-9940-E1FFD3524424}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Il2Zig.FixtureForge", "tests\Il2Zig.FixtureForge\Il2Zig.FixtureForge.csproj", "{87BD3B44-D259-4A71-96C6-3E358FEADF17}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -87,6 +89,18 @@ Global
 		{C6892896-CAA0-4003-9940-E1FFD3524424}.Release|x64.Build.0 = Release|Any CPU
 		{C6892896-CAA0-4003-9940-E1FFD3524424}.Release|x86.ActiveCfg = Release|Any CPU
 		{C6892896-CAA0-4003-9940-E1FFD3524424}.Release|x86.Build.0 = Release|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Debug|x64.Build.0 = Debug|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Debug|x86.Build.0 = Debug|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Release|Any CPU.Build.0 = Release|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Release|x64.ActiveCfg = Release|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Release|x64.Build.0 = Release|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Release|x86.ActiveCfg = Release|Any CPU
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -97,5 +111,6 @@ Global
 		{5F85E5F2-43C7-485D-8C22-9336FDAB62BF} = {0F1AB64C-E841-40F6-8D92-4332C99E06E9}
 		{6A79C76E-C325-4E3A-BB5A-A5E237937CB2} = {0F1AB64C-E841-40F6-8D92-4332C99E06E9}
 		{C6892896-CAA0-4003-9940-E1FFD3524424} = {0F1AB64C-E841-40F6-8D92-4332C99E06E9}
+		{87BD3B44-D259-4A71-96C6-3E358FEADF17} = {0F1AB64C-E841-40F6-8D92-4332C99E06E9}
 	EndGlobalSection
 EndGlobal

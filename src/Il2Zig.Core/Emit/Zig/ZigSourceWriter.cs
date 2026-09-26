@@ -111,7 +111,7 @@ public sealed class ZigSourceWriter
     {
         foreach (var line in lines)
         {
-            Line(line.Length == 0 ? prefix : prefix + " " + line);
+            Line(line.Length == 0 ? prefix : prefix + " " + ZigStrings.Comment(line));
         }
 
         return this;

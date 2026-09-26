@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Il2Zig.Core.Model;
 using Il2Zig.Core.Model.Layout;
+using Il2Zig.Core.Model.Naming;
 
 namespace Il2Zig.Core.Emit.Zig;
 
@@ -214,12 +215,10 @@ public static class VerifyEmitter
         // whole `zig build verify` run (found running this against real Ethyrial: 56 collisions).
         // FlatName is globally unique by construction (doc 06 §3.5), so it goes in the test name
         // too — after the FullName, which stays first for readability when scanning failures.
-        var escaped = (type.FullName + " (" + ident + ")")
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal);
+        var escaped = ZigStrings.Escape(type.FullName + " (" + ident + ")");
 
         using var block = w.Block($"test \"{escaped} layout\" {{", "}");
-        w.Line($"const T = app.{ident};");
+        w.Line($"const T = app.{ZigIdentifiers.ForMemberAccess(ident)};");
 
         // wholeStructSizeFix matches TypeEmitter's own choice per form (ValueStruct only) — must
         // stay in sync or verify.zig's own recomputed plan would disagree with what was emitted.

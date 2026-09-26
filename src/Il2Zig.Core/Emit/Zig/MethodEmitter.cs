@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
 using Il2Zig.Core.Model;
+using Il2Zig.Core.Model.Naming;
 
 namespace Il2Zig.Core.Emit.Zig;
 
@@ -241,7 +242,7 @@ public static class MethodEmitter
 
         var signature = $"pub inline fn {plan.EmitName}({string.Join(", ", parts)}) {plan.ReturnType} {{";
         w.Line(signature);
-        w.Line("    return M." + plan.EmitName + ".ptr()(" + string.Join(", ", CallArgs(plan)) + ");");
+        w.Line("    return M." + ZigIdentifiers.ForMemberAccess(plan.EmitName) + ".ptr()(" + string.Join(", ", CallArgs(plan)) + ");");
         w.Line("}");
     }
 

@@ -183,7 +183,11 @@ public static class TypeEmitter
                 w.Line($"{FieldIdent(f.EmitName!)} = {ConstantText(f.ConstantValue!)},");
             }
 
-            w.Line();
+            if (tags.Count > 0)
+            {
+                w.Line(); // zig fmt collapses the double blank line an enum with no members would leave
+            }
+
             w.Line("_,");
 
             if (aliases.Count > 0)
@@ -343,10 +347,10 @@ public static class TypeEmitter
 
     private static void WriteMetadataConstants(TypeSymbol type, ZigSourceWriter w, EmitContext ctx)
     {
-        w.Line($"pub const image_name = \"{ZigString.Escape(ctx.Image(type.Image).Name)}\";");
-        w.Line($"pub const cs_namespace = \"{ZigString.Escape(type.Namespace)}\";");
-        w.Line($"pub const cs_name = \"{ZigString.Escape(type.Name)}\";");
-        w.Line($"pub const cs_full_name = \"{ZigString.Escape(type.FullName)}\";");
+        w.Line($"pub const image_name = \"{ZigStrings.Escape(ctx.Image(type.Image).Name)}\";");
+        w.Line($"pub const cs_namespace = \"{ZigStrings.Escape(type.Namespace)}\";");
+        w.Line($"pub const cs_name = \"{ZigStrings.Escape(type.Name)}\";");
+        w.Line($"pub const cs_full_name = \"{ZigStrings.Escape(type.FullName)}\";");
         w.Line($"pub const token: u32 = 0x{type.Token:X8};");
         if (type.InstanceSize is int size)
         {
@@ -377,40 +381,4 @@ public static class TypeEmitter
         ConstantValue.Char c => ((int)c.Value).ToString(CultureInfo.InvariantCulture),
         _ => "0",
     };
-}
-
-/// <summary>Escapes a C#/model string for a Zig <c>"…"</c> string literal (doc 07's metadata
-/// constants: <c>image_name</c>, <c>cs_namespace</c>, …). Zig string-literal escapes are a superset
-/// of what these names ever contain in practice, but obfuscated names can hold control characters,
-/// so this handles the general case rather than assuming clean ASCII.</summary>
-internal static class ZigString
-{
-    public static string Escape(string s)
-    {
-        var sb = new StringBuilder(s.Length + 8);
-        foreach (var c in s)
-        {
-            switch (c)
-            {
-                case '\\': sb.Append("\\\\"); break;
-                case '"': sb.Append("\\\""); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\t': sb.Append("\\t"); break;
-                default:
-                    if (c < 0x20)
-                    {
-                        sb.Append("\\x").Append(((int)c).ToString("x2", CultureInfo.InvariantCulture));
-                    }
-                    else
-                    {
-                        sb.Append(c);
-                    }
-
-                    break;
-            }
-        }
-
-        return sb.ToString();
-    }
 }

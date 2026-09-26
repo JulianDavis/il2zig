@@ -223,6 +223,26 @@ public static class ZigIdentifiers
         return "@\"" + EscapeForQuotedIdentifier(name) + "\"";
     }
 
+    /// <summary>
+    /// <paramref name="formatted"/> (a <see cref="Format"/> result) as it must appear after a
+    /// <c>.</c> — <c>M.@"bool"</c>, <c>app.@"_"</c>. Primitive names and <c>_</c> are only reserved
+    /// as bare identifiers, not as member names, so <c>zig fmt</c> unquotes them there; writing the
+    /// quoted form fails <c>zig fmt --check</c>. Keywords stay quoted.
+    /// </summary>
+    public static string ForMemberAccess(string formatted)
+    {
+        if (formatted.Length > 3 && formatted.StartsWith("@\"", StringComparison.Ordinal) && formatted.EndsWith('"'))
+        {
+            var inner = formatted[2..^1];
+            if ((inner == "_" || IsValidBareIdentifierSyntax(inner)) && !Keywords.Contains(inner))
+            {
+                return inner;
+            }
+        }
+
+        return formatted;
+    }
+
     /// <summary>The raw, unquoted <c>u_XXXX_…</c> fallback body for a hostile name: one 4-digit
     /// uppercase hex group per UTF-16 code unit, underscore-joined.</summary>
     public static string FallbackForm(string name)

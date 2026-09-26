@@ -1,6 +1,7 @@
 using System.Reflection;
 using Il2Zig.Core.Emit.Zig;
 using Il2Zig.Core.Model;
+using Il2Zig.Core.Model.Naming;
 using Il2Zig.Core.Model.Select;
 
 namespace Il2Zig.Cli;
@@ -35,7 +36,7 @@ internal static class ModZigExampleWriter
         if (candidate is not null)
         {
             w.Comment("Types are flat: `Namespace_Type`. Alias the ones you use.");
-            w.Line($"const PC = app.{typeIdent};");
+            w.Line($"const PC = app.{ZigIdentifiers.ForMemberAccess(typeIdent!)};");
             w.Line();
         }
 
@@ -78,10 +79,10 @@ internal static class ModZigExampleWriter
         w.Comment("---- Example 1: call a static method and read a field -------------------");
         if (candidate is { ReadableField: { } field, StaticAccessor: { } accessor })
         {
-            var accessorName = EmitContext.Ident(accessor.EmitName!);
-            var fieldName = EmitContext.Ident(field.EmitName!);
+            var accessorName = ZigIdentifiers.ForMemberAccess(EmitContext.Ident(accessor.EmitName!));
+            var fieldName = ZigIdentifiers.ForMemberAccess(EmitContext.Ident(field.EmitName!));
             using var block = w.Block($"if (PC.{accessorName}()) |instance| {{", "}");
-            w.Line($"log.info(\"{field.Name} = {{any}}\", .{{instance.fields.{fieldName}}});");
+            w.Line($"log.info(\"{FormatText(field.Name)} = {{any}}\", .{{instance.fields.{fieldName}}});");
         }
         else
         {
@@ -100,9 +101,9 @@ internal static class ModZigExampleWriter
         w.Comment("---- Example 2: hook an instance method ---------------------------------");
         if (candidate?.Hookable is { } method)
         {
-            var name = EmitContext.Ident(method.EmitName!);
+            var name = ZigIdentifiers.ForMemberAccess(EmitContext.Ident(method.EmitName!));
             w.Line($"_ = try PC.M.{name}.hook(&on{SanitizeForFnName(method.EmitName!)});");
-            w.Line($"log.info(\"hooked {candidate.Type.Name}.{method.Name}\", .{{}});");
+            w.Line($"log.info(\"hooked {FormatText(candidate.Type.Name)}.{FormatText(method.Name)}\", .{{}});");
         }
         else
         {
@@ -115,7 +116,7 @@ internal static class ModZigExampleWriter
     private static void WriteDetour(ZigSourceWriter w, EmitContext ctx, TypeSymbol type, MethodSymbol method)
     {
         var fnName = "on" + SanitizeForFnName(method.EmitName!);
-        var emitName = EmitContext.Ident(method.EmitName!);
+        var emitName = ZigIdentifiers.ForMemberAccess(EmitContext.Ident(method.EmitName!));
         var parts = new List<string> { "self: *PC" };
         for (var i = 0; i < method.Parameters.Length; i++)
         {
@@ -137,12 +138,18 @@ internal static class ModZigExampleWriter
         // that swallowed a real game method's call (or returned a zeroed value) could break the game.
         using (var block = w.Block($"fn {fnName}({string.Join(", ", parts)}) callconv(.c) {returnText} {{", "}"))
         {
-            w.Line($"log.info(\"{method.Name} called\", .{{}});");
+            w.Line($"log.info(\"{FormatText(method.Name)} called\", .{{}});");
             w.Comment("Change the arguments, skip the call, or replace the result here.");
             var call = $"PC.M.{emitName}.original()({string.Join(", ", CallForwardArgs(method))});";
             w.Line(returnText == "void" ? call : "return " + call);
         }
     }
+
+    /// <summary>A C# name as literal text inside a <c>log.info("…")</c> format string: Zig
+    /// string-escaped, with <c>{</c>/<c>}</c> doubled so <c>std.fmt</c> doesn't read them as
+    /// placeholders.</summary>
+    private static string FormatText(string s) =>
+        ZigStrings.Escape(s).Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
 
     /// <summary>Rewrites a <see cref="ZigTypeExprs"/> result — spelled for use <i>inside</i> a
     /// <c>gen/types/tNNNN.zig</c> shard, where <c>_r</c> is the barrel import alias — into the

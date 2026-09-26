@@ -86,31 +86,3 @@ public static class KlassOfEmitter
         }
     }
 }
-
-/// <summary>Zig string-literal escaping shared by <see cref="KlassOfEmitter"/> and <see cref="MethodEmitter"/>
-/// for the text that lands inside a doc comment or a <c>"…"</c> string literal, not an identifier
-/// (identifiers go through <see cref="Il2Zig.Core.Model.Naming.ZigIdentifiers.Format"/> instead).</summary>
-internal static class ZigStrings
-{
-    /// <summary>Escapes for placement inside a Zig <c>"…"</c> string literal.</summary>
-    public static string Escape(string s)
-    {
-        if (s.IndexOfAny(['\\', '"']) < 0)
-        {
-            return s;
-        }
-
-        var sb = new System.Text.StringBuilder(s.Length + 4);
-        foreach (var c in s)
-        {
-            if (c is '\\' or '"')
-            {
-                sb.Append('\\');
-            }
-
-            sb.Append(c);
-        }
-
-        return sb.ToString();
-    }
-}

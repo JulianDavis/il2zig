@@ -1,4 +1,5 @@
 using Il2Zig.Core.Model;
+using Il2Zig.Core.Model.Naming;
 
 namespace Il2Zig.Core.Emit.Zig;
 
@@ -26,7 +27,7 @@ public static class BarrelEmitter
         foreach (var (ident, type) in entries)
         {
             var file = plan.FileName(plan.ShardOf[type.Id]);
-            w.Line($"pub const {ident} = @import(\"{file}\").{ident};");
+            w.Line($"pub const {ident} = @import(\"{file}\").{ZigIdentifiers.ForMemberAccess(ident)};");
         }
 
         return new GeneratedFile("app.zig", w.ToString());

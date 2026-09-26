@@ -145,6 +145,17 @@ public class ZigIdentifiersTests
     }
 
     [Theory]
+    [InlineData("bool", "bool")] // primitive: reserved bare, fine as a member name — zig fmt unquotes it
+    [InlineData("_", "_")]
+    [InlineData("u8", "u8")]
+    [InlineData("fn", "@\"fn\"")] // keyword: stays quoted
+    [InlineData("A B", "@\"A B\"")] // not identifier syntax
+    [InlineData("Plain", "Plain")]
+    [InlineData("u_0041_0009", "u_0041_0009")]
+    public void ForMemberAccess_MatchesZigFmt(string name, string expected)
+        => Assert.Equal(expected, ZigIdentifiers.ForMemberAccess(name == "_" ? "@\"_\"" : ZigIdentifiers.Format(name)));
+
+    [Theory]
     [MemberData(nameof(NastyNames))]
     public void Format_NastyNamesCorpus_NeverThrows_AndIsIdempotentShape(string name)
     {

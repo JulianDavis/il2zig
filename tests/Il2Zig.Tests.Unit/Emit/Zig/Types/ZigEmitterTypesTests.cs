@@ -41,6 +41,21 @@ public class ZigEmitterTypesTests
     }
 
     [Fact]
+    public void Enum_WithNoMembers_HasNoDoubleBlankLine()
+    {
+        // Found by the fixtures compile gate: the blank line that separates the members from `_,`
+        // doubled up with the one after `Self` when there were no members, and zig fmt rejects that.
+        var image = ModelTestBuilders.Image("Game.dll");
+        var e = ModelTestBuilders.Type("Game.dll", "Game", "Empty", TypeKind.Enum) with { Enum = new EnumInfo(PrimitiveKind.U8) };
+        var model = new SymbolModel(ModelTestBuilders.Provenance(), [image], [e], [], [], [], []);
+        var ctx = BuildContext(model, out _);
+
+        var text = EmitOne(ctx, e.Id);
+
+        Assert.Contains("const Self = @This();\n\n    _,\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ReferenceStruct_SimpleType_EmitsHeaderFieldsAndPadding()
     {
         var image = ModelTestBuilders.Image("Game.dll");
