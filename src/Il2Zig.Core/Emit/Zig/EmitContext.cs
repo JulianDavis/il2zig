@@ -41,9 +41,10 @@ public sealed class EmitContext
 {
     /// <summary>Container-level names every shard file declares besides its types (doc 07 §2.2): the
     /// import aliases. Nothing else emitted at file scope may use them, and a parameter or local
-    /// may not shadow them.</summary>
-    public static readonly FrozenSet<string> ShardFileScopeNames =
-        new[] { "std", "il2cpp", "_r" }.ToFrozenSet(StringComparer.Ordinal);
+    /// may not shadow them. Source of truth is <see cref="FlatNameResolver.ReservedFlatNames"/>
+    /// (doc 06 §3.2's naming pass reserves the same set before this constructor ever sees a type),
+    /// re-exposed here under the emitter's own name because doc 07 is where readers expect it.</summary>
+    public static readonly FrozenSet<string> ShardFileScopeNames = FlatNameResolver.ReservedFlatNames;
 
     private readonly FrozenDictionary<TypeId, TypeSymbol> _types;
     private readonly FrozenDictionary<FieldId, FieldSymbol> _fields;

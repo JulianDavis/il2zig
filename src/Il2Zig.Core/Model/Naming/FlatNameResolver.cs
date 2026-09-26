@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Il2Zig.Core.Model.Select;
 
@@ -16,6 +17,15 @@ namespace Il2Zig.Core.Model.Naming;
 /// </summary>
 public static class FlatNameResolver
 {
+    /// <summary>Doc 07 §2.2's shard file-scope import aliases: reserved at flat-name scope too,
+    /// because every emitted type sits directly in a shard file next to these. A type whose
+    /// candidate flat name is one of these is treated exactly like any other flat-scope collision
+    /// (doc 06 §3.5 steps 2-3: <c>_</c>, then <c>_2</c>, <c>_3</c>, … in stable-id order) rather than
+    /// being silently accepted and then rejected by the emitter's <c>EmitContext</c> constructor
+    /// guard, which mirrors this same set (<c>Emit.Zig.EmitContext.ShardFileScopeNames</c>) — kept
+    /// here, in the model layer, so naming does not depend on the emitter.</summary>
+    public static readonly FrozenSet<string> ReservedFlatNames =
+        new[] { "std", "il2cpp", "_r" }.ToFrozenSet(StringComparer.Ordinal);
     /// <summary>
     /// Which doc 06 §3.5 step produced a rename, for diagnostics purposes (coordinator review,
     /// M3): <see cref="ImagePrefix"/> renames (step 1 — same full name in two assemblies, or every
@@ -55,9 +65,20 @@ public static class FlatNameResolver
                      .OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var members = group.ToArray();
-            if (members.Length == 1)
+            var reserved = ReservedFlatNames.Contains(group.Key);
+
+            if (members.Length == 1 && !reserved)
             {
                 finalNames[members[0].Id] = group.Key;
+                continue;
+            }
+
+            if (members.Length == 1)
+            {
+                // Collides with a shard file-scope import alias (std/il2cpp/_r), not with another
+                // type. No image to prefix with — straight to suffix resolution, like a same-image
+                // dot/underscore ambiguity below.
+                pending.Add((members[0].Id, group.Key, RenameKind.Suffix));
                 continue;
             }
 
@@ -71,9 +92,15 @@ public static class FlatNameResolver
                 var winnerImage = byImageName.Select(m => m.ImageName).Min(StringComparer.Ordinal)!;
                 foreach (var (type, imageName) in byImageName)
                 {
-                    if (string.Equals(imageName, winnerImage, StringComparison.Ordinal))
+                    if (string.Equals(imageName, winnerImage, StringComparison.Ordinal) && !reserved)
                     {
                         finalNames[type.Id] = group.Key;
+                    }
+                    else if (string.Equals(imageName, winnerImage, StringComparison.Ordinal))
+                    {
+                        // The winner's bare candidate is itself reserved (std/il2cpp/_r) — it still
+                        // needs a suffix, same as the single-member case above.
+                        pending.Add((type.Id, group.Key, RenameKind.Suffix));
                     }
                     else
                     {
@@ -101,7 +128,7 @@ public static class FlatNameResolver
             pending.Sort((a, b) => string.CompareOrdinal(a.Id.Value, b.Id.Value));
             var resolved = NameCollisionResolver.Resolve(
                 pending.Select(p => p.Candidate).ToArray(),
-                alreadyTaken: finalNames.Values);
+                alreadyTaken: finalNames.Values.Concat(ReservedFlatNames));
 
             for (var i = 0; i < pending.Count; i++)
             {
