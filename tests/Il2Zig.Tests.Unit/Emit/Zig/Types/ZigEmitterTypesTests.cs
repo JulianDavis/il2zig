@@ -204,7 +204,11 @@ public class ZigEmitterTypesTests
     public void MisalignedOffset_GetsAlign1()
     {
         var image = ModelTestBuilders.Image("Game.dll");
-        var t = ModelTestBuilders.Type("Game.dll", "Game", "Packed", TypeKind.Class) with { InstanceSize = 25 }; // header16+1+8
+        // InstanceSize chosen so totalSize (16) is already a multiple of the container's own max
+        // field alignment (8, from `big`) — isolating the per-field offset%alignment check this
+        // test is about from the separate whole-container forcing case (see
+        // StructNotAMultipleOfItsOwnAlignment_ForcesAlign1OnLastField).
+        var t = ModelTestBuilders.Type("Game.dll", "Game", "Packed", TypeKind.Class) with { InstanceSize = 32 };
         var flag = ModelTestBuilders.Field(t.Id, "flag", new TypeRef.Primitive(PrimitiveKind.Bool), offset: 0);
         var big = ModelTestBuilders.Field(t.Id, "big", new TypeRef.Primitive(PrimitiveKind.I64), offset: 1);
         t = t with { Fields = [flag.Id, big.Id] };
@@ -238,7 +242,9 @@ public class ZigEmitterTypesTests
         var iz = ModelTestBuilders.Field(inner.Id, "z", new TypeRef.Primitive(PrimitiveKind.I16), offset: 4);
         inner = inner with { Fields = [ix.Id, iy.Id, iz.Id] };
 
-        var outer = ModelTestBuilders.Type("Game.dll", "Game", "TileWithData", TypeKind.Struct) with { InstanceSize = 38 }; // header16+6+16
+        // InstanceSize chosen so totalSize (24) is a multiple of the container's own max field
+        // alignment (4, from `data`), isolating this per-field case from the whole-container case.
+        var outer = ModelTestBuilders.Type("Game.dll", "Game", "TileWithData", TypeKind.Struct) with { InstanceSize = 40 };
         var position = ModelTestBuilders.Field(outer.Id, "position", new TypeRef.Definition(inner.Id), offset: 0);
         // A trailing i32 at offset 6: Zig's natural layout for `extern struct { position: Position16,
         // data: i32 }` would insert 2 bytes of padding to reach offset 8 (i32's own alignment), which
@@ -253,6 +259,42 @@ public class ZigEmitterTypesTests
         var text = EmitOne(ctx, outer.Id);
         Assert.Contains("position: _r.Game_Position16, // +0x00", text, StringComparison.Ordinal);
         Assert.Contains("data: i32 align(1), // +0x06", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StructNotAMultipleOfItsOwnAlignment_ForcesAlign1OnEveryField()
+    {
+        // Regression: found running this emitter against real Ethyrial
+        // (RPGLibrary.Map.TileData+Data: 4 u64 fields + 1 u16 = 34 bytes, InstanceSize 16+34 with
+        // no trailing pad in the metadata). A plain Zig extern struct with a u64 field always rounds
+        // its own @sizeOf up to a multiple of 8 (40, not 34) — wrong, and it cascades: every type
+        // that embeds this one by value inherits the wrong size too.
+        //
+        // A first version of this fix put align(1) on only the struct's LAST field, reasoning from
+        // S-5 that a single align(1) field drops the whole container's @alignOf to 1 — but S-5's
+        // own text already qualifies that: it only holds "when that's the field driving the
+        // maximum". Here four fields (a-d) tie for the maximum (u64, alignment 8); align(1) on just
+        // the last field (e, a u16) leaves a-d still setting that same maximum, so @sizeOf kept
+        // rounding up regardless — confirmed failing against real Ethyrial before every field was
+        // marked instead of just the last one.
+        var image = ModelTestBuilders.Image("Game.dll");
+        var t = ModelTestBuilders.Type("Game.dll", "Game", "Data", TypeKind.Struct) with { InstanceSize = 50 }; // header16+34
+        var a = ModelTestBuilders.Field(t.Id, "a", new TypeRef.Primitive(PrimitiveKind.I64), offset: 0);
+        var b = ModelTestBuilders.Field(t.Id, "b", new TypeRef.Primitive(PrimitiveKind.I64), offset: 8);
+        var c = ModelTestBuilders.Field(t.Id, "c", new TypeRef.Primitive(PrimitiveKind.I64), offset: 16);
+        var d = ModelTestBuilders.Field(t.Id, "d", new TypeRef.Primitive(PrimitiveKind.I64), offset: 24);
+        var e = ModelTestBuilders.Field(t.Id, "e", new TypeRef.Primitive(PrimitiveKind.U16), offset: 32);
+        t = t with { Fields = [a.Id, b.Id, c.Id, d.Id, e.Id] };
+
+        var model = new SymbolModel(ModelTestBuilders.Provenance(), [image], [t], [], [a, b, c, d, e], [], []);
+        var ctx = BuildContext(model, out _);
+
+        var text = EmitOne(ctx, t.Id);
+        Assert.Contains("a: i64 align(1), // +0x00", text, StringComparison.Ordinal);
+        Assert.Contains("b: i64 align(1), // +0x08", text, StringComparison.Ordinal);
+        Assert.Contains("c: i64 align(1), // +0x10", text, StringComparison.Ordinal);
+        Assert.Contains("d: i64 align(1), // +0x18", text, StringComparison.Ordinal);
+        Assert.Contains("e: u16 align(1), // +0x20", text, StringComparison.Ordinal);
     }
 
     [Fact]

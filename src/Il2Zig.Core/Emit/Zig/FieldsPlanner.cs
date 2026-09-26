@@ -256,9 +256,8 @@ public static class FieldsPlanner
     {
         entries.Sort((a, b) => a.Offset != b.Offset ? a.Offset.CompareTo(b.Offset) : a.Owner.Id.Value.CompareTo(b.Owner.Id.Value));
 
-        var slots = new List<FieldSlot>();
+        var kept = new List<PlannedField>(entries.Count);
         var cursor = 0;
-
         foreach (var e in entries)
         {
             if (e.Offset < cursor)
@@ -270,14 +269,48 @@ public static class FieldsPlanner
                 continue;
             }
 
+            kept.Add(e);
+            cursor = e.Offset + e.Size;
+        }
+
+        // Doc 07 §7's warning generalised: IL2CPP's own field layout does not always pad a value
+        // type's *own* trailing bytes up to a multiple of its widest field's alignment the way a
+        // real C/C++ (and Zig extern struct) compiler would — found for real embedding
+        // RPGLibrary.Map.TileData+Data (4 u64 + 1 u16 = 34 bytes, InstanceSize 16+34, no trailing
+        // pad) inside RPGLibrary.Map.TileData inside TerrainTile: Zig's own @sizeOf naturally rounds
+        // a struct with a u64 field up to a multiple of 8, giving 40 instead of the real 34 and
+        // cascading a wrong @sizeOf all the way up through every type that embeds it by value. If
+        // the struct's natural (Zig-computed) alignment does not evenly divide its metadata-declared
+        // total size, every field is forced `align(1)`. S-5 found a single `align(1)` field drops a
+        // containing struct's `@alignOf` to 1 *only when that field was itself the one driving the
+        // container's maximum* — with several fields tied for the max (four `u64`s here),
+        // `align(1)` on just the last one leaves the others still setting that same maximum and
+        // `@sizeOf` keeps rounding up regardless (confirmed the hard way: a last-field-only version
+        // of this fix still failed on `RPGLibrary.Map.TileData+Data` against real Ethyrial). Every
+        // field is the only version that is unconditionally correct; the cost is a redundant
+        // annotation on a field that didn't individually need it, which — per the per-field
+        // `align(1)` case just below — is always safe, never wrong.
+        var maxAlign = 1;
+        foreach (var e in kept)
+        {
+            maxAlign = Math.Max(maxAlign, e.Alignment);
+        }
+
+        var forceAlign1 = kept.Count > 0 && totalSize % maxAlign != 0;
+
+        var slots = new List<FieldSlot>();
+        cursor = 0;
+        foreach (var e in kept)
+        {
             if (e.Offset > cursor)
             {
                 slots.Add(Padding(cursor, e.Offset - cursor));
             }
 
+            var align1 = forceAlign1 || e.Offset % Math.Max(1, e.Alignment) != 0;
             slots.Add(new FieldSlot(
                 e.Offset, e.Size, IsPadding: false, e.Field, e.EmitName, e.TypeExprText, e.TypeNote,
-                e.Offset % Math.Max(1, e.Alignment) != 0, e.Owner, e.Inherited, e.Renamed, null));
+                align1, e.Owner, e.Inherited, e.Renamed, null));
             cursor = e.Offset + e.Size;
         }
 

@@ -407,6 +407,29 @@ pub const Fields = extern struct {
 > now green. Left as a cautionary example in this doc, not scrubbed from the history, because it's a
 > concrete illustration of why "wrong is worse than missing" applies to *emitter-internal* shortcuts
 > too, not only to metadata gaps.
+>
+> **Second correction, same session, same mechanism, one layer deeper.** Fixing the above did not
+> fully clear `zig build verify`: `RPGLibrary.Map.TileData+Data` (4 `u64` fields + 1 `u16` = 34
+> bytes; `InstanceSize` 16+34, no trailing pad in the metadata) itself failed a `@sizeOf` assertion
+> (expected 34, found 40) — and that wrong size then cascaded into every type embedding it by value
+> (`RPGLibrary.Map.TileData`, then `TerrainTile`/`RPGLibrary.Map.TileAt`/`ClientTile` embedding
+> *that*, and unrelated large types elsewhere in the tree with the same field-mix shape). The cause:
+> a plain Zig `extern struct` containing a `u64` field always rounds its own `@sizeOf` up to a
+> multiple of 8, but IL2CPP's real, compiled layout for this particular struct does not carry that
+> trailing pad — `InstanceSize` reports the tight 34 bytes, and every field offset inside it is
+> already correct and non-overlapping, so this is a real, legitimate shape, not corrupt metadata.
+> `LayOut` (`FieldsPlanner.cs`) now computes the struct's own natural max alignment (over every kept
+> field, via the same `AlignmentOf`) and, whenever the metadata's `totalSize` is not a multiple of
+> it, forces `align(1)` on **every** field, not only the misaligned ones. A first attempt forced it
+> onto only the struct's *last* field, reasoning from S-5 that one `align(1)` field drops the whole
+> container's `@alignOf` to 1 — but S-5's own text already qualifies that: it holds only when that
+> field was itself the one setting the maximum. `TileData+Data` has four fields tied for the
+> maximum (all `u64`), so `align(1)` on the last field alone (a `u16`) left the other three still
+> setting it, and `@sizeOf` kept rounding up — confirmed failing against real Ethyrial before
+> switching to "every field". The cost of "every field" over a more surgical fix is a redundant
+> `align(1)` on fields that did not individually need it; per the field-level case above, that is
+> always safe, never wrong. All 6,226 `--preset game` layout tests pass after this fix (verified by
+> re-running `zig build verify` against a fresh emit, real Ethyrial, after landing it).
 
 ### 4.5 Field encoding rules
 
