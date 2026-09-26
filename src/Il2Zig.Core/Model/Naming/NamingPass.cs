@@ -181,7 +181,8 @@ public static class NamingPass
 
         var resolved = NameCollisionResolver.Resolve(
             memberEntries.Select(m => m.Candidate).ToArray(),
-            alreadyTaken: ZigIdentifiers.ReservedMemberNames);
+            alreadyTaken: ZigIdentifiers.ReservedMemberNames,
+            isReserved: ZigIdentifiers.HasGeneratedLocalPrefix);
 
         for (var i = 0; i < memberEntries.Count; i++)
         {

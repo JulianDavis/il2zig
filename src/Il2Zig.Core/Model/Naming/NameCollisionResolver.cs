@@ -17,8 +17,18 @@ public static class NameCollisionResolver
     /// whether it differs from the candidate (a "rename" for <c>symbols.map</c>/diagnostics
     /// purposes).
     /// </summary>
+    /// <param name="candidates">The proposed name for each entry, in stable-id order.</param>
+    /// <param name="alreadyTaken">Seeds the taken set with fixed names that never move.</param>
+    /// <param name="isReserved">Optional: names that can <em>never</em> be assigned even if nothing
+    /// else has taken them yet — e.g. the whole <c>__il2zig</c>-prefixed namespace
+    /// (<see cref="ZigIdentifiers.IsReservedMemberName"/>). Unlike <paramref name="alreadyTaken"/>,
+    /// which is a fixed, enumerable set, this covers an open-ended family of names (a prefix), so a
+    /// candidate matching it is escalated by the same <c>_</c>/<c>_N</c> suffix rule immediately,
+    /// without ever being assigned as-is.</param>
     public static (string Name, bool Renamed)[] Resolve(
-        IReadOnlyList<string> candidates, IEnumerable<string>? alreadyTaken = null)
+        IReadOnlyList<string> candidates,
+        IEnumerable<string>? alreadyTaken = null,
+        Func<string, bool>? isReserved = null)
     {
         var taken = new HashSet<string>(alreadyTaken ?? [], StringComparer.Ordinal);
         var result = new (string Name, bool Renamed)[candidates.Count];
@@ -26,7 +36,7 @@ public static class NameCollisionResolver
         for (var i = 0; i < candidates.Count; i++)
         {
             var candidate = candidates[i];
-            var resolved = ResolveOne(candidate, taken);
+            var resolved = ResolveOne(candidate, taken, isReserved);
             taken.Add(resolved);
             result[i] = (resolved, !string.Equals(resolved, candidate, StringComparison.Ordinal));
         }
@@ -34,8 +44,19 @@ public static class NameCollisionResolver
         return result;
     }
 
-    private static string ResolveOne(string candidate, HashSet<string> taken)
+    private static string ResolveOne(string candidate, HashSet<string> taken, Func<string, bool>? isReserved)
     {
+        if (isReserved?.Invoke(candidate) ?? false)
+        {
+            // A candidate matching a *prefix* family (e.g. every "__il2zig..." name) can never be
+            // escalated by appending "_"/"_N" — the result would still start with the same reserved
+            // prefix and match `isReserved` again, looping forever. Break out of the family up front
+            // by prepending "_": "__il2zig_k" -> "___il2zig_k", which no longer starts with
+            // "__il2zig" (its 3rd character is "_", not "i"), so every check below is a normal,
+            // terminating collision resolution against `taken` from here on.
+            candidate = "_" + candidate;
+        }
+
         if (taken.Add(candidate))
         {
             // Add already reserved it; undo so the shared codepath below re-adds the final choice.
