@@ -282,7 +282,7 @@ development machine.
 | Type kinds | Class 12,957 · Struct 3,965 · Enum 2,304 · Interface 941 · Delegate 832 |
 | Method kinds | Ordinary 81,477 · Getter 25,177 · Constructor 15,086 · Setter 9,297 · StaticConstructor 2,384 · Operator 1,186 · EventAccessor 1,010 |
 | Methods with an `Rva` | 119,263 (the same set M2 resolved); `MethodSymbol.Rva` matches Il2CppInspectorRedux on all 100 rows of `ethyrial-method-rvas.tsv` |
-| `RequiresRealMethodInfo` | 46,180 / 135,617 (generic method, generic declaring type, or an RVA shared with another method; the `unresolvedVirtualCallPointers` criterion is not implemented yet) |
+| `RequiresRealMethodInfo` | 12,275 / 135,617 (generic method or generic declaring type; the `unresolvedVirtualCallPointers` criterion is not implemented yet). The earlier count of 46,180 also flagged methods that share an RVA; M4 dropped that rule because all 4,340 shared groups are linker-folded non-generic code (doc 06 §5) |
 | `NamingPass` | ~0.9 s; 826 renames: 692 image-prefix, 134 `_`/`_N` suffix (0.054% of 246,836 symbols, under IL2241's 0.1%) |
 | `FilterPass` Full / LayoutOnly | `game` 7,343 / 768 · `minimal` 6,306 / 190 · `all` 20,999 / 0 |
 | `symbols.json` | ~196 MiB; write + read ~6 s; lossless round trip (deep-equal) |

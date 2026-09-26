@@ -244,56 +244,32 @@ public class RealGameSymbolModelBuilderTests(EthyrialModelFixture fixture, ITest
     }
 
     /// <summary>
-    /// I-5 narrowing (doc 06 §5's correction, coordinator review M4 round 2): reports, on real
-    /// Ethyrial, how many shared-RVA groups are all-non-generic vs. all-generic vs. mixed, and the
-    /// resulting <see cref="MethodSymbol.RequiresRealMethodInfo"/> count next to what the old,
-    /// unconditional "any RVA duplicate" rule would have flagged (recomputed here independently of
-    /// production code, from the model's own already-narrowed <c>Rva</c>/<c>RequiresRealMethodInfo</c>
-    /// fields, purely for the side-by-side number). On this game, every one of the 4,340 shared-RVA
-    /// groups turned out to be all-non-generic (0 all-generic, 0 mixed) — i.e. the old rule was
-    /// flagging thousands of methods (mostly trivial folded stubs: empty `Update()` overrides,
-    /// one-field getters/setters) that never read `MethodInfo*` at all.
+    /// I-5 (doc 06 §5's correction): the facts behind dropping the RVA-sharing criterion. No
+    /// generic method or method on a generic type has an RVA, so every shared-RVA group is
+    /// linker-folded non-generic code, and <see cref="MethodSymbol.RequiresRealMethodInfo"/> is
+    /// exactly "generic method or generic declaring type". Also prints what the old rule
+    /// (anything with a shared RVA was flagged too) would have counted.
     /// </summary>
     [SkippableFact]
-    public void Build_RealEthyrial_SharedRvaNarrowing_ReportsBeforeAfterCounts()
+    public void Build_RealEthyrial_SharedRvasAreAllNonGeneric_FlagIsGenericOnly()
     {
         SkipIfRealGameMissing();
         var model = fixture.Get().Model;
 
-        bool IsGenericOrGenericType(MethodSymbol m)
-        {
-            var t = model.Types.First(x => x.Id == m.DeclaringType);
-            return m.GenericParameters.Length > 0 || t.GenericParameters.Length > 0;
-        }
+        var genericTypeIds = model.Types.Where(t => t.GenericParameters.Length > 0).Select(t => t.Id).ToHashSet();
+        bool IsGenericOrGenericType(MethodSymbol m) => m.GenericParameters.Length > 0 || genericTypeIds.Contains(m.DeclaringType);
 
-        var sharedGroups = model.Methods.Where(m => m.Rva is not null)
-            .GroupBy(m => m.Rva!.Value).Where(g => g.Count() > 1).ToList();
-        var allNonGeneric = sharedGroups.Count(g => g.All(m => !IsGenericOrGenericType(m)));
-        var allGeneric = sharedGroups.Count(g => g.All(IsGenericOrGenericType));
-        var mixed = sharedGroups.Count - allNonGeneric - allGeneric;
+        var sharedRvas = model.Methods.Where(m => m.Rva is not null)
+            .GroupBy(m => m.Rva!.Value).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var genericCount = model.Methods.Count(IsGenericOrGenericType);
+        var flaggedCount = model.Methods.Count(m => m.RequiresRealMethodInfo);
+        var oldRuleCount = model.Methods.Count(m => IsGenericOrGenericType(m) || (m.Rva is { } rva && sharedRvas.Contains(rva)));
 
-        var genericOnlyCount = model.Methods.Count(IsGenericOrGenericType);
-        var afterCount = model.Methods.Count(m => m.RequiresRealMethodInfo);
-        // The old, unconditional rule: flag every member of every shared-RVA group, generic or not.
-        var beforeCount = model.Methods.Count(m => IsGenericOrGenericType(m)
-            || (m.Rva is { } rva && sharedGroups.Any(g => g.Key == rva)));
+        output.WriteLine($"shared-RVA groups: {sharedRvas.Count:N0}; RequiresRealMethodInfo {flaggedCount:N0} "
+            + $"(old any-shared-RVA rule: {oldRuleCount:N0})");
 
-        output.WriteLine($"shared-RVA groups: {sharedGroups.Count:N0} (all-non-generic {allNonGeneric:N0}, all-generic {allGeneric:N0}, mixed {mixed:N0})");
-        output.WriteLine($"RequiresRealMethodInfo: generic-method-or-type alone {genericOnlyCount:N0}; "
-            + $"before narrowing (any shared RVA) {beforeCount:N0}; after narrowing {afterCount:N0}");
-
-        // The narrowed criterion can only ever ADD methods already covered by the generic
-        // criterion (see BuildSharedRvaSet's doc comment: an "all generic" group's members are, by
-        // definition, all individually generic already) -- so "after" must equal "generic alone"
-        // whenever every real shared-RVA group is all-non-generic, as it is on this game today.
-        // If a future game update introduces a genuinely all-generic shared group, this equality
-        // would legitimately break -- that's real signal, not a flaky test, so this assertion is
-        // intentionally exact rather than a >= tolerance.
-        if (allGeneric == 0)
-        {
-            Assert.Equal(genericOnlyCount, afterCount);
-        }
-
-        Assert.True(afterCount <= beforeCount, "narrowing must never flag more methods than the old rule did");
+        Assert.DoesNotContain(model.Methods, m => m.Rva is not null && IsGenericOrGenericType(m));
+        Assert.All(model.Methods, m => Assert.Equal(IsGenericOrGenericType(m), m.RequiresRealMethodInfo));
+        Assert.Equal(genericCount, flaggedCount);
     }
 }

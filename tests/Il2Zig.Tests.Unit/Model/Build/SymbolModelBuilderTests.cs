@@ -256,10 +256,9 @@ public class SymbolModelBuilderTests
     [Fact]
     public void Build_Fixture_SharedRvaAllNonGeneric_DoesNotFlagRequiresRealMethodInfo()
     {
-        // Coordinator review (M4 round 2): a shared-RVA group where every member is an ordinary,
-        // non-generic method (COMDAT folding of two trivial empty methods, say) does not need
-        // MethodInfo* on that basis alone -- neither M1 nor M2 needs it, unlike this test's
-        // pre-narrowing expectation (both true). M3 stays a control: a different, unshared RVA.
+        // Two non-generic methods on one RVA are linker-folded identical code, not shared generic
+        // code (doc 06 §5's correction), so sharing an RVA flags neither. M3 is a control with an
+        // unshared RVA.
         var fx = new FixtureBuilder(schema: "v39")
             .Image("Assembly-CSharp.dll", img => img
                 .Type("Game", "A", t => t
@@ -285,37 +284,11 @@ public class SymbolModelBuilderTests
     }
 
     [Fact]
-    public void Build_Fixture_SharedRvaAllGeneric_StillFlagsRequiresRealMethodInfo()
+    public void Build_Fixture_SharedRvaMixed_FlagsOnlyTheGenericTypeMember()
     {
-        // A shared-RVA group whose every member is itself generic (or declared on a generic type)
-        // keeps the flag -- both members already need MethodInfo* individually via the
-        // generic-method/generic-type criterion; the point of this test is that BuildSharedRvaSet's
-        // "all generic" check doesn't accidentally exclude a legitimately-shared generic group.
-        var fx = new FixtureBuilder(schema: "v39")
-            .Image("Assembly-CSharp.dll", img => img
-                .Type("Game", "Box", t => t
-                    .AsGenericType()
-                    .Field("a", Prim.Int32, offset: 0x10)
-                    .Method("Get", Prim.Void, rva: 0x7000))
-                .Type("Game", "Wrapper", t => t
-                    .AsGenericType()
-                    .Field("b", Prim.Int32, offset: 0x10)
-                    .Method("Get", Prim.Void, rva: 0x7000))) // same RVA, both generic-type methods.
-            .Build();
-        var (model, _) = BuildModel(fx);
-
-        Assert.All(model.Methods.Where(m => m.Name == "Get"), m => Assert.True(m.RequiresRealMethodInfo));
-    }
-
-    [Fact]
-    public void Build_Fixture_SharedRvaMixed_DoesNotFlagTheNonGenericMember()
-    {
-        // The exact case the narrowing rule is about: a generic method and a non-generic one folded
-        // onto the same RVA (their bodies happen to be byte-identical). The non-generic member's own
-        // flag comes only from RVA-sharing (it isn't itself generic and its type isn't generic), and
-        // the group is not "all generic" (one member isn't), so it must NOT be flagged -- the folded
-        // body is that member's, non-generic, body, so it cannot read MethodInfo* either. The generic
-        // member stays flagged regardless, via the ordinary generic-method criterion.
+        // Real IL2CPP output never gives a generic definition an RVA (doc 06 §5), but the flag must
+        // not depend on that: Container.Peek is flagged for its generic declaring type, and
+        // Plain.Peek is not flagged just because it shares Container.Peek's RVA.
         var fx = new FixtureBuilder(schema: "v39")
             .Image("Assembly-CSharp.dll", img => img
                 .Type("Game", "Container", t => t
@@ -331,8 +304,8 @@ public class SymbolModelBuilderTests
         var containerPeek = model.Methods.Single(m => m.Name == "Peek" && model.Types.Single(t => t.Id == m.DeclaringType).Name == "Container");
         var plainPeek = model.Methods.Single(m => m.Name == "Peek" && model.Types.Single(t => t.Id == m.DeclaringType).Name == "Plain");
 
-        Assert.True(containerPeek.RequiresRealMethodInfo); // generic type -- flagged regardless of RVA sharing.
-        Assert.False(plainPeek.RequiresRealMethodInfo); // non-generic, and the group isn't all-generic.
+        Assert.True(containerPeek.RequiresRealMethodInfo);
+        Assert.False(plainPeek.RequiresRealMethodInfo);
     }
 
     [Fact]

@@ -90,7 +90,7 @@ the source, which is exactly what you want when correlating with a disassembler.
 Reference-typed fields and returns are `?*T`, because managed references really are nullable and
 forcing the unwrap catches real bugs at the point they're introduced.
 
-Where `RequiresRealMethodInfo` is set — generic methods, methods on generic types, shared code —
+Where `RequiresRealMethodInfo` is set — generic methods and methods on generic types, i.e. shared generic code —
 the wrapper takes `method: *const MethodInfo` as a **required, non-optional** parameter
 ([doc 07 §5.4](../07-zig-emitter.md#54-when-methodinfo-must-be-real)). Passing null there
 dereferences into the RGCTX and crashes somewhere unhelpful. Making it a compile error instead is
