@@ -32,9 +32,11 @@ namespace Il2Zig.Core.Model.Build;
 /// </para>
 /// <para>
 /// <see cref="MethodSymbol.RequiresRealMethodInfo"/> (I-5, doc 06 §5) implements two of its three
-/// criteria: generic method/generic declaring type, and RVA sharing (one grouping pass,
-/// <see cref="BuildSharedRvaSet"/>). The third — "resolved through
-/// <c>unresolvedVirtualCallPointers</c>" — needs data this milestone does not decode; it is
+/// criteria: generic method/generic declaring type, and RVA sharing — narrowed (M4 round 2
+/// coordinator review) to only the shared-RVA groups whose every member is itself generic or
+/// declared on a generic type (one grouping pass, <see cref="BuildSharedRvaSet"/>; see its own doc
+/// comment and doc 06 §5's correction note for the evidence). The third criterion — "resolved
+/// through <c>unresolvedVirtualCallPointers</c>" — needs data this milestone does not decode; it is
 /// deliberately NOT approximated. Getting <see cref="MethodSymbol.RequiresRealMethodInfo"/> wrong
 /// in the "false negative" direction is a crash bug in generated code, so leaving a criterion out
 /// entirely (documented) is safer than guessing at it.
@@ -680,23 +682,53 @@ public static class SymbolModelBuilder
     /// <summary>I-5's RVA-sharing criterion: one pass over every method with code, grouping by RVA
     /// — an RVA claimed by more than one method DEFINITION means the compiled body is shared
     /// generic code (doc 06 §5).</summary>
+    /// <summary>
+    /// I-5 (doc 06 §5), narrowed by coordinator review (M4 round 2): a method definition's compiled
+    /// code address being shared with another definition (MSVC/IL2CPP COMDAT-folds identical machine
+    /// code) is <b>not</b>, on its own, evidence that the shared body needs a real
+    /// <c>MethodInfo*</c>. Shared generic code reaches its RGCTX through that pointer (doc 01 §5.2),
+    /// but a non-generic method on a non-generic type never does — so if a shared-RVA group contains
+    /// <i>any</i> such member, the folded body is that member's body, and nothing in the group needs
+    /// <c>MethodInfo*</c> on account of RVA-sharing alone (a genuinely generic member of the same
+    /// group is still flagged, just by the ordinary generic-method/generic-type criterion, computed
+    /// independently of this set — see the call site in <see cref="Build"/>). This returns only the
+    /// shared RVAs whose <i>every</i> member is itself generic or declared on a generic type,
+    /// confirmed against real Ethyrial evidence (see doc 06 §5's correction note) both by disassembly
+    /// (every sampled shared, all-non-generic body was a trivial stub — an empty `ret`, a one-field
+    /// getter/setter, a constant-return, or a lazy-init check — none referencing more than their own
+    /// declared parameters) and by the fact that, on that game, all 4,340 shared-RVA groups turned
+    /// out to be all-non-generic (zero all-generic, zero mixed), so the old unconditional rule was
+    /// flagging thousands of trivial folded methods that never touch a `MethodInfo*` at all.
+    /// </summary>
     private static HashSet<ulong> BuildSharedRvaSet(ResolvedImage resolved, MetadataFile metadata)
     {
-        var countByRva = new Dictionary<ulong, int>();
-        for (var i = 0; i < metadata.Methods.Length; i++)
+        var typeDefs = metadata.TypeDefinitions;
+        var isGenericByRva = new Dictionary<ulong, (int Count, bool AllGeneric)>();
+
+        for (var i = 0; i < typeDefs.Length; i++)
         {
-            if (resolved.GetMethodVa(i) is ulong rva)
+            var t = typeDefs[i];
+            var declaringTypeIsGeneric = t.GenericContainerIndex != -1;
+            for (var j = 0; j < t.MethodCount; j++)
             {
-                countByRva[rva] = countByRva.GetValueOrDefault(rva) + 1;
+                var globalIndex = t.MethodStart + j;
+                if (resolved.GetMethodVa(globalIndex) is not ulong va)
+                {
+                    continue;
+                }
+
+                var isGeneric = metadata.Methods[globalIndex].GenericContainerIndex != -1 || declaringTypeIsGeneric;
+                var (count, allGeneric) = isGenericByRva.GetValueOrDefault(va, (0, true));
+                isGenericByRva[va] = (count + 1, allGeneric && isGeneric);
             }
         }
 
         var shared = new HashSet<ulong>();
-        foreach (var (rva, count) in countByRva)
+        foreach (var (va, (count, allGeneric)) in isGenericByRva)
         {
-            if (count > 1)
+            if (count > 1 && allGeneric)
             {
-                shared.Add(rva);
+                shared.Add(va);
             }
         }
 
