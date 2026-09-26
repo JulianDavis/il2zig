@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -85,20 +86,20 @@ public static class CSharpSignatures
                 sb.Append(TypeName(invoke.ReturnType, ctx));
                 sb.Append(' ');
                 sb.Append(SimpleTypeName(type));
-                AppendGenericParams(sb, type);
+                AppendGenericParams(sb, type, ctx);
                 AppendParameterList(sb, invoke.Parameters, ctx);
                 return sb.ToString();
             }
 
             // No Invoke found (should not happen for a real delegate type) — name only.
             sb.Append(SimpleTypeName(type));
-            AppendGenericParams(sb, type);
+            AppendGenericParams(sb, type, ctx);
             sb.Append("(...)");
             return sb.ToString();
         }
 
         sb.Append(SimpleTypeName(type));
-        AppendGenericParams(sb, type);
+        AppendGenericParams(sb, type, ctx);
 
         if (type.Kind == TypeKind.Enum)
         {
@@ -354,8 +355,14 @@ public static class CSharpSignatures
                     return "?";
                 }
 
-                var baseName = QualifiedTypeName(open, ctx);
-                return baseName + "<" + string.Join(", ", gi.Arguments.Select(a => TypeName(a, ctx))) + ">";
+                // Nullable<X> is spelled X? in C# source, like string/object/decimal get their
+                // keyword alias above (golden-test gap: Nullable<T>.Box(T? o)).
+                if (IsSystemNullable(open) && gi.Arguments.Length == 1)
+                {
+                    return TypeName(gi.Arguments[0], ctx) + "?";
+                }
+
+                return QualifiedGenericName(open, gi.Arguments, ctx);
             }
 
             case TypeRef.GenericParameter g:
@@ -750,17 +757,28 @@ public static class CSharpSignatures
         return sb.ToString();
     }
 
-    private static void AppendGenericParams(StringBuilder sb, TypeSymbol type)
+    /// <summary>A type declaration's own generic parameters. A type nested in a generic type
+    /// re-declares every enclosing type's parameters as its own leading ones (ECMA-335 II.10.7.1),
+    /// but C# source declares only the new ones: <c>struct Enumerator</c> inside <c>List&lt;T&gt;</c>,
+    /// never <c>struct Enumerator&lt;T&gt;</c>.</summary>
+    private static void AppendGenericParams(StringBuilder sb, TypeSymbol type, EmitContext ctx)
     {
-        if (type.GenericParameters.Length == 0)
+        var inherited = InheritedGenericParamCount(type, ctx);
+        var own = type.GenericParameters.OrderBy(g => g.Index).Skip(inherited).ToList();
+        if (own.Count == 0)
         {
             return;
         }
 
-        sb.Append('<').Append(string.Join(", ", type.GenericParameters.OrderBy(g => g.Index).Select(g => g.Name))).Append('>');
+        sb.Append('<').Append(string.Join(", ", own.Select(g => g.Name))).Append('>');
     }
 
-    private static void AppendGenericParams(StringBuilder sb, System.Collections.Immutable.ImmutableArray<GenericParam> gps)
+    private static int InheritedGenericParamCount(TypeSymbol type, EmitContext ctx) =>
+        type.DeclaringType is { } declId && ctx.TryType(declId) is { } declaring
+            ? declaring.GenericParameters.Length
+            : 0;
+
+    private static void AppendGenericParams(StringBuilder sb, ImmutableArray<GenericParam> gps)
     {
         if (gps.Length == 0)
         {
@@ -792,6 +810,26 @@ public static class CSharpSignatures
         return QualifiedTypeName(declaring, ctx) + "." + name;
     }
 
+    /// <summary>A generic instance as used at a reference site, with each type argument printed on
+    /// the segment whose type declared that parameter: a nested type's leading arguments belong to
+    /// its enclosing types (see <see cref="AppendGenericParams(StringBuilder, TypeSymbol, EmitContext)"/>),
+    /// so <c>List`1+Enumerator</c> instantiated with <c>[T]</c> is <c>List&lt;T&gt;.Enumerator</c>,
+    /// not <c>List.Enumerator&lt;T&gt;</c>.</summary>
+    private static string QualifiedGenericName(TypeSymbol type, ImmutableArray<TypeRef> args, EmitContext ctx)
+    {
+        var prefix = string.Empty;
+        var inherited = 0;
+        if (type.DeclaringType is { } declId && ctx.TryType(declId) is { } declaring)
+        {
+            inherited = Math.Min(declaring.GenericParameters.Length, args.Length);
+            prefix = QualifiedGenericName(declaring, args[..inherited], ctx) + ".";
+        }
+
+        var name = prefix + SimpleTypeName(type);
+        var own = args[inherited..];
+        return own.Length == 0 ? name : name + "<" + string.Join(", ", own.Select(a => TypeName(a, ctx))) + ">";
+    }
+
     /// <summary>True when <paramref name="method"/>'s return type or any parameter type mentions a
     /// pointer anywhere (through a <c>ref</c>/<c>out</c>/<c>in</c> wrapper too) — the C# source-level
     /// signal for the <c>unsafe</c> modifier. Structural, not a metadata flag: IL/metadata has no
@@ -808,6 +846,9 @@ public static class CSharpSignatures
 
     private static bool IsSystemDecimal(TypeSymbol t) =>
         t.Namespace == "System" && t.Name == "Decimal" && t.DeclaringType is null;
+
+    private static bool IsSystemNullable(TypeSymbol t) =>
+        t.Namespace == "System" && t.Name == "Nullable`1" && t.DeclaringType is null;
 
     private static bool IsSystemObjectOrValueType(TypeId id, EmitContext ctx) =>
         ctx.TryType(id) is { } t && t.DeclaringType is null &&

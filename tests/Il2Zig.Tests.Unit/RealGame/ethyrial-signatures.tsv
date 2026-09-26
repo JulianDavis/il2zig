@@ -1044,3 +1044,11 @@ UnityEngine.Transform	Method	set_hasChanged_Injected	private static void set_has
 UnityEngine.Transform	Method	GetChild_Injected	private static nint GetChild_Injected(nint _unity_self, int index)
 RPGLibrary.Rarities	Type		public enum Rarities
 System.Action	Type		public delegate void Action()
+# Hand-written from C# source spelling, not Redux (its dump on this machine no longer covers
+# mscorlib's Nullable/List): the rows first dropped for the Nullable<T>->T? alias and the
+# nested-type-of-generic-type (List<T>.Enumerator) gaps, closed in M4.
+System.Nullable`1	Method	Box	private static object Box(T? o)
+System.Nullable`1	Method	Unbox	private static T? Unbox(object o)
+System.Nullable`1	Method	UnboxExact	private static T? UnboxExact(object o)
+System.Collections.Generic.List`1	Method	GetEnumerator	public List<T>.Enumerator GetEnumerator()
+System.Collections.Generic.List`1+Enumerator	Type		public struct Enumerator : IEnumerator<T>, IDisposable, IEnumerator

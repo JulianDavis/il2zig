@@ -926,6 +926,13 @@ and it's the highest-visibility code in the emitter.
 > for the complete list. It found two further, smaller bugs beyond the four modifier rules above:
 > `System.Decimal` had no `decimal` keyword alias (only `String`/`Object` were special-cased per this
 > section's own §1.4 note), and — the `unsafe` finding above came from this same run.
+>
+> **Closed later in M4:** two gaps the golden file first dropped rows for. A `GenericInstance` of
+> `System.Nullable<T>` prints as `X?` (`Nullable<T>.Box(T? o)`). A nested type of a generic type
+> re-declares its enclosing types' generic parameters as its own leading ones in metadata
+> (ECMA-335 II.10.7.1); the printer now puts those arguments on the enclosing segment at a use site
+> (`List<T>.Enumerator`, `Outer<int>.Inner<bool>`) and omits them from the nested declaration
+> (`struct Enumerator`, not `struct Enumerator<T>`).
 
 ## 9. Determinism & formatting
 

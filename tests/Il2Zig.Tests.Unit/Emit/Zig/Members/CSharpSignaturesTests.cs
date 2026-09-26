@@ -120,6 +120,66 @@ public class CSharpSignaturesTests
     }
 
     [Fact]
+    public void NullableInstance_UseSite_PrintsQuestionMark()
+    {
+        var nullable = Type("mscorlib.dll", "System", "Nullable`1", "System_Nullable_1", kind: TypeKind.Struct) with
+        {
+            GenericParameters = [new GenericParam(0, "T", default)],
+        };
+        var ctx = Ctx(nullable);
+
+        Assert.Equal("int?", CSharpSignatures.TypeName(new TypeRef.GenericInstance(nullable.Id, [Int32T]), ctx));
+        Assert.Equal("T?", CSharpSignatures.TypeName(new TypeRef.GenericInstance(nullable.Id, [new TypeRef.GenericParameter(0, false, "T")]), ctx));
+        Assert.Equal("int?[]", CSharpSignatures.TypeName(new TypeRef.SzArray(new TypeRef.GenericInstance(nullable.Id, [Int32T])), ctx));
+    }
+
+    [Fact]
+    public void NullableNamedTypeOutsideSystem_IsNotAliased()
+    {
+        var nullable = Type("Game.dll", "Game", "Nullable`1", "Game_Nullable_1", kind: TypeKind.Struct);
+        var ctx = Ctx(nullable);
+
+        Assert.Equal("Nullable<int>", CSharpSignatures.TypeName(new TypeRef.GenericInstance(nullable.Id, [Int32T]), ctx));
+    }
+
+    [Fact]
+    public void NestedTypeOfGenericType_UseSite_PutsOuterArgumentsOnOuterSegment()
+    {
+        var t = new GenericParam(0, "T", default);
+        var list = Type("mscorlib.dll", "System.Collections.Generic", "List`1", "System_Collections_Generic_List_1") with
+        {
+            GenericParameters = [t],
+        };
+        var enumerator = Type("mscorlib.dll", "System.Collections.Generic", "Enumerator", "System_Collections_Generic_List_1_Enumerator",
+            kind: TypeKind.Struct, declaringType: list.Id, attributes: TypeAttributes.NestedPublic) with
+        {
+            GenericParameters = [t],
+        };
+        var ctx = Ctx(list, enumerator);
+
+        Assert.Equal("List<int>.Enumerator", CSharpSignatures.TypeName(new TypeRef.GenericInstance(enumerator.Id, [Int32T]), ctx));
+        Assert.Equal("public struct Enumerator", CSharpSignatures.OfType(enumerator, ctx));
+    }
+
+    [Fact]
+    public void GenericNestedInGenericType_SplitsArgumentsBetweenSegments()
+    {
+        // class Outer<K> { class Inner<V> { } } -- Inner`1's metadata params are [K, V].
+        var outer = Type("Game.dll", "Game", "Outer`1", "Game_Outer_1") with
+        {
+            GenericParameters = [new GenericParam(0, "K", default)],
+        };
+        var inner = Type("Game.dll", "Game", "Inner`1", "Game_Outer_1_Inner_1", declaringType: outer.Id, attributes: TypeAttributes.NestedPublic) with
+        {
+            GenericParameters = [new GenericParam(0, "K", default), new GenericParam(1, "V", default)],
+        };
+        var ctx = Ctx(outer, inner);
+
+        Assert.Equal("Outer<int>.Inner<bool>", CSharpSignatures.TypeName(new TypeRef.GenericInstance(inner.Id, [Int32T, BoolT]), ctx));
+        Assert.Equal("public class Inner<V>", CSharpSignatures.OfType(inner, ctx));
+    }
+
+    [Fact]
     public void Array_And_Pointer_And_MultiDimArray()
     {
         var ctx = Ctx();

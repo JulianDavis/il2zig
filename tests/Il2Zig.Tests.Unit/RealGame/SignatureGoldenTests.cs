@@ -74,12 +74,7 @@ namespace Il2Zig.Tests.Unit.RealGame;
 /// calls out for <c>params</c>). A handful of individual rows were dropped for narrower, one-off
 /// reasons (a generic explicit interface implementation whose dotted metadata name doesn't reduce
 /// to Redux's short form by simple suffix matching; two float-literal constants where the metadata's
-/// raw IEEE754 value and Redux's rounded source literal legitimately disagree; <c>Nullable&lt;T&gt;</c>'s
-/// <c>Box</c>/<c>Unbox</c>/<c>UnboxExact</c>, where real C# spells a boxed <c>Nullable&lt;T&gt;</c>
-/// parameter as <c>T?</c> and this printer has no such alias for a <see cref="TypeRef.GenericInstance"/>
-/// of <c>System.Nullable&lt;T&gt;</c> the way it does for <see cref="TypeRef.Definition"/>
-/// string/object/decimal; <c>List&lt;T&gt;.GetEnumerator</c>, where the nested <c>Enumerator</c>
-/// struct's own generic-parameter list incorrectly echoes the outer type's <c>T</c>; and two
+/// raw IEEE754 value and Redux's rounded source literal legitimately disagree; and two
 /// <c>Type</c> rows, <c>System.String</c> and <c>List&lt;T&gt;</c>, whose real C# source lists only
 /// the non-redundant interfaces — <c>IEnumerable&lt;char&gt;</c> implies <c>IEnumerable</c>, so real
 /// source omits it, while our <c>Interfaces</c> field is metadata's full, non-minimised list — full
@@ -98,6 +93,13 @@ namespace Il2Zig.Tests.Unit.RealGame;
 /// <see cref="CSharpSignatures"/> bugs: the missing <c>decimal</c> keyword alias for
 /// <see cref="TypeRef.Definition"/> <c>System.Decimal</c>, and the missing <c>unsafe</c> modifier on
 /// a pointer-typed signature).</para>
+/// <para><b>Hand-written rows.</b> Five rows at the end of the file, under a <c>#</c> comment, are
+/// not from Redux: <c>Nullable&lt;T&gt;</c>'s <c>Box</c>/<c>Unbox</c>/<c>UnboxExact</c> (a
+/// <c>Nullable&lt;X&gt;</c> instance prints as <c>X?</c>), and <c>List&lt;T&gt;.GetEnumerator</c> plus
+/// the nested <c>Enumerator</c> declaration (a nested type of a generic type prints as
+/// <c>List&lt;T&gt;.Enumerator</c> and declares no inherited <c>&lt;T&gt;</c> of its own). These were
+/// first dropped as printer gaps; once fixed, Redux's dump on this machine no longer covered those
+/// mscorlib types, so the expected text is the real C# source spelling.</para>
 /// </remarks>
 public class SignatureGoldenTests(EthyrialModelFixture fixture, ITestOutputHelper output) : IClassFixture<EthyrialModelFixture>
 {
