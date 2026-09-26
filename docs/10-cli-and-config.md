@@ -111,6 +111,38 @@ then:
 - **Exit codes** are §5's. Any stage-3 failure is 5, as it is for `inspect`, including `IL2150`
   (ambiguous field-offset mode) and `IL2151` (TypeIndex width mismatch).
 
+## 2b. `generate` — what C-4 decided (M4)
+
+- **Same pipeline as `symbols`** (stages 1-4 are shared code), then the Zig emitter, the
+  template scaffold, `il2zig.toml` and `README.md`. The same five overrides are refused with
+  `IL2000`, and so is `--no-hooks` (the runtime library doesn't honour it yet).
+- **Config merge.** With an `il2zig.toml` in `--out`, a toml value is kept unless its flag is
+  given on the command line. Input and zhook paths are stored absolute: CLI paths are resolved
+  against the working directory, relative paths in a hand-edited toml against the project.
+  `--force` is never persisted.
+- **Defaults.** `--name`/`--process` come from the `<Name>_Data` folder when `--game` is used;
+  the name is made a legal Zig identifier (`Some Game` → `Some_Game`). Without `--game`, both
+  must be given.
+- **Regenerate command.** Every generated file's header and the README say `il2zig generate`
+  (from the project directory), whatever the first run's flags were. The toml holds the flags, and
+  a constant header keeps `gen/**/*.zig` byte-identical across runs (§7.3). `symbols.json`'s
+  provenance still records the real command line and a timestamp, so it is **not** byte-identical;
+  C-7 has to exclude it or drop the timestamp.
+- **Write order** (§7.4). The scaffold renders into a temp directory and `gen/` into `gen.tmp/`.
+  Nothing in `--out` is touched until both are complete. Then the scaffold is copied under doc 08
+  §1.1's ownership rules, `gen/` is swapped via `gen.old/`, and the toml and README are written.
+  An IO failure anywhere is `IL2300`, exit 6. A leftover `gen.old/` with no `gen/` (a crash
+  between the two moves) is moved back before the next run starts.
+- **Ownership.** `src/**` and `.vscode/**` are written only if absent. `build.zig`,
+  `build.zig.zon`, `.gitignore` and `.gitattributes` also get a `.new` sibling when the template
+  differs (`IL2301`, Info). `lib/**` is replaced unless `--keep-lib`. The previous
+  `gen/symbols.json` becomes `gen/symbols.prev.json` (`IL2302`, Info). A non-empty `--out` with
+  no toml is refused with `IL2264` (exit 1) unless `--force`.
+- **`src/mod.zig`** is filled once, on first generation, from the first game-image type (by
+  stable id) that offers both a static self-returning accessor with a readable field and a
+  hookable instance method. If none does, the first type offering either is used. The detour
+  forwards to `original()`, so the example is safe to inject unchanged.
+
 ## 3. `il2zig.toml`
 
 ```toml

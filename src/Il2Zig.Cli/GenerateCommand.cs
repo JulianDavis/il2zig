@@ -22,6 +22,8 @@ namespace Il2Zig.Cli;
 /// </summary>
 public static class GenerateCommand
 {
+    private const string RegenerateCommand = "il2zig generate";
+
     private static readonly Regex ValidZigIdentifier = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
     public static int Run(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr)
@@ -39,7 +41,10 @@ public static class GenerateCommand
             return 1;
         }
 
-        var o = parsed.Unwrap();
+        // CLI paths are relative to the working directory; make them absolute now, because they are
+        // persisted to il2zig.toml and the next run may start from somewhere else (doc 10 §2: "just
+        // `il2zig generate` in the project directory").
+        var o = AbsolutizePaths(parsed.Unwrap(), Directory.GetCurrentDirectory());
         var explicitFlags = new HashSet<string>(args.Where(a => a.StartsWith("--", StringComparison.Ordinal)), StringComparer.Ordinal);
 
         var outDir = Path.GetFullPath(o.Out ?? Directory.GetCurrentDirectory());
@@ -71,7 +76,8 @@ public static class GenerateCommand
                 return 1;
             }
 
-            o = Merge(tomlResult.Unwrap(), o, explicitFlags);
+            // A relative path someone typed into il2zig.toml means relative to the project.
+            o = Merge(AbsolutizePaths(tomlResult.Unwrap(), outDir), o, explicitFlags);
         }
 
         if (o.Game is null && o.Binary is null && o.Metadata is null)
@@ -116,7 +122,11 @@ public static class GenerateCommand
         o = o with { Name = projectName, Process = processName };
 
         // --- Emit the Zig tree (doc 07) ----------------------------------------------------------
-        var zigOptions = new ZigEmitOptions(o.MaxDeclsPerFile, commandLine);
+        // il2zig.toml persists every flag, so the command that reproduces this output is always a
+        // bare `il2zig generate` in the project directory, however this run was invoked. Constant,
+        // so gen/** is byte-identical across runs (doc 10 §7.3); symbols.json's provenance still
+        // records the real command line.
+        var zigOptions = new ZigEmitOptions(o.MaxDeclsPerFile, RegenerateCommand);
         var emitResult = ZigEmitter.Emit(model, symbolsMap, zigOptions);
         all.AddRange(emitResult.Diagnostics);
         if (!emitResult.Ok)
@@ -142,11 +152,16 @@ public static class GenerateCommand
         }
 
         // --- Write everything ---------------------------------------------------------------------
+        // Order matters for doc 10 §7.4 ("a crash mid-emit leaves the old tree intact"): the scaffold
+        // is rendered into a temp staging area and gen/ into gen.tmp/ first, and nothing in --out is
+        // touched until both are complete. Only then are the scaffold copied, gen/ swapped, and
+        // il2zig.toml/README.md rewritten.
         uint? previousPackageId = TryParsePackageId(o.Fingerprint);
         var staging = ScaffoldStagingArea.Create();
         try
         {
-            var scaffoldOptions = new ScaffoldOptions(projectName, staging.Directory, zhookDir, processName, previousPackageId);
+            var scaffoldOptions = new ScaffoldOptions(
+                projectName, staging.Directory, zhookDir, processName, previousPackageId, ProjectDirectory: outDir);
             var scaffold = ProjectScaffoldWriter.Write(scaffoldOptions);
             all.AddRange(scaffold.Diagnostics);
             if (!scaffold.Ok)
@@ -156,32 +171,39 @@ public static class GenerateCommand
             }
 
             var scaffoldResult = scaffold.Unwrap();
-            var writeBag = new DiagnosticBag();
             var isFirstGeneration = !Directory.Exists(Path.Combine(outDir, "src"));
 
-            CopyOwnershipAware(staging.Directory, outDir, o.KeepLib, writeBag);
+            Directory.CreateDirectory(outDir);
+            RecoverInterruptedSwap(outDir);
+            StageGenTree(outDir, emitted, model);
+
+            CopyOwnershipAware(staging.Directory, outDir, o.KeepLib, all);
 
             if (isFirstGeneration)
             {
                 var ctx = new EmitContext(model, symbolsMap, zigOptions);
                 var modZigPath = Path.Combine(outDir, "src", "mod.zig");
-                File.WriteAllText(modZigPath, ModZigExampleWriter.Build(model, ctx).ReplaceLineEndings("\n"));
+                File.WriteAllText(modZigPath, ModZigExampleWriter.Build(model, ctx, projectName).ReplaceLineEndings("\n"));
             }
 
-            WriteGenTree(outDir, emitted, model, writeBag);
+            SwapGenTree(outDir, all);
 
             o = o with { Fingerprint = "0x" + scaffoldResult.Fingerprint.ToString("x16", CultureInfo.InvariantCulture), Out = null };
             File.WriteAllText(tomlPath, TomlConfig.Write(o).ReplaceLineEndings("\n"));
 
-            var readme = ReadmeWriter.Build(model, inputs, registration, emitted, commandLine, o);
+            var readme = ReadmeWriter.Build(model, inputs, registration, emitted, RegenerateCommand, o);
             File.WriteAllText(Path.Combine(outDir, "README.md"), readme.ReplaceLineEndings("\n"));
-
-            all.AddRange(writeBag);
-            if (writeBag.HasErrors)
-            {
-                Pipeline.Print(stderr, all);
-                return 6;
-            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            all.Add(
+                Severity.Error,
+                EmitDiagnosticCodes.OutputWriteFailed,
+                $"could not write the project: {ex.Message}",
+                context: outDir,
+                suggestion: "close anything holding files under gen/ open (an editor, ZLS, a running build), check disk space and permissions, then retry.");
+            Pipeline.Print(stderr, all);
+            return 6;
         }
         finally
         {
@@ -230,6 +252,12 @@ public static class GenerateCommand
             DryRun = Has("--dry-run") ? fromCli.DryRun : fromToml.DryRun,
             Force = fromCli.Force, // CLI-only; never persisted (see GenerateOptions.Force's own remarks)
         };
+    }
+
+    private static GenerateOptions AbsolutizePaths(GenerateOptions o, string baseDir)
+    {
+        string? Abs(string? p) => p is null ? null : Path.GetFullPath(p, baseDir);
+        return o with { Game = Abs(o.Game), Binary = Abs(o.Binary), Metadata = Abs(o.Metadata), Zhook = Abs(o.Zhook) };
     }
 
     // ------------------------------------------------------------------------------------------ //
@@ -312,17 +340,9 @@ public static class GenerateCommand
         {
             var src = Path.Combine(stagingDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
             var dst = Path.Combine(outDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
-            var writeOnceOnly = relativePath.StartsWith("src/", StringComparison.Ordinal)
-                || relativePath.StartsWith(".vscode/", StringComparison.Ordinal);
+            // src/** and .vscode/** are write-once: the File.Exists check below skips them. (On first
+            // generation src/mod.zig lands here as the template and Run then overwrites it.)
             var newSiblingIfDifferent = relativePath is "build.zig" or "build.zig.zon" or ".gitignore" or ".gitattributes";
-
-            if (relativePath == "src/mod.zig")
-            {
-                // GenerateCommand.Run overwrites this with real symbols right after this call, but
-                // only on first generation — so the plain "only if absent" copy below is exactly
-                // right for it too: it lands the commented-out fallback shape if this IS the first
-                // generation (about to be replaced), and is skipped entirely (never touched) if not.
-            }
 
             if (relativePath.StartsWith("lib/", StringComparison.Ordinal))
             {
@@ -349,7 +369,6 @@ public static class GenerateCommand
 
             Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
             File.Copy(src, dst, overwrite: false);
-            _ = writeOnceOnly; // documents intent at the call site above; the absence check already enforces it.
         }
 
         CopyLibDirectory(stagingDir, outDir, keepLib);
@@ -397,40 +416,48 @@ public static class GenerateCommand
     // gen/** tmp-swap (doc 10 §7.4)
     // ------------------------------------------------------------------------------------------ //
 
-    private static void WriteGenTree(string outDir, ZigEmitResult emitted, SymbolModel model, DiagnosticBag bag)
+    /// <summary>A previous run that died between its two <c>Directory.Move</c>s left <c>gen.old/</c>
+    /// and no <c>gen/</c>: that <c>gen.old/</c> is the last complete tree, so put it back.</summary>
+    private static void RecoverInterruptedSwap(string outDir)
     {
         var genDir = Path.Combine(outDir, "gen");
-        var genTmp = Path.Combine(outDir, "gen.tmp");
         var genOld = Path.Combine(outDir, "gen.old");
+        if (!Directory.Exists(genDir) && Directory.Exists(genOld))
+        {
+            Directory.Move(genOld, genDir);
+        }
+    }
 
+    /// <summary>Writes the whole new tree to <c>gen.tmp/</c>. Throws on IO failure, leaving
+    /// <c>gen/</c> untouched.</summary>
+    private static void StageGenTree(string outDir, ZigEmitResult emitted, SymbolModel model)
+    {
+        var genTmp = Path.Combine(outDir, "gen.tmp");
         if (Directory.Exists(genTmp))
         {
             Directory.Delete(genTmp, recursive: true); // a previous crashed run's leftover
         }
 
         Directory.CreateDirectory(genTmp);
-        try
+        foreach (var file in emitted.Files)
         {
-            foreach (var file in emitted.Files)
-            {
-                var path = Path.Combine(genTmp, file.RelativePath.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, file.Content); // already LF/no-BOM/single-trailing-newline (doc 07 §9)
-            }
-
-            using (var fs = new FileStream(Path.Combine(genTmp, "symbols.json"), FileMode.Create, FileAccess.Write))
-            {
-                SymbolsJson.Write(model, fs);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            bag.Add(Severity.Error, EmitDiagnosticCodes.OutputWriteFailed, $"could not write gen.tmp/: {ex.Message}", suggestion: "check disk space and permissions, then retry.");
-            return;
+            var path = Path.Combine(genTmp, file.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, file.Content); // already LF/no-BOM/single-trailing-newline (doc 07 §9)
         }
 
-        // Swap: gen -> gen.old, gen.tmp -> gen, then fold gen.old/symbols.json into
-        // gen/symbols.prev.json (doc 10 §7.4) and remove gen.old.
+        using var fs = new FileStream(Path.Combine(genTmp, "symbols.json"), FileMode.Create, FileAccess.Write);
+        SymbolsJson.Write(model, fs);
+    }
+
+    /// <summary>gen -> gen.old, gen.tmp -> gen, then fold gen.old/symbols.json into
+    /// gen/symbols.prev.json (doc 10 §7.4) and remove gen.old.</summary>
+    private static void SwapGenTree(string outDir, DiagnosticBag bag)
+    {
+        var genDir = Path.Combine(outDir, "gen");
+        var genTmp = Path.Combine(outDir, "gen.tmp");
+        var genOld = Path.Combine(outDir, "gen.old");
+
         if (Directory.Exists(genOld))
         {
             Directory.Delete(genOld, recursive: true);

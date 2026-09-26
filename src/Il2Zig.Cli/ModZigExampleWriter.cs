@@ -18,7 +18,7 @@ internal static class ModZigExampleWriter
     /// <summary>Builds the whole <c>src/mod.zig</c> file. Falls back to the commented-out template
     /// shape (doc 08 §5's own words: "If no good candidate exists, fall back to commented-out
     /// examples with a note") per example independently — a game might offer one but not the other.</summary>
-    public static string Build(SymbolModel model, EmitContext ctx)
+    public static string Build(SymbolModel model, EmitContext ctx, string projectName)
     {
         var candidate = FindCandidate(model, ctx);
         var w = new ZigSourceWriter();
@@ -41,7 +41,7 @@ internal static class ModZigExampleWriter
 
         using (var block = w.Block("pub fn run() !void {", "}"))
         {
-            w.Line("log.info(\"MyMod loaded. GameAssembly.dll at 0x{X}\", .{il2cpp.base});");
+            w.Line($"log.info(\"{projectName} loaded. GameAssembly.dll at 0x{{X}}\", .{{il2cpp.base}});");
             w.Line();
 
             WriteExample1(w, ctx, candidate);
@@ -133,15 +133,14 @@ internal static class ModZigExampleWriter
         var returnExpr = ZigTypeExprs.Of(method.ReturnType, TypePosition.Return, ctx, self: null);
         var returnText = AsModZigExpr(returnExpr.Text!, type);
 
+        // Forwards to the original: a generated example must be safe to inject as-is, and a detour
+        // that swallowed a real game method's call (or returned a zeroed value) could break the game.
         using (var block = w.Block($"fn {fnName}({string.Join(", ", parts)}) callconv(.c) {returnText} {{", "}"))
         {
-            w.Line($"log.info(\"{method.Name} called — blocked\", .{{}});");
-            w.Comment("Call through to the original if you still want the game's own behaviour:");
-            w.Comment($"return PC.M.{emitName}.original()({string.Join(", ", CallForwardArgs(method))});");
-            if (returnText != "void")
-            {
-                w.Line($"return std.mem.zeroes({returnText});");
-            }
+            w.Line($"log.info(\"{method.Name} called\", .{{}});");
+            w.Comment("Change the arguments, skip the call, or replace the result here.");
+            var call = $"PC.M.{emitName}.original()({string.Join(", ", CallForwardArgs(method))});";
+            w.Line(returnText == "void" ? call : "return " + call);
         }
     }
 
@@ -202,6 +201,8 @@ internal static class ModZigExampleWriter
             .Where(t => !FrameworkImages.IsFramework(System.IO.Path.GetFileNameWithoutExtension(ctx.Image(t.Image).Name)))
             .OrderBy(t => t.Id.Value, StringComparer.Ordinal);
 
+        // A type offering both examples wins over the first type offering either.
+        Candidate? partial = null;
         foreach (var t in typesSorted)
         {
             var fields = t.Fields.Select(ctx.Field).Where(f => f.Storage == FieldStorage.Instance).ToArray();
@@ -233,13 +234,18 @@ internal static class ModZigExampleWriter
                 && (m.Attributes & MethodAttributes.Static) == 0 && m.Kind == MethodKind.Ordinary
                 && IsFullyRepresentable(m, ctx, t.Id) && m.Parameters.All(p => p.Modifier == ParamModifier.None));
 
-            if (staticAccessor is not null || hookable is not null)
+            if (staticAccessor is not null && hookable is not null)
             {
                 return new Candidate(t, readable, staticAccessor, hookable);
             }
+
+            if (partial is null && (staticAccessor is not null || hookable is not null))
+            {
+                partial = new Candidate(t, readable, staticAccessor, hookable);
+            }
         }
 
-        return null;
+        return partial;
     }
 
     /// <summary>A field type simple enough to <c>log.info</c> with <c>{any}</c> without needing a
