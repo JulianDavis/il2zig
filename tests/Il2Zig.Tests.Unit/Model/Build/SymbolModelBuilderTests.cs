@@ -254,8 +254,11 @@ public class SymbolModelBuilderTests
     }
 
     [Fact]
-    public void Build_Fixture_SharedRvaFlagsRequiresRealMethodInfo()
+    public void Build_Fixture_SharedRvaAllNonGeneric_DoesNotFlagRequiresRealMethodInfo()
     {
+        // Two non-generic methods on one RVA are linker-folded identical code, not shared generic
+        // code (doc 06 §5's correction), so sharing an RVA flags neither. M3 is a control with an
+        // unshared RVA.
         var fx = new FixtureBuilder(schema: "v39")
             .Image("Assembly-CSharp.dll", img => img
                 .Type("Game", "A", t => t
@@ -275,9 +278,50 @@ public class SymbolModelBuilderTests
             .Build();
         var (model, _) = BuildModel(fx);
 
-        Assert.True(model.Methods.Single(m => m.Name == "M1").RequiresRealMethodInfo);
-        Assert.True(model.Methods.Single(m => m.Name == "M2").RequiresRealMethodInfo);
+        Assert.False(model.Methods.Single(m => m.Name == "M1").RequiresRealMethodInfo);
+        Assert.False(model.Methods.Single(m => m.Name == "M2").RequiresRealMethodInfo);
         Assert.False(model.Methods.Single(m => m.Name == "M3").RequiresRealMethodInfo);
+    }
+
+    [Fact]
+    public void Build_Fixture_SharedRvaMixed_FlagsOnlyTheGenericTypeMember()
+    {
+        // Real IL2CPP output never gives a generic definition an RVA (doc 06 §5), but the flag must
+        // not depend on that: Container.Peek is flagged for its generic declaring type, and
+        // Plain.Peek is not flagged just because it shares Container.Peek's RVA.
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Container", t => t
+                    .AsGenericType()
+                    .Field("a", Prim.Int32, offset: 0x10)
+                    .Method("Peek", Prim.Void, rva: 0x8000))
+                .Type("Game", "Plain", t => t
+                    .Field("b", Prim.Int32, offset: 0x10)
+                    .Method("Peek", Prim.Void, rva: 0x8000))) // same RVA, but Plain.Peek isn't generic.
+            .Build();
+        var (model, _) = BuildModel(fx);
+
+        var containerPeek = model.Methods.Single(m => m.Name == "Peek" && model.Types.Single(t => t.Id == m.DeclaringType).Name == "Container");
+        var plainPeek = model.Methods.Single(m => m.Name == "Peek" && model.Types.Single(t => t.Id == m.DeclaringType).Name == "Plain");
+
+        Assert.True(containerPeek.RequiresRealMethodInfo);
+        Assert.False(plainPeek.RequiresRealMethodInfo);
+    }
+
+    [Fact]
+    public void Build_Fixture_GenericMethod_NotSharingAnRva_StillFlagsRequiresRealMethodInfo()
+    {
+        // Sanity check that AsGenericMethod (as opposed to AsGenericType) drives the same criterion,
+        // independent of any RVA sharing at all.
+        var fx = new FixtureBuilder(schema: "v39")
+            .Image("Assembly-CSharp.dll", img => img
+                .Type("Game", "Utility", t => t
+                    .Field("a", Prim.Int32, offset: 0x10)
+                    .Method("Identity", Prim.Void, rva: 0x9000, m => m.AsGenericMethod())))
+            .Build();
+        var (model, _) = BuildModel(fx);
+
+        Assert.True(model.Methods.Single(m => m.Name == "Identity").RequiresRealMethodInfo);
     }
 
     [Fact]

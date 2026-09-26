@@ -296,7 +296,8 @@ internal static class FixtureResolver
                 var methodToken = MetadataConstants.MakeToken(MetadataConstants.MethodDefTableId, methodIndex + 1);
                 writerMethods.Add(new WriterMethod(
                     methodIndex, method.Name, typeDefIndex, returnTypeIndex,
-                    parameterStart, method.Params.Count, methodToken, method.IsStatic));
+                    parameterStart, method.Params.Count, methodToken, method.IsStatic,
+                    GenericContainerIndex: method.IsGeneric ? 0 : MetadataConstants.InvalidIndex));
                 publicMethods.Add(new FixtureMethod(
                     methodIndex, method.Name, methodToken, typeDefIndex, imageIndex, method.IsStatic, method.Rva));
                 methodIndexByName[method.Name] = methodIndex;
@@ -347,7 +348,7 @@ internal static class FixtureResolver
                 fieldStart, spec.Fields.Count, methodStart, spec.Methods.Count,
                 propertyStart, spec.Properties.Count, eventStart, spec.Events.Count,
                 nestedTypesStart, nestedChildren.Count, interfacesStart, ifaceTypeIndices.Count,
-                typeToken, spec.Bitfield));
+                typeToken, spec.Bitfield, GenericContainerIndex: spec.IsGeneric ? 0 : MetadataConstants.InvalidIndex));
             publicTypes.Add(new FixtureType(
                 typeDefIndex, spec.Namespace, spec.Name, imageIndex, IsExternalStub: false,
                 typeToken, fieldStart, spec.Fields.Count, methodStart, spec.Methods.Count, byvalTypeIndex));
@@ -446,7 +447,7 @@ internal sealed record WriterType(
     int FieldStart, int FieldCount, int MethodStart, int MethodCount,
     int PropertyStart, int PropertyCount, int EventStart, int EventCount,
     int NestedTypesStart, int NestedTypeCount, int InterfacesStart, int InterfacesCount,
-    uint Token, uint Bitfield = TypeSpec.DefaultBitfield);
+    uint Token, uint Bitfield = TypeSpec.DefaultBitfield, int GenericContainerIndex = -1);
 
 /// <summary>M3 slice A1(a). <c>attrs</c> is always 0 — this DSL has no fluent surface for property
 /// attribute bits (not needed to exercise the reader).</summary>
@@ -463,7 +464,7 @@ internal sealed record WriterParameterDefaultValue(int ParameterIndex, int TypeI
 
 internal sealed record WriterMethod(
     int MethodIndex, string Name, int DeclaringTypeDefIndex, int ReturnTypeIndex,
-    int ParameterStart, int ParameterCount, uint Token, bool IsStatic);
+    int ParameterStart, int ParameterCount, uint Token, bool IsStatic, int GenericContainerIndex = -1);
 
 internal sealed record WriterField(
     int FieldIndex, string Name, int DeclaringTypeDefIndex, int TypeIndex, uint Token);

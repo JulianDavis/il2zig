@@ -31,10 +31,12 @@ namespace Il2Zig.Core.Model.Build;
 /// header-adjusted there, once (doc 06 §4).
 /// </para>
 /// <para>
-/// <see cref="MethodSymbol.RequiresRealMethodInfo"/> (I-5, doc 06 §5) implements two of its three
-/// criteria: generic method/generic declaring type, and RVA sharing (one grouping pass,
-/// <see cref="BuildSharedRvaSet"/>). The third — "resolved through
-/// <c>unresolvedVirtualCallPointers</c>" — needs data this milestone does not decode; it is
+/// <see cref="MethodSymbol.RequiresRealMethodInfo"/> (I-5, doc 06 §5) implements one of its two
+/// criteria: generic method/generic declaring type. The former RVA-sharing criterion was dropped
+/// in M4: a generic definition never has an RVA (its shared code lives in
+/// <c>genericMethodPointers</c>), so a shared RVA only ever means linker folding of identical
+/// non-generic bodies — see doc 06 §5's correction note. The other criterion — "resolved
+/// through <c>unresolvedVirtualCallPointers</c>" — needs data this milestone does not decode; it is
 /// deliberately NOT approximated. Getting <see cref="MethodSymbol.RequiresRealMethodInfo"/> wrong
 /// in the "false negative" direction is a crash bug in generated code, so leaving a criterion out
 /// entirely (documented) is safer than guessing at it.
@@ -150,9 +152,6 @@ public static class SymbolModelBuilder
         // --- Step 2: resolve type references (I-2), memoised. ---
         var typeRefResolver = new TypeRefResolver(image, metadata, decodedTypes, typeIdByTypeDefIndex, bag);
         string CanonicalName(TypeRef r) => CanonicalTypeRefName.Format(r, id => fullNameByTypeId[id]);
-
-        // --- One grouping pass for I-5's RVA-sharing criterion, before building any MethodSymbol. ---
-        var sharedRvas = BuildSharedRvaSet(resolved, metadata);
 
         // --- Steps 4-5 (classify methods; RequiresRealMethodInfo) + per-type
         // assembly of Interfaces/NestedTypes/GenericParameters, all in metadata order. Every field
@@ -299,9 +298,7 @@ public static class SymbolModelBuilder
                     }
                 }
 
-                var requiresRealMethodInfo = m.GenericContainerIndex != -1
-                    || declaringTypeIsGeneric
-                    || (va is ulong sharedVa && sharedRvas.Contains(sharedVa));
+                var requiresRealMethodInfo = m.GenericContainerIndex != -1 || declaringTypeIsGeneric;
 
                 var symbol = new MethodSymbol(
                     Id: default, // assigned in round 2 below.
@@ -675,32 +672,6 @@ public static class SymbolModelBuilder
         }
 
         return new ParamSymbol(metadata.GetString(p.NameIndex), type, modifier, defaults.ParameterDefaults.GetValueOrDefault(parameterIndex));
-    }
-
-    /// <summary>I-5's RVA-sharing criterion: one pass over every method with code, grouping by RVA
-    /// — an RVA claimed by more than one method DEFINITION means the compiled body is shared
-    /// generic code (doc 06 §5).</summary>
-    private static HashSet<ulong> BuildSharedRvaSet(ResolvedImage resolved, MetadataFile metadata)
-    {
-        var countByRva = new Dictionary<ulong, int>();
-        for (var i = 0; i < metadata.Methods.Length; i++)
-        {
-            if (resolved.GetMethodVa(i) is ulong rva)
-            {
-                countByRva[rva] = countByRva.GetValueOrDefault(rva) + 1;
-            }
-        }
-
-        var shared = new HashSet<ulong>();
-        foreach (var (rva, count) in countByRva)
-        {
-            if (count > 1)
-            {
-                shared.Add(rva);
-            }
-        }
-
-        return shared;
     }
 
     private static int[] BuildImageIndexForTypeDef(MetadataFile metadata)
