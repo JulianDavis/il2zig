@@ -27,9 +27,16 @@ namespace Il2Zig.Core.Emit.Project;
 /// every *first* scaffold of a project should do. Must not be <c>0</c> or <c>0xFFFFFFFF</c> —
 /// both reserved by Zig — if supplied.
 /// </param>
+/// <param name="ProjectDirectory">
+/// The directory the project will finally live in, when <paramref name="OutputDirectory"/> is only a
+/// staging area that gets copied there afterwards (<c>il2zig generate</c> does this). zhook's
+/// relative <c>.path</c> — and whether it must be vendored — is computed from this directory, not
+/// from the staging one. <see langword="null"/> means <paramref name="OutputDirectory"/> is final.
+/// </param>
 public sealed record ScaffoldOptions(
     string ProjectName,
     string OutputDirectory,
     string ZhookDirectory,
     string ProcessName = "SomeGame.exe",
-    uint? PackageId = null);
+    uint? PackageId = null,
+    string? ProjectDirectory = null);

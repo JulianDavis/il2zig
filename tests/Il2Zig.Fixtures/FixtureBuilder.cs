@@ -117,8 +117,13 @@ public sealed class FixtureBuilder
     /// </exception>
     public Fixture Build()
     {
+        // AsGenericType/AsGenericMethod need container index 0 to actually exist in the
+        // genericContainers table for their genericContainerIndex to point at something real.
+        var needsContainer = _images.Any(img => img.Types.Any(HasAnyGeneric));
+        var genericContainerCount = needsContainer ? Math.Max(_genericContainerCount, 1) : _genericContainerCount;
+
         var fixture = FixtureResolver.Resolve(
-            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, _genericContainerCount, _typeIndexWidthOverride,
+            "v39", _images, _fieldOffsetMode, _exportRegistrationSymbols, genericContainerCount, _typeIndexWidthOverride,
             _genericParameterNames);
         var diagnostics = FixtureVerifier.Verify(fixture.GlobalMetadataBytes.AsSpan());
         if (diagnostics.HasErrors)
@@ -128,6 +133,9 @@ public sealed class FixtureBuilder
 
         return fixture;
     }
+
+    private static bool HasAnyGeneric(TypeSpec type) =>
+        type.IsGeneric || type.Methods.Any(m => m.IsGeneric) || type.NestedTypes.Any(HasAnyGeneric);
 }
 
 /// <summary>Declares the types inside one <see cref="FixtureBuilder.Image"/>.</summary>
@@ -193,6 +201,15 @@ public sealed class TypeBuilder
     {
         _spec.Parent = new PrimitiveTypeRef(underlying);
         _spec.Bitfield |= 0x3;
+        return this;
+    }
+
+    /// <summary>I-5 test lever (doc 06 §5): marks this type as a generic type definition — see
+    /// <see cref="MethodBuilder.AsGenericMethod"/>'s remarks (same mechanism, same shared
+    /// container).</summary>
+    public TypeBuilder AsGenericType()
+    {
+        _spec.IsGeneric = true;
         return this;
     }
 
@@ -352,6 +369,22 @@ public sealed class MethodBuilder
         _spec.Params.Add(new ParamSpec(name, type, defaultValueBytes));
         return this;
     }
+
+    /// <summary>
+    /// I-5 test lever (doc 06 §5): marks this method as a generic method definition —
+    /// <c>Il2CppMethodDefinition.genericContainerIndex</c> gets a real, valid index instead of
+    /// <c>MetadataConstants.InvalidIndex</c> — without needing the full generic-parameter DSL
+    /// (<see cref="FixtureBuilder.WithGenericParameters"/> is for the unrelated ADR-0008 binding
+    /// slice). All generic methods/types in one fixture share container index 0; nothing this
+    /// forge checks needs distinct containers, only "has one, or doesn't."
+    /// <see cref="FixtureBuilder.Build"/> auto-raises <c>WithGenericContainerCount</c> to at least 1
+    /// when any type or method in the fixture calls this or <see cref="TypeBuilder.AsGenericType"/>.
+    /// </summary>
+    public MethodBuilder AsGenericMethod()
+    {
+        _spec.IsGeneric = true;
+        return this;
+    }
 }
 
 // --- Collection-time specs -------------------------------------------------------------------
@@ -375,6 +408,7 @@ internal sealed class TypeSpec(string @namespace, string name)
     public string Name { get; } = name;
     public TypeRef? Parent { get; set; }
     public uint Bitfield { get; set; } = DefaultBitfield;
+    public bool IsGeneric { get; set; }
     public List<FieldSpec> Fields { get; } = [];
     public List<MethodSpec> Methods { get; } = [];
 
@@ -397,6 +431,7 @@ internal sealed class MethodSpec(string name, TypeRef returnType, int rva, bool 
     public TypeRef ReturnType { get; } = returnType;
     public int Rva { get; } = rva;
     public bool IsStatic { get; } = isStatic;
+    public bool IsGeneric { get; set; }
     public List<ParamSpec> Params { get; } = [];
 }
 

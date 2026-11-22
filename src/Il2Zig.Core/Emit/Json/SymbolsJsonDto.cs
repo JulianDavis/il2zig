@@ -36,7 +36,7 @@ public sealed record ProvenanceDto(
     string SchemaId,
     string DiscoveryStrategy,
     string Confidence,
-    DateTimeOffset GeneratedAtUtc,
+    DateTimeOffset? GeneratedAtUtc,
     string CommandLine);
 
 public sealed record ImageSymbolDto(

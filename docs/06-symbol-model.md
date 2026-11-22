@@ -27,7 +27,7 @@ sealed record Provenance(
     string  BinarySha256, string BinaryFileName, ulong ImageBase,
     string  MetadataSha256, string MetadataVersion, string SchemaId,
     string  DiscoveryStrategy, Confidence Confidence,
-    DateTimeOffset GeneratedAtUtc,
+    DateTimeOffset? GeneratedAtUtc,   // null from `generate` (doc 10 §2b, C-7)
     string  CommandLine);
 ```
 
@@ -456,11 +456,28 @@ need it when the compiled body is *shared* generic code that reaches its RGCTX t
 Set `RequiresRealMethodInfo = true` when any of:
 - the method has generic parameters (`GenericParameters.Length > 0`);
 - the declaring type is generic (open or instantiated);
-- the method is an interface/virtual call target resolved through `unresolvedVirtualCallPointers`;
-- the method's code address is shared with another method definition (detect by grouping RVAs —
-  two definitions with the same RVA means shared code).
+- the method is an interface/virtual call target resolved through `unresolvedVirtualCallPointers`
+  (not implemented yet — it needs data M4 does not decode).
 
-That last check is cheap (one grouping pass) and catches cases the first three miss.
+**Correction (M4): no RVA-sharing criterion.** An earlier draft also flagged every method whose
+RVA is shared with another method definition, on the theory that a shared address means shared
+generic code. It doesn't. A generic definition never has an RVA of its own: its shared code is
+reached through `genericMethodPointers`, not the per-module `methodPointers` that RVAs come from.
+So a definition-level shared RVA only ever means the linker folded byte-identical non-generic
+bodies together (identical COMDAT folding). Folding doesn't change what the code reads, and a
+non-generic body doesn't reach an RGCTX through `MethodInfo*`, so sharing an address is no reason to
+require a real one. Evidence on Ethyrial (6000.3, v39):
+
+- 0 of the generic methods or methods on generic types have an RVA.
+- The 4,340 shared-RVA groups (33,905 methods) are all non-generic. Flagging them raised the
+  count of wrappers that require a real `MethodInfo*` from 12,275 to 46,180, all false positives.
+- A disassembly sample of 100 groups (the 25 largest and 75 at random, capstone) found no body that
+  reads its `MethodInfo*` argument register directly. The bodies are not all trivial: 1,385 groups
+  contain a call and 1,023 are 20+ instructions long. A few forward the argument register unchanged
+  into a tail call or call, the same as any non-generic IL2CPP method would.
+
+A narrower version, "flag only groups whose every member is generic," can never flag anything the
+generic criterion hasn't already flagged, so it isn't kept either.
 
 The emitter uses this flag to decide whether the generated wrapper takes `MethodInfo*` as a
 **required** parameter (with a doc comment explaining why) or defaults it to `null`
@@ -674,7 +691,7 @@ reported once per colliding group. Ethyrial has none.
 | I-2 Indices + type-reference resolution | M | doc 05 | Resolves every `Il2CppType` in a fixture with no `Opaque` fallbacks |
 | I-3 Field offset adjustment + guards | M | I-2, **S-2** | Offsets match a known-good dump for 500 sampled fields (met on Ethyrial, M3: 508 sampled fields in `tests/Il2Zig.Tests.Unit/RealGame/ethyrial-field-layout.tsv`, and all 90,220 fields in a one-off full comparison, agree with Il2CppInspectorRedux) |
 | I-4 Method kind classification | S | I-2 | Getters/setters/ctors/operators classified correctly on a fixture |
-| I-5 `RequiresRealMethodInfo` | S | I-4 | Shared-code detection finds the known shared groups in a fixture |
+| I-5 `RequiresRealMethodInfo` | S | I-4 | Generic methods and methods on generic types are flagged in a fixture; shared-RVA non-generic methods are not |
 | I-6 Naming: sanitisation + escaping | M | — | Nasty-name corpus (100 hand-picked obfuscated names) round-trips through `zig fmt` |
 | I-7 Naming: overloads + collisions | M | I-6 | Deterministic across two runs; drift test shows no spurious renames |
 | I-8 Filtering + presets + `depth` | M | I-2 | `minimal` selects no framework image and strictly fewer types than `game`; Ethyrial: 7,277 vs 8,334 (revised M3, §6.1's decision — the original "< 5k types" target assumed an `Assembly-CSharp`-only game) |

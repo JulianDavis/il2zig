@@ -40,7 +40,7 @@ public static class ArgParser
 {
     /// <summary>Doc 10 §2's "Output" flags that only make sense for a generated project.</summary>
     public static readonly IReadOnlyList<string> GenerateOnlyFlags =
-        ["--name", "--process", "--max-decls-per-file", "--no-hooks", "--zhook", "--keep-lib", "--dry-run"];
+        ["--name", "--process", "--max-decls-per-file", "--no-hooks", "--zhook", "--keep-lib", "--dry-run", "--force"];
 
     public static Result<GenerateOptions> Parse(IReadOnlyList<string> args) => Parse(args, ArgCommand.Generate);
 
@@ -148,6 +148,16 @@ public static class ArgParser
                     break;
                 case "--dry-run":
                     o = o with { DryRun = true };
+                    break;
+                case "--force":
+                    o = o with { Force = true };
+                    break;
+                case not null when !flag.StartsWith('-'):
+                    bag.Add(
+                        Severity.Error,
+                        DiagnosticCodes.ConfigUnknownKey,
+                        $"unexpected argument '{flag}': inputs are named, not positional.",
+                        suggestion: $"did you mean --game \"{flag}\"?");
                     break;
                 default:
                     bag.Add(

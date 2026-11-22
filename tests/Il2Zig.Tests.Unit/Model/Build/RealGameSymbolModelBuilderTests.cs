@@ -242,4 +242,34 @@ public class RealGameSymbolModelBuilderTests(EthyrialModelFixture fixture, ITest
         output.WriteLine($"symbols.json: {json.Length / 1024.0 / 1024.0:F1} MiB (UTF-16 chars), write+read {sw.ElapsedMilliseconds} ms");
         SymbolModelDeepEqual.AssertEqual(named.Model, back);
     }
+
+    /// <summary>
+    /// I-5 (doc 06 §5's correction): the facts behind dropping the RVA-sharing criterion. No
+    /// generic method or method on a generic type has an RVA, so every shared-RVA group is
+    /// linker-folded non-generic code, and <see cref="MethodSymbol.RequiresRealMethodInfo"/> is
+    /// exactly "generic method or generic declaring type". Also prints what the old rule
+    /// (anything with a shared RVA was flagged too) would have counted.
+    /// </summary>
+    [SkippableFact]
+    public void Build_RealEthyrial_SharedRvasAreAllNonGeneric_FlagIsGenericOnly()
+    {
+        SkipIfRealGameMissing();
+        var model = fixture.Get().Model;
+
+        var genericTypeIds = model.Types.Where(t => t.GenericParameters.Length > 0).Select(t => t.Id).ToHashSet();
+        bool IsGenericOrGenericType(MethodSymbol m) => m.GenericParameters.Length > 0 || genericTypeIds.Contains(m.DeclaringType);
+
+        var sharedRvas = model.Methods.Where(m => m.Rva is not null)
+            .GroupBy(m => m.Rva!.Value).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var genericCount = model.Methods.Count(IsGenericOrGenericType);
+        var flaggedCount = model.Methods.Count(m => m.RequiresRealMethodInfo);
+        var oldRuleCount = model.Methods.Count(m => IsGenericOrGenericType(m) || (m.Rva is { } rva && sharedRvas.Contains(rva)));
+
+        output.WriteLine($"shared-RVA groups: {sharedRvas.Count:N0}; RequiresRealMethodInfo {flaggedCount:N0} "
+            + $"(old any-shared-RVA rule: {oldRuleCount:N0})");
+
+        Assert.DoesNotContain(model.Methods, m => m.Rva is not null && IsGenericOrGenericType(m));
+        Assert.All(model.Methods, m => Assert.Equal(IsGenericOrGenericType(m), m.RequiresRealMethodInfo));
+        Assert.Equal(genericCount, flaggedCount);
+    }
 }

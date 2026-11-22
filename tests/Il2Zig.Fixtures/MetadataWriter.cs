@@ -246,7 +246,7 @@ internal static class MetadataWriter
             WriteCompactIndex(rec[pos..], typeIndexWidth, t.ByvalTypeIndex); pos += typeIndexWidth;
             WriteCompactIndex(rec[pos..], typeIndexWidth, t.DeclaringTypeIndex); pos += typeIndexWidth;
             WriteCompactIndex(rec[pos..], typeIndexWidth, t.ParentTypeIndex); pos += typeIndexWidth;
-            WriteCompactIndex(rec[pos..], genericContainerIndexWidth, MetadataConstants.InvalidIndex); pos += genericContainerIndexWidth; // genericContainerIndex: no generics
+            WriteCompactIndex(rec[pos..], genericContainerIndexWidth, t.GenericContainerIndex); pos += genericContainerIndexWidth; // AsGenericType -> 0, else no generics
             BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], 0x00100001); pos += 4; // flags: BeforeFieldInit|Public
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.FieldCount > 0 ? t.FieldStart : MetadataConstants.InvalidIndex); pos += 4;
             BinaryPrimitives.WriteInt32LittleEndian(rec[pos..], t.MethodCount > 0 ? t.MethodStart : MetadataConstants.InvalidIndex); pos += 4;
@@ -289,7 +289,7 @@ internal static class MetadataWriter
             var returnParamToken = MetadataConstants.MakeToken(MetadataConstants.ParamTableId, 0); // rid 0 = "no explicit return-parameter row"
             BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], returnParamToken); pos += 4;
             WriteCompactIndex(rec[pos..], parameterIndexWidth, m.ParameterCount > 0 ? m.ParameterStart : MetadataConstants.InvalidIndex); pos += parameterIndexWidth;
-            WriteCompactIndex(rec[pos..], genericContainerIndexWidth, MetadataConstants.InvalidIndex); pos += genericContainerIndexWidth; // genericContainerIndex: no generics
+            WriteCompactIndex(rec[pos..], genericContainerIndexWidth, m.GenericContainerIndex); pos += genericContainerIndexWidth; // AsGenericMethod -> 0, else no generics
             BinaryPrimitives.WriteUInt32LittleEndian(rec[pos..], m.Token); pos += 4;
             var flags = 0x0006u; // Public
             flags |= 0x0080; // HideBySig

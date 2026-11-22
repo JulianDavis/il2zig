@@ -59,6 +59,36 @@ public static class ZigIdentifiers
         "instance_size", "__il2zig",
     }.ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>The prefix reserved for every local/capture the emitter itself introduces inside a
+    /// generated function body (doc 07 §6: <c>klassOf</c>'s walk locals). Obfuscated games routinely
+    /// have C# members named things as short and plain as <c>k</c> or <c>outer</c>; if a C# member
+    /// were ever assigned an emitted name that collides with one of those emitter-introduced locals,
+    /// Zig would reject the shadowing local at that one type's declaration and break the whole build
+    /// (non-negotiable #1: never break the build for one type). So the entire <c>__il2zig</c>-prefixed
+    /// namespace is reserved end to end: no C# member is ever assigned an emitted name starting with
+    /// this prefix (see <see cref="IsReservedMemberName"/>, consulted by <c>NamingPass</c>), and the
+    /// emitter's own generated locals (see <c>KlassOfEmitter</c>) always use it. <see cref="ParameterNames"/>
+    /// never yields one either, even for a parameter literally named this in C# source.</summary>
+    public const string GeneratedLocalPrefix = "__il2zig";
+
+    /// <summary>True when <paramref name="name"/> can never be assigned to a C# member as its emitted
+    /// name: either it is one of the fixed <see cref="ReservedMemberNames"/>, or it starts with the
+    /// reserved <see cref="GeneratedLocalPrefix"/> (which covers <em>every</em> <c>__il2zig...</c>
+    /// name, not just the container <c>__il2zig</c> itself, since the emitter also introduces
+    /// <c>__il2zig_k</c>-style locals inside function bodies that a same-named member's declaration
+    /// would shadow).</summary>
+    public static bool IsReservedMemberName(string name)
+        => ReservedMemberNames.Contains(name) || HasGeneratedLocalPrefix(name);
+
+    /// <summary>True when <paramref name="name"/> starts with the reserved
+    /// <see cref="GeneratedLocalPrefix"/>. Split out from <see cref="IsReservedMemberName"/> so
+    /// <c>NameCollisionResolver</c> can treat it as the open-ended "prefix family" case (which needs
+    /// its own front-loaded escape rule — see the resolver's doc comment) separately from the fixed,
+    /// finitely-enumerable <see cref="ReservedMemberNames"/> set, which is instead seeded into the
+    /// resolver's ordinary <c>alreadyTaken</c> set.</summary>
+    public static bool HasGeneratedLocalPrefix(string name)
+        => name.StartsWith(GeneratedLocalPrefix, StringComparison.Ordinal);
+
     /// <summary><c>primitives.zig</c>'s <c>isPrimitive</c> rule for sized integers: <c>i</c> or
     /// <c>u</c> followed by one or more ASCII digits (any width — the tokenizer matches this for
     /// syntax regardless of whether the width is one Zig actually supports).</summary>
@@ -191,6 +221,26 @@ public static class ZigIdentifiers
         }
 
         return "@\"" + EscapeForQuotedIdentifier(name) + "\"";
+    }
+
+    /// <summary>
+    /// <paramref name="formatted"/> (a <see cref="Format"/> result) as it must appear after a
+    /// <c>.</c> — <c>M.@"bool"</c>, <c>app.@"_"</c>. Primitive names and <c>_</c> are only reserved
+    /// as bare identifiers, not as member names, so <c>zig fmt</c> unquotes them there; writing the
+    /// quoted form fails <c>zig fmt --check</c>. Keywords stay quoted.
+    /// </summary>
+    public static string ForMemberAccess(string formatted)
+    {
+        if (formatted.Length > 3 && formatted.StartsWith("@\"", StringComparison.Ordinal) && formatted.EndsWith('"'))
+        {
+            var inner = formatted[2..^1];
+            if ((inner == "_" || IsValidBareIdentifierSyntax(inner)) && !Keywords.Contains(inner))
+            {
+                return inner;
+            }
+        }
+
+        return formatted;
     }
 
     /// <summary>The raw, unquoted <c>u_XXXX_…</c> fallback body for a hostile name: one 4-digit

@@ -79,11 +79,42 @@ This shape is deliberate and buys a lot:
 
 **Why not `usingnamespace`:** it was removed from the language.
 
+> **As built (M4, types track — `Emit/Zig/BarrelEmitter.cs`).** One `pub const <FlatIdent> =
+> @import("<shard>").<FlatIdent>;` per emitted type (`EmitContext.FormOf(id) != NotEmitted`), sorted
+> **ordinally by flat identifier** (not stable id — the barrel is a human-browsed, alphabetically
+> fuzzy-filterable list, so ordinal-by-name is the order that actually matters for scanning it; a
+> shard file's own type order is stable-id order instead, since diff locality on regeneration is
+> that file's job, not the barrel's). The header is the fixed two-line §3 form on every generated
+> file, including the barrel — the three-line, count-bearing form sketched above this section
+> predates the model's `Provenance` record; simplified to match what `Provenance` actually carries
+> (tool version, binary name+hash, and the regenerate command) rather than adding fields to carry
+> method/type counts or a metadata hash `Provenance` doesn't have. Measured on Ethyrial's
+> `--preset game` tree: 8,111 barrel lines.
+>
+> **`symbols.map`** (`Emit/Zig/SymbolsMapEmitter.cs`): plain text, tab-separated, two sections
+> separated by a blank line. First, one line per emitted type, sorted ordinally as a whole line
+> (`flat name` TAB `C# full name` TAB `image`) — greppable by either name. Second, every doc 06 §3.5
+> collision rename from `EmitContext.SymbolsMap` (`kind` TAB `original` TAB `emitted` TAB `context`
+> TAB `mechanism`, `mechanism` being `ImagePrefix` or `Suffix`), also line-sorted. Not JSON and not
+> compiled — `symbols.json` (written by the CLI, not this emitter) is the lossless, machine-readable
+> form; this one is for a human `grep`ping a name they remember from dnSpy or a stack trace.
+
 ### 2.1 Sharding
 
-Sort types by stable id; emit `--max-decls-per-file` (default **200 types**) per shard file. That's
+Sort types by stable id; emit `--max-decls-per-file` (default **400 types**) per shard file. That's
 the entire algorithm. No namespace-size heuristics, no overflow directories, no special cases for
 a namespace with 3,000 types in it.
+
+> **Correction (M4, types track).** This section previously said 200; doc 10 §2 always said 400.
+> [S-1](spikes/S-1-sharding.md) measured that shard granularity is not a performance lever either
+> way (±13% across a 62x range of shard counts, noise next to the dominant cost) — resolved in
+> favour of **400**, the value the CLI flag's own default and `ZigEmitOptions.MaxTypesPerShard`
+> already used, on S-1's own stated grounds (file count / diff locality), not performance.
+> Implemented in `ShardPlanner` (`src/Il2Zig.Core/Emit/Zig/ShardPlanner.cs`): emitted types
+> (`EmitContext.FormOf(id) != NotEmitted`) sorted by `TypeId.Value` (ordinal), chunked into
+> `types/tNNNN.zig` files with a zero-padded, 4-digit-minimum shard number (widened only past
+> 10,000 shards — `ShardPlan.DigitWidth`). Measured on Ethyrial's `--preset game` tree (8,111
+> emitted types): 21 shard files.
 
 Stable-id ordering means adding a type shifts at most the tail of one shard, so regeneration diffs
 stay small.
@@ -139,6 +170,17 @@ diagnostic with the count.
 > verbatim, escaped with `@"…"` where needed. Only the type's top-level identifier is mangled,
 > because only it has to be globally unique.
 
+> **Third collision source, added M4 (types track), decided item 1 of the M4 brief.** A shard file
+> also declares `std`, `il2cpp` and `_r` at file scope (§2.2) — every emitted type sits directly next
+> to them. `FlatNameResolver.ReservedFlatNames` (`Model/Naming/FlatNameResolver.cs`) treats a
+> candidate flat name equal to one of these three exactly like a same-image dot/underscore ambiguity:
+> straight to the doc 06 §3.5 steps-2/3 `_`/`_N` suffix escalation, in stable-id order, recorded in
+> `symbols.map` the same way. (No real type in Ethyrial collides with any of the three — this is a
+> defensive rule, exercised only by a unit test with a hand-built `Game.std` type, not by anything
+> observed in a real game.) `EmitContext`'s constructor still carries its own defensive check against
+> this — it throws if it ever sees an emitted type whose `FlatName` is reserved — as a hard backstop
+> in case a future naming change reintroduces the collision without updating this resolver.
+
 ## 3. File header
 
 Every generated file starts with:
@@ -176,7 +218,8 @@ pub const Game_PlayerController = extern struct {
         target: ?*_r.UnityEngine_Transform,             // +0x10
     };
 
-    /// Static fields. Obtain with `statics()`.
+    /// Static fields: the layout of this type's static storage block. Accessors (`statics()`)
+    /// arrive in M5 (doc 07 §6, S-4) — M4 emits layout only.
     pub const Statics = extern struct {
         /// `public static PlayerController instance`
         instance: ?*Self,                               // +0x00
@@ -218,10 +261,22 @@ Notes:
 
 ### 4.2 Reserved member names
 
-`Fields`, `Statics`, `Boxed`, `M`, `klass`, `monitor`, `fields`, `klassOf`, `statics`,
-`image_name`, `cs_namespace`, `cs_name`, `token`, `instance_size`.
+`Fields`, `Statics`, `Boxed`, `M`, `Self`, `klass`, `monitor`, `fields`, `klassOf`, `statics`,
+`image_name`, `cs_namespace`, `cs_name`, `cs_full_name`, `token`, `instance_size`, `__il2zig`.
 
 A C# member colliding with one of these is renamed per [doc 06 §3.5](06-symbol-model.md#35-collisions).
+
+**Correction (M4 track B, coordinator review of the first members-track pass):** the entire
+`__il2zig`-prefixed namespace is reserved, not just the literal name `__il2zig`. `klassOf()` (§6)
+declares locals inside its own function body — `__il2zig_outer`, `__il2zig_n1`, `__il2zig_k` for a
+nested-type walk — and Zig rejects a local that shadows any sibling declaration in the enclosing
+container. Obfuscated games routinely have members named as short and plain as `k` or `outer`; if a
+C# member were ever assigned an emitted name that happens to collide with one of these
+emitter-introduced locals, that one type would fail to compile. So no C# member is ever assigned an
+emitted name starting with `__il2zig`, full stop — the collision resolver (doc 06 §3.5) treats the
+whole prefix as permanently taken, escalating a colliding candidate by prepending `_` (appending
+would never leave the reserved family and would loop forever) rather than the usual trailing
+`_`/`_N` suffix. Parameter names (§5's "Parameter names" list, below) apply the same rule.
 
 ### 4.3 Value types (structs and enums)
 
@@ -299,6 +354,121 @@ pub const Fields = extern struct {
 > `Layout` covers only a type's own fields; a flattened `Fields` struct needs every type on the base
 > chain to be `Exact`, and composing that is this emitter's job.
 
+> **As built (M4, types track — `Emit/Zig/FieldsPlanner.cs`, `PlanInstanceFields`).** Flattening
+> walks the base chain from the type itself upward following `TypeRef.Definition` base links only.
+> An ancestor is included — its own declared instance fields, at their real (absolute, already
+> header-adjusted) offsets — only when it is a plain class definition with `LayoutStatus.Exact`.
+> Any other ancestor (a generic-instance base such as `class Foo : Bar<int>`, an unresolvable base,
+> a base whose own layout is `Approximate` or `Unknown`, or the point where the base chain simply
+> ends) contributes **nothing**: its region is left out of the collected field list entirely, and
+> because every field is placed at its own absolute offset and gaps are filled with padding
+> afterwards, that untrusted ancestor's whole region automatically becomes one padding block — no
+> separate bookkeeping needed to know *why* it's padding (`IL2314`, one `Info` diagnostic per run).
+> The walk does not stop at the first untrusted ancestor; it keeps following `BaseType` upward, so a
+> trusted great-grandparent past one untrusted parent still contributes its fields (offsets are
+> absolute, so this is safe by construction). The type's own fields are collected the same way as
+> for the `LayoutStatus.Approximate` tail below: for `Exact` types every own field is representable
+> by construction, so nothing is dropped; for `Approximate` types, own fields are walked in offset
+> order and everything from the first non-representable field onward — a field whose
+> `ZigTypeExprs.Of(..., TypePosition.Field, ...)` isn't representable, most commonly an unresolved
+> generic parameter or a generic-instance struct field of unknown size — is left out and folds into
+> the trailing `_unknown_tail` padding slot (`IL2311`, `Degraded`, one per run: on Ethyrial's
+> `--preset game` tree, 399 of 8,111 emitted types).
+>
+> **Name clash (doc 13 Q1's flattening decision).** When two collected fields — the type's own and
+> an inherited one, or two inherited ones from different ancestors — share the same `EmitName`, they
+> are grouped and ordered by depth from the type being emitted (0 = own, 1 = immediate base, …),
+> ties broken by declaring `TypeId` (deterministic). The shallowest (most-derived) keeps the bare
+> name; every other one is renamed `<EmitName>__<DeclaringTypeSimpleName>` (a sanitised, ASCII-only
+> tail — non-identifier characters replaced with `_`), then escalated `_2`, `_3`, … via the same
+> `NameCollisionResolver` doc 06 §3.5 uses everywhere else, in stable order. Every rename is counted
+> (`IL2315`, `Info` — 6 occurrences on Ethyrial, e.g. a `<DoReconstructPath>k__BackingField` redeclared
+> down a hierarchy) and noted on the field's own doc comment (`(renamed: name clash with a
+> more-derived field of the same name)`), in addition to the `— inherited from <DeclaringType>` note
+> every inherited field gets.
+>
+> **Overlap after flattening.** A guard, not expected to fire on well-formed input: if two collected
+> entries still overlap after sorting by offset (an explicit-layout overlap the model-layer guard did
+> not already catch, or two trusted-but-genuinely-overlapping ancestor regions), the later one
+> (offset order, ties by declaring `TypeId`) is dropped in favour of padding rather than guessed —
+> `IL2317`, **`Info`** (downgraded from `Warning` on coordinator review, M4). Measured on Ethyrial:
+> 91 occurrences. Audited (temporary instrumentation, one run, reverted): every one of the 91 has an
+> owning type whose own `TypeSymbol.Layout` is already `Unknown` — i.e. the model layer already
+> caught and reported it as `Warning` `IL2222` (doc 06 §4.1). Distinct declaring types: 9 —
+> `UnityEngine.Color32` (this doc's own running example of an explicit-layout union),
+> `System.Decimal`, `System.Numerics.Register`, `UnityEngine.SpookyHash+U`,
+> `GLTF.Schema.NumericArray`, `Lidgren.Network.NetIpAddress`, `Lidgren.Network.NetSocketAddress`,
+> `Sentry.Unity.NativeUtils.C+sentry_value_t`, `System.Buffers.Text.Utf8Formatter+DecomposedGuid` —
+> every one a hand-written `[FieldOffset]` union or byte-reinterpretation type, none a
+> flattened-base-vs-derived overlap (which would indicate a real bug in the flattening walk itself,
+> not an expected explicit-layout case). A second `Warning` for the same underlying fact, on every
+> `generate` run, was noise rather than a new problem to surface — this is exactly the failure mode
+> `IL2222`'s guard exists for, working as intended, just reported once, at the right severity.
+>
+> **`align(1)`** (S-5): applied per collected field when its absolute offset is not a multiple of its
+> own natural Zig alignment — primitives and pointers/references by their real size; an enum by its
+> underlying primitive's size; an embedded value struct's alignment is the max alignment of *its
+> own* instance fields, computed recursively over the model (`FieldsPlanner.AlignmentOfTypeSymbol`),
+> matching Zig's own `extern struct` alignment rule, since the field is emitted as a real nested
+> `extern struct` (doc 07 §4.3) whenever one exists. An unresolvable field (opaque blob, generic
+> instance of unknown shape) uses the pointer size (8) as a safe upper bound — this direction
+> (treating a field as needing more alignment than it really has) can only ever cause a harmless,
+> unnecessary `align(1)`, never a wrong offset.
+>
+> **Correction, found running the real Ethyrial `--preset game` tree against `zig build verify`
+> (M4).** The first version of this rule defaulted an embedded struct's alignment to 1 (assumed
+> naturally aligned) rather than computing it, reasoning that a wrong guess would be self-correcting
+> via `verify.zig`'s own `@offsetOf` assertions. That reasoning was half right: the assertions *did*
+> catch it — 2 of 6,224 `--preset game` layout tests failed (`TerrainTile`, `RPGLibrary.Map.TileAt`,
+> both structs with a leading embedded-struct field whose real Zig alignment is greater than 1,
+> pushing the next field 2 bytes later than the assumed-aligned-1 guess) — but "self-correcting"
+> still means **shipping a wrong offset** until someone runs the gate and reads the failure, which
+> is exactly the outcome doc 03 §4.3 and R2 exist to prevent, not an acceptable steady state. Fixed
+> to compute the real recursive alignment before this brief could be marked done; both failures are
+> now green. Left as a cautionary example in this doc, not scrubbed from the history, because it's a
+> concrete illustration of why "wrong is worse than missing" applies to *emitter-internal* shortcuts
+> too, not only to metadata gaps.
+>
+> **Second correction, same session, same mechanism, one layer deeper.** Fixing the above did not
+> fully clear `zig build verify`: `RPGLibrary.Map.TileData+Data` (4 `u64` fields + 1 `u16` = 34
+> bytes; `InstanceSize` 16+34, no trailing pad in the metadata) itself failed a `@sizeOf` assertion
+> (expected 34, found 40) — and that wrong size then cascaded into every type embedding it by value
+> (`RPGLibrary.Map.TileData`, then `TerrainTile`/`RPGLibrary.Map.TileAt`/`ClientTile` embedding
+> *that*, and unrelated large types elsewhere in the tree with the same field-mix shape). The cause:
+> a plain Zig `extern struct` containing a `u64` field always rounds its own `@sizeOf` up to a
+> multiple of 8, but IL2CPP's real, compiled layout for this particular struct does not carry that
+> trailing pad — `InstanceSize` reports the tight 34 bytes, and every field offset inside it is
+> already correct and non-overlapping, so this is a real, legitimate shape, not corrupt metadata.
+> `LayOut` (`FieldsPlanner.cs`) now computes the struct's own natural max alignment (over every kept
+> field, via the same `AlignmentOf`) and, whenever the metadata's `totalSize` is not a multiple of
+> it, forces `align(1)` on **every** field, not only the misaligned ones. A first attempt forced it
+> onto only the struct's *last* field, reasoning from S-5 that one `align(1)` field drops the whole
+> container's `@alignOf` to 1 — but S-5's own text already qualifies that: it holds only when that
+> field was itself the one setting the maximum. `TileData+Data` has four fields tied for the
+> maximum (all `u64`), so `align(1)` on the last field alone (a `u16`) left the other three still
+> setting it, and `@sizeOf` kept rounding up — confirmed failing against real Ethyrial before
+> switching to "every field". The cost of "every field" over a more surgical fix is a redundant
+> `align(1)` on fields that did not individually need it; per the field-level case above, that is
+> always safe, never wrong. All 6,227 `--preset game` layout tests pass after this fix (verified by
+> re-running `zig build verify` against a fresh emit, real Ethyrial, after landing it).
+>
+> **Scoped to `ValueStruct` only (coordinator review, M4).** This whole-struct fix's justification —
+> by-value embedding and array stride — only applies to a value type: a `ValueStruct` genuinely is
+> embedded by value inside other types and inside arrays, so its `@sizeOf` must exactly equal
+> `InstanceSize - 16`. A `ReferenceStruct`'s `Fields` is never embedded or arrayed by value (it only
+> ever exists behind a pointer), and IL2CPP class instance sizes routinely aren't a multiple of 8 (a
+> pointer field plus an `int` field is exactly `0x1C`) — applying this fix there was found, on
+> review, to force `align(1)` onto most classes' own fields for no correctness gain, turning e.g.
+> `&player.fields.target` into an `*align(1)` pointer ordinary functions won't accept: a real
+> ergonomic regression. `FieldsPlanner.PlanInstanceFields` takes an explicit `wholeStructSizeFix`
+> parameter (`TypeEmitter` passes `true` only from `EmitValueStruct`; `EmitReferenceStruct` and
+> `PlanStaticFields` — `Statics` isn't embedded/arrayed by value either — always pass/use `false`); a
+> `ReferenceStruct`'s own `@sizeOf` is simply allowed to round up past `InstanceSize`, which
+> `verify.zig`'s existing `alignForward`-based size assertion (§7) already accounts for. Measured on
+> Ethyrial after scoping: only **3** of 1,500 emitted `ValueStruct` types still need the whole-struct
+> fix (`RPGLibrary.Map.TileData+Data`, `RPGLibrary.Map.TileData`, `TerrainMakerData`) — down from
+> forcing it far more broadly (across every form) before this correction.
+
 ### 4.5 Field encoding rules
 
 | C# | Zig |
@@ -327,6 +497,20 @@ weird: u64 align(1),   // +0x0c
 **Overlapping fields** (explicit layout unions) are not representable this way. Degrade the type
 to `Approximate`, emit the first field of each overlapping group, and note the others in the doc
 comment. Revisit with a real `extern union` in M7 if it ever matters.
+
+> **Correction (M4, types track).** A field name is **not** quoted through the same rule as a
+> top-level declaration name. `EmitContext.Ident` (doc 06 §3.1's identifier-sanitisation rule)
+> quotes a Zig *primitive* name (`type`, `bool`, `u8`, `anytype`, …) as well as a keyword, because a
+> top-level `pub const type = …;` really would shadow the builtin in a way the language restricts.
+> A container **field** name is a different grammar production — it is never evaluated as an
+> identifier expression, so it cannot shadow anything, and the pinned Zig 0.16.0 agrees: found
+> emitting real Ethyrial fields literally named `type` (a common enough C# property/field name),
+> `@"type"` compiles, but `zig fmt` silently rewrites it back to bare `type` — so quoting it would
+> have failed doc 07 §9's `zig fmt --check` contract forever, on every regeneration, for any field
+> whose C# name happens to collide with a Zig primitive name. `TypeEmitter.FieldIdent` (used for
+> every `Fields`/`Statics` field and every enum tag/alias reference — but *not* a `pub const` alias
+> declaration's own name, which is a true declaration and keeps the conservative rule) quotes only a
+> genuine keyword or invalid identifier syntax.
 
 ## 5. Methods
 
@@ -438,6 +622,45 @@ error. This is worth the ergonomic cost and should not be softened later.
   `Health` and it hides which one you're calling.
 - Operators keep their metadata names (`op_Addition`).
 
+> **As built (M4, members track).** `src/Il2Zig.Core/Emit/Zig/{MethodEmitter,CSharpSignatures,
+> ParameterNames,KlassOfEmitter}.cs`. A handful of decisions this section didn't spell out:
+>
+> - **Method ordering** (§9's "members by (kind, name, token)"): `(MethodKind, EmitName, Token)`,
+>   all ordinal/numeric — `MethodKind`'s declared enum order (`Ordinary, Constructor,
+>   StaticConstructor, Getter, Setter, EventAccessor, Operator`) groups constructors before
+>   ordinary methods before accessors before operators, which reads better on a completion list
+>   than pure alphabetical and is still fully deterministic for a fixed model.
+> - **`M`-entry formatting**: always one parameter per line with a trailing comma (§5.3's own
+>   examples), because Zig's formatter treats a trailing comma as "keep this multi-line" — verified
+>   against the pinned Zig 0.16.0 (`zig fmt` never collapses a trailing-comma list, and never
+>   auto-wraps a too-long line that lacks one), so this is `zig fmt --check`-stable regardless of
+>   parameter count. The one exception: a method with **zero** parameters emits `pub const M =
+>   struct {};` as a single line when the whole type has no methods at all (`zig fmt` collapses an
+>   empty multi-line struct body to one line; found by the real-game gate, §12 E-6's acceptance).
+>   The call wrapper's own signature is always one line (§5.1's example) — `zig fmt` does not
+>   reflow it based on width, so there is no risk of a spurious diff either way, and one line reads
+>   better on hover.
+> - **Property accessors, in the doc-comment signature line only** (not the emitted Zig name,
+>   which stays `get_Health`/`set_Health` per this section): printed as the property would read in
+>   source, `public float Health { get; }` / `public float Health { set; }`, because that's what a
+>   user actually reads on hover — a bare `get_Health()` line hides the property it implements.
+> - **A method whose signature is not representable** (`ZigTypeExprs.Of` returns no text for a
+>   parameter or the return, §1's "wrong is worse than missing") gets no `M` entry and no wrapper —
+>   a one-line `// EmitName: not emitted — <reason>` comment inside `M`, and an `IL2330` (`Info`)
+>   count. On Ethyrial's `--preset game`, the dominant reasons are by-value generic structs with no
+>   known size (`System.Nullable<T>`, `System.Span<T>`, third-party value-enumerable types) — see
+>   §12's gate numbers.
+> - **Parameter names**: the original C# name via `ZigIdentifiers.Format`, falling back to
+>   `arg0`, `arg1`, … for an empty or unusable source name, then deduplicated against `self`,
+>   `method`, the shard's file-scope names, every reserved member name, and every sibling method's
+>   own `EmitName` on the same type — by appending a trailing `_` until unique. **Not** included:
+>   field names or enum member names, even though intuition suggests they should be. Verified
+>   directly against the pinned Zig 0.16.0 compiler (not assumed): a parameter shadowing a sibling
+>   `pub const`/`pub fn` is a compile error, but a parameter named after an `extern struct` field or
+>   an enum member compiles clean — Zig's shadow-declaration check only looks at container-scope
+>   *declarations*, and fields/enum members are not declarations, only reachable through
+>   `self.field` / `Enum.Member`.
+
 ### 5.6 Object construction (M5)
 
 For each `.ctor`, also emit:
@@ -490,6 +713,38 @@ present in the binary's export table (checked at generation time, recorded in `s
 is the fast path; the per-field accessors always exist. **[SPIKE S-4]** — confirm which Unity
 versions export it.
 
+> **As built (M4, members track).** `src/Il2Zig.Core/Emit/Zig/KlassOfEmitter.cs`. Differs from the
+> sketch above in two ways, both deliberate:
+>
+> - **The cache lives in a nested container, not a bare `var`**: `const __il2zig = struct { var
+>   klass: ?*il2cpp.Il2CppClass = null; };`, using the reserved name doc 06 §3.5 / §4.2 already
+>   list. A bare `var _klass` sits directly in the type's own container next to every C# member, so
+>   a C# field or method literally named `_klass` would collide with it; a nested `__il2zig`
+>   container can never collide with a C# member, because C# identifiers land at the type's
+>   top-level container, never inside a synthesised sub-container.
+> - **Atomic, not a plain optional check**: `@atomicLoad`/`@atomicStore` (`.acquire`/`.release`)
+>   instead of a bare `if (_klass) |k|` / `_klass = k`. Doc 09 §6 notes hooks fire on arbitrary game
+>   threads, so a detour that calls `klassOf()` must not race the first caller still resolving it.
+>   Verified directly against the pinned Zig 0.16.0 (not assumed) that atomics on `?*T` compile and
+>   lower to a plain pointer-sized load/store — `?*T` uses the null pointer itself as its "none"
+>   sentinel, so there is no separate tag to tear. Two threads racing the first resolution both call
+>   `il2cpp_class_from_name`/`il2cpp_class_get_nested_types` and store the same answer: wasted work,
+>   never a torn read.
+>
+> The nested-type walk is exactly as sketched: `il2cpp.classFromName(image, outerNs, outerName)`
+> then one `il2cpp.nestedClass(k, name)` per level, emitted purely from the declared name chain (so
+> it still works when an outer type in the chain is itself not emitted — nothing about the walk
+> needs that outer type's own Zig declaration to exist). `statics()` is out of scope for M4 (M5/S-4,
+> per this task's own instructions) and is not emitted.
+>
+> **Correction (senior review of the first members-track pass): every local inside `klassOf()`'s
+> body is `__il2zig_`-prefixed** (`__il2zig_outer`, `__il2zig_n1`, `__il2zig_k`), not the bare
+> `outer`/`n1`/`k` shown in earlier drafts of this section and the sketch above. Zig rejects a local
+> that shadows any sibling declaration in the same container, and obfuscated games routinely have
+> methods or fields named exactly `k` or `outer` — an unprefixed local would break the build for
+> that one type the moment such a name showed up. §4.2's reserved-name list now reserves the whole
+> `__il2zig`-prefixed namespace for this reason, not just the literal name `__il2zig`.
+
 ## 7. Layout verification
 
 `gen/verify.zig` is a test file, not part of the DLL:
@@ -517,6 +772,72 @@ offset instead of a comptime panic with no context.
 This is success criterion **S2** and the main defence against the silent-corruption failure mode
 (doc 03 §4.3).
 
+> **As built (M4, types track — `Emit/Zig/VerifyEmitter.cs`).** `gen/verify.zig` is a thin root
+> file: imports, a `comptime { _ = @import("verify/vNNNN.zig"); }` per shard (mirroring `types/`'s
+> own sharding one-to-one via the same `ShardPlan`, so a shard's layout tests live next to its
+> types), then three fixed tests (below), in order. `gen/verify/vNNNN.zig` holds one
+> `test "<FullName> (<FlatIdent>) layout" { … }` per `ReferenceStruct`/`ValueStruct` type in that
+> shard — **not** just `<FullName>`, because the C# full name alone is not unique across a
+> `--preset game` tree (many images each emit their own compiler-generated
+> `<PrivateImplementationDetails>`, `<Module>`, etc.; found running this against real Ethyrial: 56
+> `zig build verify` name collisions across 21 shards before this fix). `FlatIdent` is
+> globally unique by construction, so appending it guarantees the test name is too, while the
+> `FullName` stays first for readability when scanning a failure.
+>
+> **The size-assertion decision (item 6 of the M4 brief).** A `ReferenceStruct`'s `Fields` and a
+> `ValueStruct` itself are built to be **exactly** `InstanceSize - 16` bytes via explicit trailing
+> padding — but IL2CPP's boxed `instance_size` is not guaranteed to already be a multiple of
+> whatever `@alignOf` Zig computes for the struct's own field mix (the brief's own example: a class
+> with one `int` field reporting `0x14`). Asserting the raw byte count against `@sizeOf` would then
+> intermittently fail a correctly-emitted struct purely because Zig inserted its own trailing
+> alignment padding past what we explicitly wrote. The fix, used for every size assertion in this
+> file (`Fields`, the whole `ReferenceStruct`, a `ValueStruct` and its `Boxed`): round the expected
+> raw size **up** to the struct's own `@alignOf` — computed by the compiler, in the same test, via
+> `std.mem.alignForward(usize, N, @alignOf(T))` — and assert equality against *that*. This stays
+> exact (a genuinely wrong field composition still changes either the raw byte count or the
+> alignment, so still fails) while never false-failing on the rounding case above.
+>
+> **The force-analysis test** (`test "force analysis of every declaration reachable from app"`)
+> answers the brief's item 6 requirement directly: Zig 0.16's `std.testing` has only the one-level
+> `refAllDecls`, not a recursive version, so `refAllDeclsRecursive` is hand-rolled (in `verify.zig`
+> itself, so it needs no extra file). For each container-level declaration `V` of a type `T`: if
+> `V` is itself a `type` (a nested `Fields`/`Statics`/`Boxed`/`M`/alias-of-another-emitted-type
+> declaration) and isn't `T` itself (the guaranteed `const Self = @This();` cycle every emitted
+> container has), recurse into it; otherwise, if it's an `inline fn`, do nothing further (**taking
+> `&` of an inline fn is a compile error** — "Pointers to inline functions are comptime-only",
+> `builtin.zig` — this is exactly the brief's own warning, confirmed against the pinned compiler);
+> otherwise `_ = &V;`, mirroring `std.testing.refAllDecls`'s own idiom for forcing Sema to look at a
+> declaration. Two problems found only by running this against the real, ~8,000-type Ethyrial tree
+> (a synthetic model is too small to hit either):
+> - **`@setEvalBranchQuota`**: the default 1000-backwards-branch comptime budget is nowhere near
+>   enough for a tree this size (each type contributes several container-level decls the recursion
+>   visits) — raised to 4,000,000 at the top of `refAllDeclsRecursive` itself, generously rather than
+>   computed, since undershooting fails the whole build and an unreached large budget costs nothing.
+> - **"pointless discard of local constant"**: an earlier version used
+>   `switch (@typeInfo(V_Type)) { .@"fn" => |f| if (not inline) _ = &V;, else => _ = V }`. Zig's
+>   comptime-unrolled `inline for` diagnoses that error against the *lexical* pair of discards
+>   (`_ = &V` in one arm, `_ = V` in the other) rather than per iteration, so the two — never actually
+>   reached together at runtime, since they're mutually exclusive switch arms — still collide. Fixed
+>   by dropping the switch for a plain `if`/`else if`/`else` chain with exactly one discard site
+>   (`_ = &V;`) reachable per branch.
+>
+> **Correction (M4, integration of the two tracks):** the walk as first written did *not* handle
+> members correctly. It recursed into every `type`-valued declaration, and an `M` entry is one: it
+> walked into `il2cpp.Method(…)`, reached `Signature` (a `fn` type, not a container) and, for
+> `il2cpp.NoCode(…)`, took `&ptr`, which is a deliberate `@compileError`. The first combined run on
+> Ethyrial failed with 24,493 errors. The walk now recurses only into generated containers
+> (`isGeneratedContainer`: a struct/enum/union/opaque without the `__il2zig_method_entry` marker
+> that `Method` and `NoCode` declare in the runtime library). Evaluating an `M` entry is enough on
+> its own: it is the `il2cpp.Method(rva, fn (…) …)` call, which resolves every parameter and return
+> type. Measured on Ethyrial (`--preset game`): 40,818 `M` entries, 40,818 wrappers and 4,596
+> `NoCode` entries analysed, `zig build verify` green in 1 m 48 s.
+>
+> **The other two fixed tests**: `@sizeOf(il2cpp.Il2CppObject) == 16` (R1's non-negotiable object
+> header shape) and doc 09 §5's distinct-RVA identity check
+> (`il2cpp.Method(0x1000, Fn) != il2cpp.Method(0x2000, Fn)`) — exercised directly against the real
+> `il2cpp.Method` generic function (doc 09's runtime library, already built), independent of whether
+> any type's own `M` entries are emitted yet.
+
 ## 8. Doc comment format
 
 Fixed, so it's greppable and so drift reports can diff it:
@@ -534,6 +855,84 @@ The C# signature is reconstructed from the IR with real C# spelling — `public 
 `List<int>`, `ref int`, `params string[]`, default values. This line is what you read on hover and
 it is worth getting exactly right. Budget real effort on the signature printer; it's ~300 lines
 and it's the highest-visibility code in the emitter.
+
+> **As built (M4, members track).** `src/Il2Zig.Core/Emit/Zig/CSharpSignatures.cs`. Covers every
+> construct this section and §E-3's acceptance list name: modifiers derived from the real
+> `System.Reflection.{Type,Method,Field}Attributes` the IR already carries (so `public`/`private`/
+> `protected internal`/`private protected`, `static`, `abstract`, `virtual`/`override`/`sealed
+> override` — override derived from `Virtual` + `NewSlot`/`Final` exactly as this doc's work
+> breakdown specifies — fall out of bitmask decoding, not name-sniffing); primitive keyword aliases,
+> **including `System.String`→`string` and `System.Object`→`object`**, which are `TypeRef
+> .Definition`s per doc 06 §1.4, not `TypeRef.Primitive`s, so they need their own special case
+> (found by this track's own unit tests: they printed as `String`/`Object` until fixed); generics
+> `List<T>`/`Dictionary<K, V>` (arity-backtick stripped, args from `GenericParameters`/`Arguments`);
+> nested-type use sites qualified `Outer.Inner` (declaration sites are not — a type's own signature
+> line never repeats its own outer qualification, matching how the declaration reads in source);
+> arrays (`T[]`, `T[,]`), pointers (`T*`), `ref`/`out`/`in`; default values from `ConstantValue`
+> (strings quoted+escaped, `null`/`default` chosen by whether the declared type is value-like, `true`
+> /`false`, floats with an `f` suffix only for `System.Single`, an enum-typed integer constant
+> rendered as the matching member name when one exists, else a cast); constructors, static
+> constructors (no access modifier — C# forbids one), operators and conversion operators (`op_*`
+> mapped to real operator tokens; `op_Implicit`/`op_Explicit` to `implicit`/`explicit operator
+> <ReturnType>(...)`); property accessors printed as the property (§5.5's note); types (`class`,
+> `struct`, `enum` with its underlying type when it isn't the C# default `int`, `interface`,
+> `delegate` via its `Invoke` method's own signature, `static class` from the `Static` flag).
+> Constructors/fields' own doc comments (`OfField`, used by the type track) follow the same rules.
+>
+> One correction to this section's own wording: the "300 lines" estimate was light — the printer
+> plus its parameter-name and default-value helpers came to roughly 550 lines once every construct
+> above (especially the operator-token table and the enum-member default-value lookup) was actually
+> handled rather than sketched.
+>
+> **Corrections from senior review + the golden test (coordinator review of the first members-track
+> pass).** Four modifier rules this section's first pass got wrong or left out, all found by
+> comparing against Il2CppInspectorRedux's independent C# dump of Ethyrial (below):
+>
+> 1. `Virtual | NewSlot | Final` with no `Abstract` is **not** `virtual`. This exact combination is
+>    how the C# compiler marks an ordinary, non-virtual method that happens to implicitly implement
+>    an interface member (`public void Dispose()` on a type implementing `IDisposable`) — every
+>    interface method needs a vtable slot at the CLR level, so the compiler adds these three flags
+>    invisibly. C# source has no keyword for this at all; printing `virtual` here would show the
+>    reader a modifier that isn't in their own source. `sealed override` (`Final` only, no `NewSlot`)
+>    and `override` (neither) are unaffected.
+> 2. `new` was missing entirely. `NewSlot` on a virtual or abstract method just means "fresh vtable
+>    slot", which is ambiguous between a first-time introduction and `new` (deliberately hiding a
+>    same-named base member instead of overriding it) — telling them apart needs a same-name,
+>    same-parameter-count walk up the base-type chain. Rarer still: a **non-virtual, non-abstract**
+>    method or property accessor can also hide a base member (needing no vtable slot, and therefore
+>    no `NewSlot`/`Virtual` at all in IL) — C# source's only signal there is `new`, and it is purely a
+>    base-type-chain fact, invisible in the method's own attributes. Constructors are explicitly
+>    excluded from this check: two unrelated types sharing a constructor of the same arity as their
+>    respective base classes is a universal coincidence that means nothing in C#.
+> 3. Explicit interface implementations (`void IDisposable.Dispose()`) print with **no** access
+>    modifier — real C# source has none for these — and the interface-qualified member name, derived
+>    from the compiler's own dotted metadata name (`"Namespace.Interface.Member"`, never a valid bare
+>    C# identifier) by taking its last two dot-separated segments. A heuristic, not a model lookup:
+>    good enough for a doc comment, not attempted for a *generic* interface's dotted name (Redux's
+>    own short form there doesn't reduce from ours by simple suffix matching either).
+> 4. `unsafe` was missing entirely: any method whose signature mentions a pointer anywhere (a
+>    parameter, a `ref`/`out`/`in` parameter, or the return type) needs it, and nothing in
+>    `MethodAttributes` says so — it is derived structurally from the parameter/return `TypeRef`s,
+>    the same way `new` is derived from the base-type chain.
+>
+> The golden test that found all four (`tests/Il2Zig.Tests.Unit/RealGame/SignatureGoldenTests.cs`,
+> `ethyrial-signatures.tsv`) runs 1,046 real `CSharpSignatures.OfType`/`OfField`/`OfMethod` outputs
+> for 21 hand-picked Ethyrial types — spanning every construct this section and §E-3 name — against
+> Il2CppInspectorRedux 2026.2's independent C# dump of the same game, with every remaining textual
+> difference (an omitted `async` keyword, a namespace-qualified BCL type name, a handful of
+> attribute-decorated-parameter or `params`-affected BCL overloads, and this printer's own choice to
+> always qualify a nested type even from within its own declaring scope) either normalised with a
+> documented reason or excluded as a narrow, named, out-of-scope gap — see that file's own remarks
+> for the complete list. It found two further, smaller bugs beyond the four modifier rules above:
+> `System.Decimal` had no `decimal` keyword alias (only `String`/`Object` were special-cased per this
+> section's own §1.4 note), and — the `unsafe` finding above came from this same run.
+>
+> **Closed later in M4:** two gaps the golden file first dropped rows for. A `GenericInstance` of
+> `System.Nullable<T>` prints as `X?` (`Nullable<T>.Box(T? o)`). A nested type of a generic type
+> re-declares its enclosing types' generic parameters as its own leading ones in metadata
+> (ECMA-335 II.10.7.1); the printer now puts those arguments on the enclosing segment at a use site
+> (`List<T>.Enumerator`, `Outer<int>.Inner<bool>`) and omits them from the nested declaration
+> (`struct Enumerator`, not `struct Enumerator<T>`).
 
 ## 9. Determinism & formatting
 
@@ -590,3 +989,32 @@ These must run before the emitter is considered designed. Each is a day or less.
 | E-9 `verify.zig` generation | S | E-4 | `zig build verify` green on 3 sample games |
 | E-10 Hook wiring (`Method.hook`) | M | doc 09 §5 | A hook fires in a live game |
 | E-11 Object construction helpers | S | E-6 | `new__…` produces a usable object |
+
+> **M4 types track status (E-1, E-2 type side, E-4, E-5, E-8, E-9): done**, against real Ethyrial
+> (v39, `--preset game`, 8,111 emitted types). `ZigEmitter.Emit` (`Emit/Zig/ZigEmitter.cs`)
+> orchestrates `ShardPlanner` → per-shard `TypeEmitter`/`FieldsPlanner` (rendered in parallel,
+> `Parallel.For`) → `BarrelEmitter` → `VerifyEmitter` → `SymbolsMapEmitter`, all pure functions of
+> the model producing an in-memory `ImmutableArray<GeneratedFile>`; `generate`'s own file-writing
+> (not built this track) is a plain loop over that array. Measured, cold, on this machine:
+>
+> | Metric | Value |
+> |---|---|
+> | Emit (in memory) | ~0.7–1.0 s |
+> | Files | 45 (21 type shards + 21 verify shards + `app.zig` + `verify.zig` + `symbols.map`) |
+> | Total `gen/` bytes | ~19.5 MB |
+> | `zig fmt --check gen` | clean |
+> | `zig build` (cold, zero warnings) | 17.5 s |
+> | `zig build verify` (cold, all 6,227 tests green) | 77.6 s |
+> | Forms | 4,724 `ReferenceStruct`, 1,500 `ValueStruct`, 1,010 `Enum`, 877 `Opaque`, 12,888 `NotEmitted` |
+> | Degradations | 399 types with an `_unknown_tail` (`IL2311`); 877 `opaque {}` (`IL2312`); 75
+> |   ancestor regions padded (`IL2314`); 6 inherited-field renames (`IL2315`); 41 enum aliases
+> |   (`IL2316`); 91 post-flattening overlaps dropped, all confirmed explicit-layout (`IL2317`, `Info`) |
+>
+> Both `zig build` and `zig build verify` timings above are cold (`.zig-cache` removed first),
+> isolated single `zig.exe` invocations against a fresh emit — not the `dotnet test` wrapper, whose
+> own overhead and 40 s harness timeout (unrelated to Zig) would otherwise pollute the number.
+> `EmitterTypesGateTests.RealEthyrial_GamePreset_EmitsCompilesAndVerifies` is the automated,
+> `SkippableFact`-gated record that both stay green; re-run it (or the two `zig` commands directly)
+> for a fresh number on a given machine. **Not built this track** (explicitly out of scope, tracked separately):
+> E-3 (real C# signature printer — `CSharpSignatures` stays the seam's stub), E-6/E-7/E-10/E-11
+> (method wrappers, `M`, `klassOf`, hooking, construction — the members track).

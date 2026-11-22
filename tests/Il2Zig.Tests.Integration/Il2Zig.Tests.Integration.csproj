@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Il2Zig.Core\Il2Zig.Core.csproj" />
+    <ProjectReference Include="..\..\src\Il2Zig.Cli\Il2Zig.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

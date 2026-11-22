@@ -62,7 +62,11 @@ public sealed record GenerateOptions(
     bool Hooks,
     string? Zhook,
     bool KeepLib,
-    bool DryRun)
+    bool DryRun,
+
+    // C-4: doc 10 §7.4's safety gate. CLI-only — never read from or written to il2zig.toml (a
+    // one-time override of a safety check, not a project setting worth persisting).
+    bool Force = false)
 {
     /// <summary>The tool's every-flag-at-default starting point (doc 10 §2's stated defaults:
     /// <c>--preset game</c>, <c>--depth signatures</c> (via the game preset), <c>--max-decls-per-file 400</c>,

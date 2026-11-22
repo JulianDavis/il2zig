@@ -26,6 +26,10 @@ pub fn Method(comptime rva_: u32, comptime Fn: type) type {
         pub const rva: u32 = rva_;
         pub const Signature = Fn;
 
+        /// Marks an `M` entry for `verify.zig`'s force-analysis walk, which must not recurse into
+        /// one: evaluating the entry already resolves `Fn`, and `hook`/`ptr` are this library's code.
+        pub const __il2zig_method_entry = {};
+
         var state: zhook.Hook(Fn) = .empty;
 
         /// Address of the method in the loaded image. Calls the hook's detour if one is installed
@@ -60,6 +64,8 @@ pub fn Method(comptime rva_: u32, comptime Fn: type) type {
 pub fn NoCode(comptime reason: []const u8) type {
     return struct {
         pub const rva: ?u32 = null;
+        /// See `Method`'s `__il2zig_method_entry`. Walking into this would hit `ptr`'s `@compileError`.
+        pub const __il2zig_method_entry = {};
         pub fn ptr() noreturn {
             @compileError("il2zig: no code — " ++ reason);
         }

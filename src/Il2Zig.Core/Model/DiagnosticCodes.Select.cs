@@ -63,4 +63,10 @@ public static partial class DiagnosticCodes
     /// <c>--binary</c> and <c>--metadata</c> (<see cref="Config.ArgParser"/>). The CLI maps it to exit
     /// code 1, a usage error.</summary>
     public const string MissingRequiredArgument = "IL2263";
+
+    /// <summary>Doc 10 §7.4: <c>il2zig generate --out &lt;dir&gt;</c> refuses to write into a
+    /// non-empty directory that has no <c>il2zig.toml</c> — the one-time guard against generating
+    /// into a source tree and clobbering an unrelated <c>gen/</c>/<c>lib/</c>. <c>--force</c>
+    /// overrides it. The CLI maps it to exit code 1, a usage error.</summary>
+    public const string OutputDirectoryNotEmpty = "IL2264";
 }
