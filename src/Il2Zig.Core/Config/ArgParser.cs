@@ -152,6 +152,13 @@ public static class ArgParser
                 case "--force":
                     o = o with { Force = true };
                     break;
+                case not null when !flag.StartsWith('-'):
+                    bag.Add(
+                        Severity.Error,
+                        DiagnosticCodes.ConfigUnknownKey,
+                        $"unexpected argument '{flag}': inputs are named, not positional.",
+                        suggestion: $"did you mean --game \"{flag}\"?");
+                    break;
                 default:
                     bag.Add(
                         Severity.Error,

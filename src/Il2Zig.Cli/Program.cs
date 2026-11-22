@@ -34,9 +34,53 @@ const string Usage = """
     See docs/10-cli-and-config.md.
     """;
 
+const string GenerateUsage = """
+    il2zig generate — generate or regenerate a Zig DLL-injection project (doc 10 §2).
+
+      il2zig generate --game "C:\SteamLibrary\steamapps\common\SomeGame" --out .\MyMod
+      il2zig generate                        (in a project directory: re-reads il2zig.toml)
+
+    Inputs
+      --game <dir>                  game install directory; finds GameAssembly.dll + global-metadata.dat
+      --binary <file>               GameAssembly.dll            (with --metadata, instead of --game;
+      --metadata <file>             global-metadata.dat          then --name and --process are required)
+
+    Discovery overrides
+      --field-offset-mode pointers|values
+      --allow-low-confidence        write output even when validation is unhappy
+
+    Filters
+      --preset game|all|minimal     default game
+      --images <glob,...>           assemblies to include
+      --include <glob,...>          type-level filters
+      --exclude <glob,...>
+      --depth none|signatures|transitive
+
+    Output
+      --out <dir>                   project directory; default the current directory. Must be empty,
+                                    new, or already hold an il2zig.toml (else pass --force)
+      --name <ident>                DLL name; default from the game .exe
+      --process <exe>               target process for `zig build inject`; default from the game .exe
+      --zhook <path>                zhook package; default ..\zhook relative to --out
+      --max-decls-per-file <n>      default 400
+      --overload-naming auto|always default auto
+      --keep-lib                    don't overwrite lib/
+      --dry-run                     report what would be written; write nothing
+      --force                       generate into a non-empty directory with no il2zig.toml
+
+    Not implemented yet (refused): --decrypt, --force-version, --code-registration,
+    --metadata-registration, --no-hooks.
+    """;
+
 if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 {
     Console.WriteLine(Usage);
+    return 0;
+}
+
+if (args[0] == "generate" && args.Skip(1).Any(a => a is "-h" or "--help"))
+{
+    Console.WriteLine(GenerateUsage);
     return 0;
 }
 

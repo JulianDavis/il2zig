@@ -218,6 +218,17 @@ public class ArgParserTests
         Assert.Contains(r.Diagnostics, d => d.Code == Il2Zig.Core.Model.DiagnosticCodes.ConfigUnknownKey);
     }
 
+    [Fact]
+    public void Generate_RejectsPositionalArgument_SuggestingGame()
+    {
+        var r = ArgParser.Parse([@"C:\SomeGame"]);
+        Assert.False(r.Ok);
+        var d = Assert.Single(r.Diagnostics);
+        Assert.Equal(Il2Zig.Core.Model.DiagnosticCodes.ConfigUnknownKey, d.Code);
+        Assert.Contains("positional", d.Message, StringComparison.Ordinal);
+        Assert.Contains("--game", d.Suggestion, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("--name", "MyMod")]
     [InlineData("--process", "Game.exe")]

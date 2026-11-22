@@ -36,7 +36,7 @@ and [`docs/spikes/`](docs/spikes/) for what has been measured.
 | M1 — metadata reader (v39) | Done. Every row of the six bound tables matches Il2CppInspectorRedux on Ethyrial |
 | M2 — binary discovery and method RVAs | Done. All 119,263 method code addresses match Il2CppInspectorRedux |
 | M3 — symbol model | Done. `il2zig symbols` writes Ethyrial's whole model (20,999 types, 135,617 methods, 90,220 fields) in about 7 s. A 21-type spot check against Il2CppInspectorRedux found 0 mismatches over 382 fields and 1,097 method addresses |
-| M4 — first working DLL | Runtime library, templates, injector and compile gate are done. The emitter and `generate` are not |
+| M4 — first working DLL | Emitter, `generate`, runtime library, templates, injector and compile gate are done. The live in-game test (T6) is not |
 
 What runs today is `il2zig inspect --metadata <global-metadata.dat>` and `il2zig inspect --game
 <dir>` (or `--binary`). Together they report inputs, schema, resolved index widths, table counts,
@@ -44,8 +44,31 @@ registration discovery and method resolution.
 
 `il2zig symbols --game <dir> -o symbols.json` (or `--binary` with `--metadata`) builds the whole
 symbol model and writes it as `symbols.json`, with the filter flags `--preset`, `--images`,
-`--include`, `--exclude`, `--depth` and `--overload-naming` (doc 10 §2a). `generate`, `diff` and
-`schema` still report `IL2000 not implemented`.
+`--include`, `--exclude`, `--depth` and `--overload-naming` (doc 10 §2a). `diff` and `schema` still
+report `IL2000 not implemented`.
+
+### Generating a project
+
+`il2zig generate --help` lists every flag. After `dotnet build il2zig.sln`:
+
+```bash
+./src/Il2Zig.Cli/bin/Debug/net9.0/Il2Zig.Cli.exe generate --game "C:\SteamLibrary\steamapps\common\SomeGame" --out ../MyMod
+```
+
+`--out` must be new, empty, or an existing generated project. The project depends on
+[`zhook`](../zhook), looked up at `../zhook` relative to `--out` — put `--out` beside `zhook`, or
+pass `--zhook <path>`. Then, in the project:
+
+```bash
+zig build
+```
+
+```bash
+zig build inject
+```
+
+Regenerating is a bare `il2zig generate` inside the project directory; it re-reads `il2zig.toml`
+and never touches `src/`.
 
 ## Layout
 
