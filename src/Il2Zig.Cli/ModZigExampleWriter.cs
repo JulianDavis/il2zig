@@ -241,10 +241,17 @@ internal static class ModZigExampleWriter
 
             var methods = t.Methods.Select(ctx.Method).ToArray();
 
-            MethodSymbol? staticAccessor = methods.FirstOrDefault(m =>
+            // Property getters only: Example 1 runs once at injection, so it must not change game
+            // state. A parameterless static method returning the type can be anything — the first
+            // Vaultbreakers example called DynamicBone.GetWorkFromQueue(), which pops a work item.
+            // Getters are side-effect free by convention; the usual singleton names come first.
+            var accessors = methods.Where(m =>
                 m.Rva is not null && m.GenericParameters.IsEmpty && !m.RequiresRealMethodInfo
+                && m.Kind == MethodKind.Getter
                 && m.Parameters.IsEmpty && (m.Attributes & MethodAttributes.Static) != 0
-                && m.ReturnType is TypeRef.Definition d && d.Id == t.Id);
+                && m.ReturnType is TypeRef.Definition d && d.Id == t.Id)
+                .ToArray();
+            MethodSymbol? staticAccessor = accessors.FirstOrDefault(IsSingletonGetter) ?? accessors.FirstOrDefault();
 
             var hookables = methods.Where(m =>
                 m.Rva is not null && m.GenericParameters.IsEmpty && !m.RequiresRealMethodInfo
@@ -279,6 +286,9 @@ internal static class ModZigExampleWriter
     private static bool IsOneShotUnityMessage(MethodSymbol m) =>
         m.Parameters.IsEmpty && m.Name is "Awake" or "Start" or "OnEnable" or "OnDisable" or "OnDestroy"
             or "Reset" or "OnValidate" or "OnApplicationQuit";
+
+    private static bool IsSingletonGetter(MethodSymbol m) =>
+        m.Name is "get_Instance" or "get_instance" or "get_Current" or "get_Singleton" or "get_Main" or "get_Local";
 
     /// <summary>Unity messages called every frame while the object is active: a hook on one fires
     /// soon after injection without the user doing anything in game.</summary>

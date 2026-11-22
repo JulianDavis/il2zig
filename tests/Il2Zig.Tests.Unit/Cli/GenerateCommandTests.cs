@@ -137,6 +137,25 @@ public sealed class GenerateCommandTests : IDisposable
     }
 
     [Fact]
+    public void ModZig_Example1_CallsOnlyAPropertyGetter_NeverAPlainStaticMethod()
+    {
+        WriteGameDirectory(new FixtureBuilder(schema: "v39")
+            .Image("Game.dll", img => img
+                .Type("Game", "Player", t => t
+                    .Field("hp", Prim.Int32, offset: 0x10)
+                    .StaticMethod("GetWorkFromQueue", Ref("Game", "Player"), rva: 0x1000)
+                    .StaticMethod("get_Instance", Ref("Game", "Player"), rva: 0x1010)
+                    .Property("Instance", getMethodName: "get_Instance")
+                    .Method("Update", Prim.Void, rva: 0x1020)))
+            .Build());
+        Assert.True(IsOk(FirstGeneration()));
+
+        var mod = File.ReadAllText(P("src/mod.zig"));
+        Assert.Contains("if (PC.get_Instance()) |instance|", mod, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetWorkFromQueue", mod, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RelativeInputPaths_ArePersistedAbsolute()
     {
         var cwd = Directory.GetCurrentDirectory();
