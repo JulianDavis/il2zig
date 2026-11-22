@@ -136,9 +136,15 @@ internal static class ModZigExampleWriter
 
         // Forwards to the original: a generated example must be safe to inject as-is, and a detour
         // that swallowed a real game method's call (or returned a zeroed value) could break the game.
+        // Log the first call only: the hooked method may run every frame (FindCandidate prefers
+        // per-frame methods precisely because they are certain to fire after injection), and a line
+        // per call would flood the log. One line is enough to prove the hook works.
+        var loggedFlag = fnName + "_logged";
+        w.Line($"var {loggedFlag} = std.atomic.Value(bool).init(false);");
+        w.Line();
         using (var block = w.Block($"fn {fnName}({string.Join(", ", parts)}) callconv(.c) {returnText} {{", "}"))
         {
-            w.Line($"log.info(\"{FormatText(method.Name)} called\", .{{}});");
+            w.Line($"if (!{loggedFlag}.swap(true, .monotonic)) log.info(\"{FormatText(method.Name)} called (first call; later calls are not logged)\", .{{}});");
             w.Comment("Change the arguments, skip the call, or replace the result here.");
             var call = $"PC.M.{emitName}.original()({string.Join(", ", CallForwardArgs(method))});";
             w.Line(returnText == "void" ? call : "return " + call);
@@ -200,7 +206,10 @@ internal static class ModZigExampleWriter
     /// determinism) in a non-framework image that is emitted as a <see cref="ZigTypeForm.ReferenceStruct"/>
     /// with <see cref="Emission.Full"/>, carrying at least one readable instance field and either a
     /// static self-returning accessor (Example 1) or a hookable instance method (Example 2) — ideally
-    /// both, but each example degrades independently (see <see cref="WriteExample1"/>/<see cref="WriteExample2"/>).</summary>
+    /// both, but each example degrades independently (see <see cref="WriteExample1"/>/<see cref="WriteExample2"/>).
+    /// The hook skips one-shot Unity messages (<c>Awake</c>, <c>Start</c>, …) and prefers per-frame
+    /// ones (<c>Update</c>, …), so it fires after injection; a type offering both examples with a
+    /// per-frame hook wins outright.</summary>
     private static Candidate? FindCandidate(SymbolModel model, EmitContext ctx)
     {
         var typesSorted = model.Types
@@ -208,7 +217,8 @@ internal static class ModZigExampleWriter
             .Where(t => !FrameworkImages.IsFramework(System.IO.Path.GetFileNameWithoutExtension(ctx.Image(t.Image).Name)))
             .OrderBy(t => t.Id.Value, StringComparer.Ordinal);
 
-        // A type offering both examples wins over the first type offering either.
+        // Preference: both examples with a per-frame hook > both examples > either example.
+        Candidate? full = null;
         Candidate? partial = null;
         foreach (var t in typesSorted)
         {
@@ -236,14 +246,22 @@ internal static class ModZigExampleWriter
                 && m.Parameters.IsEmpty && (m.Attributes & MethodAttributes.Static) != 0
                 && m.ReturnType is TypeRef.Definition d && d.Id == t.Id);
 
-            MethodSymbol? hookable = methods.FirstOrDefault(m =>
+            var hookables = methods.Where(m =>
                 m.Rva is not null && m.GenericParameters.IsEmpty && !m.RequiresRealMethodInfo
                 && (m.Attributes & MethodAttributes.Static) == 0 && m.Kind == MethodKind.Ordinary
-                && IsFullyRepresentable(m, ctx, t.Id) && m.Parameters.All(p => p.Modifier == ParamModifier.None));
+                && !IsOneShotUnityMessage(m)
+                && IsFullyRepresentable(m, ctx, t.Id) && m.Parameters.All(p => p.Modifier == ParamModifier.None))
+                .ToArray();
+            MethodSymbol? hookable = hookables.FirstOrDefault(IsPerFrameUnityMessage) ?? hookables.FirstOrDefault();
 
             if (staticAccessor is not null && hookable is not null)
             {
-                return new Candidate(t, readable, staticAccessor, hookable);
+                if (IsPerFrameUnityMessage(hookable))
+                {
+                    return new Candidate(t, readable, staticAccessor, hookable);
+                }
+
+                full ??= new Candidate(t, readable, staticAccessor, hookable);
             }
 
             if (partial is null && (staticAccessor is not null || hookable is not null))
@@ -252,8 +270,20 @@ internal static class ModZigExampleWriter
             }
         }
 
-        return partial;
+        return full ?? partial;
     }
+
+    /// <summary>Unity messages that run once, early in an object's life (T6, 2026-09-27: the first
+    /// Ethyrial example hooked <c>OSNotificationManager.Awake</c>, which had already run by the time
+    /// the DLL was injected, so the hook never fired). A hook example must fire after injection.</summary>
+    private static bool IsOneShotUnityMessage(MethodSymbol m) =>
+        m.Parameters.IsEmpty && m.Name is "Awake" or "Start" or "OnEnable" or "OnDisable" or "OnDestroy"
+            or "Reset" or "OnValidate" or "OnApplicationQuit";
+
+    /// <summary>Unity messages called every frame while the object is active: a hook on one fires
+    /// soon after injection without the user doing anything in game.</summary>
+    private static bool IsPerFrameUnityMessage(MethodSymbol m) =>
+        m.Parameters.IsEmpty && m.Name is "Update" or "LateUpdate" or "FixedUpdate";
 
     /// <summary>A field type simple enough to <c>log.info</c> with <c>{any}</c> without needing a
     /// game-specific format string — primitives, enums, and pointers (nullable, so <c>{any}</c>

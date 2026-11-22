@@ -255,6 +255,8 @@ extern "kernel32" fn CreateThread(
 /// literal does not resolve (`error: no field named 'TRUE' in enum 'os.windows.Bool(c_int)'`,
 /// found by compiling); `.FALSE` alone works because it is a field. Use the qualified
 /// `windows.BOOL.TRUE`, as below.
+pub const panic = std.debug.FullPanic(logPanic); // log, then default panic (T6: stderr is invisible in a game)
+
 pub fn DllMain(hinst: windows.HINSTANCE, reason: windows.DWORD, _: windows.LPVOID) callconv(.winapi) windows.BOOL {
     if (reason == DLL_PROCESS_ATTACH) {
         _ = DisableThreadLibraryCalls(@ptrCast(hinst));
@@ -265,8 +267,8 @@ pub fn DllMain(hinst: windows.HINSTANCE, reason: windows.DWORD, _: windows.LPVOI
 }
 
 fn bootstrap(_: ?*anyopaque) callconv(.winapi) windows.DWORD {
+    // Never closed: hooks keep logging after this thread returns (T6 finding).
     il2cpp.log.open(.{ .console = true, .file = "MyMod.log" });
-    defer il2cpp.log.close();
 
     il2cpp.init(.{ .module = "GameAssembly.dll", .wait_ms = 60_000 }) catch |e| {
         il2cpp.log.err("il2cpp.init failed: {s}", .{@errorName(e)});

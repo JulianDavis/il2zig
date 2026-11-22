@@ -118,6 +118,25 @@ public sealed class GenerateCommandTests : IDisposable
     }
 
     [Fact]
+    public void ModZig_SkipsOneShotUnityMessages_AndPrefersPerFrameOnes()
+    {
+        WriteGameDirectory(new FixtureBuilder(schema: "v39")
+            .Image("Game.dll", img => img
+                .Type("Game", "Player", t => t
+                    .Field("hp", Prim.Int32, offset: 0x10)
+                    .Method("Awake", Prim.Void, rva: 0x1000)
+                    .Method("Hit", Prim.Void, rva: 0x1010, p => p.Param("damage", Prim.Int32))
+                    .Method("Update", Prim.Void, rva: 0x1020)))
+            .Build());
+        Assert.True(IsOk(FirstGeneration()));
+
+        var mod = File.ReadAllText(P("src/mod.zig"));
+        Assert.Contains("PC.M.Update.hook(&onUpdate)", mod, StringComparison.Ordinal);
+        Assert.DoesNotContain("Awake", mod, StringComparison.Ordinal);
+        Assert.Contains("if (!onUpdate_logged.swap(true, .monotonic))", mod, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RelativeInputPaths_ArePersistedAbsolute()
     {
         var cwd = Directory.GetCurrentDirectory();
